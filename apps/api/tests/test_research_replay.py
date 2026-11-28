@@ -274,3 +274,68 @@ def test_the_replay_calendar_remembers_answers_without_changing_them():
     assert first == [True, False, False, True]
     assert [calendar.is_open(at) for at in instants] == first
     assert len(calendar._open_at) <= 3  # bounded: cleared when full
+
+
+# --- side by side ---------------------------------------------------------------------
+
+
+@pytest.fixture
+def no_broker_credentials(monkeypatch):
+    """The workers lock themselves down exactly as the job process does, which refuses credentials."""
+    from app.research_worker import FORBIDDEN_ENVIRONMENT
+
+    for name in FORBIDDEN_ENVIRONMENT:
+        monkeypatch.delenv(name, raising=False)
+
+
+async def test_workers_take_exactly_what_one_process_takes(stored, no_broker_credentials):
+    strategies = _strategies()
+    controls = {**_controls(), "max_trades_per_day": 2}
+    group = ReplayGroup(
+        strategies=strategies,
+        controls=controls,
+        settings=SETTINGS,
+        index_of={strategy.id: index for index, strategy in enumerate(strategies)},
+    )
+    results = {}
+    async with SessionLocal() as session:
+        dataset = await session.get(ResearchDataset, stored.id)
+        # Under the dataset calendar, as a selection job runs: the workers must use it too.
+        with rd.replay_calendar(DAYS):
+            for workers in (1, 3):
+                results[workers] = await replay_taken(
+                    session, dataset, SHARES, DAYS[0], DAYS[-1], [group], _EXECUTION, root=stored.root, workers=workers
+                )
+    (alone, alone_stats), (side, side_stats) = results[1], results[3]
+    assert any(alone.values()), "the fixture must produce trades or the comparison proves nothing"
+    assert {i: [_key(t) for t in trades] for i, trades in side.items()} == {
+        i: [_key(t) for t in trades] for i, trades in alone.items()
+    }
+    assert side_stats.as_dict() == alone_stats.as_dict()
+    assert side_stats.candidates == alone_stats.candidates
+    for index in range(len(strategies)):
+        assert side_stats.portfolio_summary(index) == alone_stats.portfolio_summary(index)
+
+
+def test_every_worker_is_locked_down(no_broker_credentials):
+    from app.services import research_replay
+
+    assert not research_replay._locked_down(), "the test process itself is not locked down, so the check can fail"
+    pool = research_replay._pool(2)
+    try:
+        assert all(pool.submit(research_replay._locked_down).result(timeout=120) for _ in range(4))
+    finally:
+        pool.shutdown(wait=True)
+
+
+def test_replay_workers_reads_the_environment(monkeypatch):
+    from app.services.research_replay import replay_workers
+
+    monkeypatch.delenv("RESEARCH_REPLAY_WORKERS", raising=False)
+    assert replay_workers() == 1
+    monkeypatch.setenv("RESEARCH_REPLAY_WORKERS", "not a number")
+    assert replay_workers() == 1
+    monkeypatch.setenv("RESEARCH_REPLAY_WORKERS", "0")
+    assert replay_workers() == 1
+    monkeypatch.setenv("RESEARCH_REPLAY_WORKERS", "999")
+    assert replay_workers() == (__import__("os").cpu_count() or 1)
