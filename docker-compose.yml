@@ -156,6 +156,9 @@ services:
       TELEGRAM_CONFIG_ENCRYPTION_KEY: ""
       # Historical datasets: one gzip CSV per instrument and month (Phase 4).
       RESEARCH_DATA_DIR: /app/research_data
+      # Processes one replay may use (research_replay.replay_workers). One here:
+      # the NAS has two CPUs and the scanner needs them. The research VM sets 5.
+      RESEARCH_REPLAY_WORKERS: "1"
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
