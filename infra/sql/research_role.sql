@@ -1,7 +1,7 @@
 -- A database role for the research worker that can read market data and write
 -- research results, and nothing else. Research Lab Phase 4.
 --
--- NOT APPLIED AUTOMATICALLY. Run once, by hand, with Shamseer's approval, as the
+-- NOT APPLIED AUTOMATICALLY. Applied by hand on 29 Nov 2026 (the Z2 research worker uses it).
 -- Postgres owner, after migration 0032 has created the research schema:
 --
 --   docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
@@ -35,6 +35,8 @@ GRANT SELECT, INSERT, UPDATE ON public.backtest_runs, public.backtest_trades, pu
     public.research_jobs, public.research_job_events
     TO sidra_research;
 GRANT INSERT ON public.audit_logs TO sidra_research;
+-- The worker compares its code's migration head with the database's before every claim.
+GRANT SELECT ON public.alembic_version TO sidra_research;
 
 -- The research schema, now and later.
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA research TO sidra_research;

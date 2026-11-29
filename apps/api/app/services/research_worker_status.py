@@ -30,5 +30,12 @@ def parse_heartbeat(raw: str | None, now: datetime) -> WorkerSeen:
         return WorkerSeen("unknown", "The research worker's heartbeat could not be read.", None)
     if now - seen > WORKER_SILENT_AFTER:
         return WorkerSeen("stale", f"Last heard from {worker} at {seen.isoformat()}.", seen)
+    if window == "schema":
+        return WorkerSeen(
+            "blocked",
+            f"{worker} is running older or newer code than the database's migrations and claims no jobs. "
+            "Rebuild the research worker from the commit the NAS runs.",
+            seen,
+        )
     waiting = " It is waiting for the research window." if window == "closed" else ""
     return WorkerSeen("healthy", f"{worker} is running.{waiting}", seen)

@@ -496,3 +496,59 @@ def test_only_an_administrator_may_cancel():
     with pytest.raises(HTTPException) as refused:
         asyncio.run(dependency.call(viewer))
     assert refused.value.status_code == 403
+
+
+# --- the worker claims nothing while its code and the database's migrations differ -----
+
+
+async def test_the_code_head_is_the_head_the_database_is_at():
+    """run-tests migrates the test database to head, so here the two must agree."""
+    code_head = research_worker.code_schema_head()
+    assert code_head and "," not in code_head, "one head, or the migrations have branched"
+    async with SessionLocal() as session:
+        assert await research_worker.database_schema_head(session) == code_head
+    assert research_worker.schema_mismatch(code_head, code_head) is None
+
+
+def test_a_mismatch_names_both_revisions():
+    detail = research_worker.schema_mismatch("0034_new", "0033_research_experiments")
+    assert "0034_new" in detail and "0033_research_experiments" in detail and "claims no jobs" in detail
+    assert "(none)" in research_worker.schema_mismatch("0033_research_experiments", "")
+
+
+async def test_a_worker_behind_the_database_claims_nothing(clean_jobs, monkeypatch):
+    from redis.asyncio import Redis
+
+    from app.core.config import get_settings
+    from app.services.research_worker_status import WORKER_HEARTBEAT_KEY, parse_heartbeat
+
+    async with SessionLocal() as session:
+        job = await research_jobs.enqueue(session, research_runs.BACKTEST, {}, user_id=None)
+        await session.commit()
+        job_id = job.id
+    # _lock_down would disable the order paths for the rest of the test session.
+    monkeypatch.setattr(research_worker, "_lock_down", lambda: None)
+    monkeypatch.setattr(research_worker, "code_schema_head", lambda: "0000_older_code")
+    # Wide open, so only the schema check can be what stops the claim.
+    monkeypatch.setattr(
+        research_jobs, "research_allowed", lambda now, calendar: SimpleNamespace(open=True, reason="open")
+    )
+    claims = []
+    real_claim = research_jobs.claim_next
+
+    async def spy(*args, **kwargs):
+        claims.append(args)
+        return await real_claim(*args, **kwargs)
+
+    monkeypatch.setattr(research_jobs, "claim_next", spy)
+    await research_worker.run(once=True)
+
+    assert claims == []
+    async with SessionLocal() as session:
+        assert (await session.get(ResearchJob, job_id)).status == research_jobs.QUEUED
+    redis = Redis.from_url(str(get_settings().redis_url), decode_responses=True)
+    try:
+        seen = parse_heartbeat(await redis.get(WORKER_HEARTBEAT_KEY), datetime.now(UTC))
+    finally:
+        await redis.aclose()
+    assert seen.status == "blocked"

@@ -24,6 +24,12 @@ not this module's to change. So three independent locks instead:
 
 It also never runs heavy work between 9:00 AM and 3:40 PM IST on a trading day
 (``research_jobs.research_allowed``), when the scanner needs the machine.
+
+It runs on its own machine (the research VM) from a copy of the code, while
+the database is migrated from the NAS. So before every claim it compares the
+Alembic head its code expects with the one the database is at, and claims
+nothing while they differ (``schema_mismatch``): a worker one migration
+behind or ahead would read or write tables shaped differently from its models.
 """
 
 from __future__ import annotations
@@ -36,6 +42,7 @@ import socket
 import sys
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID
 
 import structlog
@@ -126,6 +133,39 @@ def disable_order_paths() -> list[str]:
 def _lock_down() -> None:
     refuse_broker_credentials()
     disable_order_paths()
+
+
+# --- the schema the code expects ---------------------------------------------------
+
+
+def code_schema_head(api_root: Path | None = None) -> str:
+    """The Alembic head(s) this copy of the code was written for, read from its own migrations."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    root = api_root or Path(__file__).resolve().parents[1]
+    config = Config(str(root / "alembic.ini"))
+    config.set_main_option("script_location", str(root / "alembic"))
+    return ",".join(sorted(ScriptDirectory.from_config(config).get_heads()))
+
+
+async def database_schema_head(session) -> str:  # noqa: ANN001 - AsyncSession
+    """The revision(s) the database is at; empty if it has none."""
+    from sqlalchemy import text
+
+    rows = (await session.execute(text("SELECT version_num FROM alembic_version"))).scalars().all()
+    return ",".join(sorted(rows))
+
+
+def schema_mismatch(code_head: str, database_head: str) -> str | None:
+    """A sentence when the worker must not claim jobs, else None."""
+    if code_head == database_head:
+        return None
+    return (
+        f"The research worker's code expects database revision {code_head or '(none)'}, "
+        f"but the database is at {database_head or '(none)'}. It claims no jobs until they match: "
+        "rebuild the research worker from the commit the NAS runs."
+    )
 
 
 # --- the child: one job ------------------------------------------------------------
@@ -285,17 +325,32 @@ async def run(*, once: bool = False) -> None:
     calendar = TradingCalendar.from_settings(settings)
     worker_id = f"research:{socket.gethostname()}:{os.getpid()}"
     redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
-    logger.info("research_worker.started", worker_id=worker_id)
+    code_head = code_schema_head()
+    logger.info("research_worker.started", worker_id=worker_id, schema=code_head)
+    reported: str | None = None
     try:
         while True:
             now = datetime.now(UTC)
             gate = research_jobs.research_allowed(now, calendar)
+            try:
+                async with SessionLocal() as session:
+                    mismatch = schema_mismatch(code_head, await database_schema_head(session))
+            except Exception as exc:  # noqa: BLE001 - unreadable counts as not matching
+                mismatch = f"The research worker could not read the database revision ({type(exc).__name__})."
+            if mismatch != reported:
+                if mismatch:
+                    logger.error("research_worker.schema_mismatch", detail=mismatch)
+                elif reported:
+                    logger.info("research_worker.schema_matches", schema=code_head)
+                reported = mismatch
+            state = "schema" if mismatch else ("open" if gate.open else "closed")
             with contextlib.suppress(Exception):
-                await redis.set(
-                    WORKER_HEARTBEAT_KEY,
-                    f"{now.isoformat()}|{'open' if gate.open else 'closed'}|{worker_id}",
-                    ex=120,
-                )
+                await redis.set(WORKER_HEARTBEAT_KEY, f"{now.isoformat()}|{state}|{worker_id}", ex=120)
+            if mismatch:
+                if once:
+                    return
+                await asyncio.sleep(CLOSED_POLL_SECONDS)
+                continue
             async with SessionLocal() as session:
                 requeued = await research_jobs.requeue_stale(session)
                 await session.commit()
