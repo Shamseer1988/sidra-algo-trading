@@ -54,4 +54,7 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM"]
-ignore = ["E501", "B008", "SIM108", "SIM115"]
+# SIM300 ("Yoda condition") flags range checks such as `START <= opened and closed <= CUTOFF`,
+# which read better as written. Newer ruff releases started reporting it in live strategy code;
+# ignoring it here keeps a lint upgrade from forcing an edit to that code.
+ignore = ["E501", "B008", "SIM108", "SIM115", "SIM300"]

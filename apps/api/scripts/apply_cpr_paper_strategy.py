@@ -31,8 +31,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.db.models import ApplicationSetting, AuditLog  # noqa: E402
 from app.db.session import SessionLocal  # noqa: E402
-from app.services.extra_strategies import CPR_BREAKOUT_VERSION  # noqa: E402
 from app.services.exit_rules import ExitRules  # noqa: E402
+from app.services.extra_strategies import CPR_BREAKOUT_VERSION  # noqa: E402
 from app.services.settings_history import record_revision, summarise_strategies  # noqa: E402
 from app.services.strategy_registry import (  # noqa: E402
     DEFAULT_STRATEGIES,
