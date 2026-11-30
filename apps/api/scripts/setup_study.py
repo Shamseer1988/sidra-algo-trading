@@ -287,15 +287,19 @@ async def _load_db_async(url: str, start: date, end: date, tokens: set[str] | No
     out: dict[str, list[Day]] = {}
     try:
         async with conn.transaction(readonly=True):
-            names = sorted(tokens | {NIFTY_TOKEN}) if tokens else [
-                r[0]
-                for r in await conn.fetch(
-                    "select distinct instrument_token from market_candles "
-                    "where timeframe_seconds = 60 and session_date between $1 and $2",
-                    start,
-                    end,
-                )
-            ]
+            names = (
+                sorted(tokens | {NIFTY_TOKEN})
+                if tokens
+                else [
+                    r[0]
+                    for r in await conn.fetch(
+                        "select distinct instrument_token from market_candles "
+                        "where timeframe_seconds = 60 and session_date between $1 and $2",
+                        start,
+                        end,
+                    )
+                ]
+            )
             for token in names:
                 rows = await conn.fetch(
                     "select opened_at, open, high, low, close, volume from market_candles "
@@ -307,7 +311,13 @@ async def _load_db_async(url: str, start: date, end: date, tokens: set[str] | No
                 )
                 days: dict[date, Day] = {}
                 for r in rows:
-                    values = (float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]), float(r["volume"]))
+                    values = (
+                        float(r["open"]),
+                        float(r["high"]),
+                        float(r["low"]),
+                        float(r["close"]),
+                        float(r["volume"]),
+                    )
                     _ingest(days, token, r["opened_at"], values, start, end)
                 kept = [d for d in sorted(days.values(), key=lambda d: d.session) if d.bars >= MIN_BARS_FOR_A_DAY]
                 if kept:
@@ -365,7 +375,9 @@ def compute_features(days: list[Day], params: Params) -> dict[date, Features]:
         high, low = day.range_of(0, BARS_PER_SESSION)
         close = day.last_close()
         if not math.isnan(high):
-            tr = high - low if math.isnan(prev_close) else max(high - low, abs(high - prev_close), abs(low - prev_close))
+            tr = (
+                high - low if math.isnan(prev_close) else max(high - low, abs(high - prev_close), abs(low - prev_close))
+            )
             if atr is None:
                 seed.append(tr)
                 if len(seed) == 14:
@@ -492,7 +504,9 @@ def detect_sector_leaders(
         if math.isnan(first) or math.isnan(now):
             continue
         by_sector[sector].append((now / first - 1 - nifty_ret, token))
-    scored = [(sum(r for r, _ in rows) / len(rows), sector, rows) for sector, rows in by_sector.items() if len(rows) >= 2]
+    scored = [
+        (sum(r for r, _ in rows) / len(rows), sector, rows) for sector, rows in by_sector.items() if len(rows) >= 2
+    ]
     if not scored:
         return []
     scored.sort()
@@ -571,8 +585,9 @@ class Fill:
     reason: str
 
 
-def simulate_exit(day: Day, entry_idx: int, side: int, entry: float, stop_pct: float, atr_pct: float,
-                  variant: str, params: Params) -> Fill:
+def simulate_exit(
+    day: Day, entry_idx: int, side: int, entry: float, stop_pct: float, atr_pct: float, variant: str, params: Params
+) -> Fill:
     stop = entry * (1 - side * stop_pct)
     target = None
     if variant == "2R":
@@ -630,7 +645,9 @@ class Trade:
         return self.gross_r - cost_multiple * self.cost_r
 
 
-def run_trade(day: Day, event: Event, variant: str, params: Params, entry_idx: int | None = None) -> tuple[float, float, Fill]:
+def run_trade(
+    day: Day, event: Event, variant: str, params: Params, entry_idx: int | None = None
+) -> tuple[float, float, Fill]:
     idx = event.entry_idx if entry_idx is None else entry_idx
     entry = day.o[idx]
     fill = simulate_exit(day, idx, event.side, entry, event.stop_pct, event.atr_pct, variant, params)
@@ -657,8 +674,10 @@ class Summary:
         if not self.n:
             return f"{0:>6}"
         pf = "inf" if math.isinf(self.profit_factor) else f"{self.profit_factor:.2f}"
-        return (f"{self.n:>6}{self.mean:>+9.3f}  [{self.ci_low:+.3f}, {self.ci_high:+.3f}]"
-                f"{self.win_rate:>7.0%}{pf:>7}{self.total:>+9.1f}")
+        return (
+            f"{self.n:>6}{self.mean:>+9.3f}  [{self.ci_low:+.3f}, {self.ci_high:+.3f}]"
+            f"{self.win_rate:>7.0%}{pf:>7}{self.total:>+9.1f}"
+        )
 
 
 SUMMARY_HEAD = f"{'n':>6}{'mean R':>9}  {'95% CI (by session)':<18}{'win%':>7}{'PF':>7}{'sum R':>9}"
@@ -727,8 +746,9 @@ class WalkForward:
     oos: list[Trade] = field(default_factory=list)
 
 
-def walk_forward(trades_by_variant: dict[str, list[Trade]], months, train: int, test: int,
-                 min_train_trades: int = 20) -> WalkForward:
+def walk_forward(
+    trades_by_variant: dict[str, list[Trade]], months, train: int, test: int, min_train_trades: int = 20
+) -> WalkForward:
     result = WalkForward()
     for train_months, test_months in folds(months, train, test):
         tr, te = set(train_months), set(test_months)
@@ -811,16 +831,31 @@ def run_study(data: dict[str, list[Day]], universe, params: Params, start: date,
             draws = [days[rng.choice(pool)] for _ in range(params.baseline_draws)] if pool else []
             for variant in VARIANTS:
                 gross_r, cost_r, fill = run_trade(day, ev, variant, params)
-                t = Trade(ev.setup, variant, ev.token, ev.symbol, ev.session, ev.entry_idx, ev.side, ev.entry,
-                          ev.stop_pct, fill.exit_price, fill.reason, gross_r, cost_r)
+                t = Trade(
+                    ev.setup,
+                    variant,
+                    ev.token,
+                    ev.symbol,
+                    ev.session,
+                    ev.entry_idx,
+                    ev.side,
+                    ev.entry,
+                    ev.stop_pct,
+                    fill.exit_price,
+                    fill.reason,
+                    gross_r,
+                    cost_r,
+                )
                 if draws:
                     results = [run_trade(d, ev, variant, params) for d in draws]
                     t.baseline_r = sum(g - c for g, c, _ in results) / len(results)
                     t.baseline_gross_r = sum(g for g, _, _ in results) / len(results)
                 trades[setup][variant].append(t)
     covered = sorted(t for t in data if t != NIFTY_TOKEN)
-    note = (f"{len(covered)} shares, NIFTY {'present' if NIFTY_TOKEN in data else 'MISSING'}, "
-            f"{len(sessions)} sessions {sessions[0] if sessions else '-'} .. {sessions[-1] if sessions else '-'}")
+    note = (
+        f"{len(covered)} shares, NIFTY {'present' if NIFTY_TOKEN in data else 'MISSING'}, "
+        f"{len(sessions)} sessions {sessions[0] if sessions else '-'} .. {sessions[-1] if sessions else '-'}"
+    )
     return StudyResult(events, trades, forward, sessions, note)
 
 
@@ -853,7 +888,9 @@ def report(result: StudyResult, params: Params, start: date, end: date, train: i
     print(f"SETUP STUDY  {start} .. {end}   (holdout from {HOLDOUT_START} {'NOT ' if end < HOLDOUT_START else ''}used)")
     print(RULE)
     print(f"  data: {result.data_note}")
-    print(f"  costs: live charge schedule at Rs {params.risk_rupees:.0f} risk + {params.slippage_bps:g} bps slippage a side")
+    print(
+        f"  costs: live charge schedule at Rs {params.risk_rupees:.0f} risk + {params.slippage_bps:g} bps slippage a side"
+    )
     print(f"  walk-forward: {train} months to choose the exit, {test} months to score it, rolled forward")
     print("  R is net of costs unless labelled gross. Every interval is 95%, bootstrapped by session.")
     for setup, by_variant in result.trades.items():
@@ -908,7 +945,9 @@ def report(result: StudyResult, params: Params, start: date, end: date, train: i
         print("  exit chosen per fold: " + ", ".join(f"{v} x{n}" for v, n in sorted(chosen.items())))
         print(f"  {'':<8}{SUMMARY_HEAD}")
         oos_net = summarise([(t.session, t.net_r) for t in wf.oos], params.seed + 10)
-        oos_base = summarise([(t.session, t.baseline_r) for t in wf.oos if not math.isnan(t.baseline_r)], params.seed + 11)
+        oos_base = summarise(
+            [(t.session, t.baseline_r) for t in wf.oos if not math.isnan(t.baseline_r)], params.seed + 11
+        )
         print(f"  {'setup':<8}{oos_net.row()}")
         print(f"  {'random':<8}{oos_base.row()}")
         by_month: dict[tuple[int, int], list[float]] = defaultdict(list)
@@ -951,16 +990,48 @@ def report(result: StudyResult, params: Params, start: date, end: date, train: i
 def write_trades_csv(path: Path, result: StudyResult) -> None:
     with path.open("w", newline="") as handle:
         w = csv.writer(handle)
-        w.writerow(["setup", "variant", "session", "symbol", "token", "entry_time", "side", "entry", "stop_pct",
-                    "exit", "reason", "gross_r", "cost_r", "net_r", "baseline_net_r"])
+        w.writerow(
+            [
+                "setup",
+                "variant",
+                "session",
+                "symbol",
+                "token",
+                "entry_time",
+                "side",
+                "entry",
+                "stop_pct",
+                "exit",
+                "reason",
+                "gross_r",
+                "cost_r",
+                "net_r",
+                "baseline_net_r",
+            ]
+        )
         for setup, by_variant in result.trades.items():
             for variant, trades in by_variant.items():
                 for t in trades:
                     minute = SESSION_OPEN_MINUTE + t.entry_idx
-                    w.writerow([setup, variant, t.session, t.symbol, t.token, f"{minute // 60:02d}:{minute % 60:02d}",
-                                "LONG" if t.side > 0 else "SHORT", f"{t.entry:.2f}", f"{t.stop_pct:.4f}",
-                                f"{t.exit_price:.2f}", t.reason, f"{t.gross_r:.4f}", f"{t.cost_r:.4f}",
-                                f"{t.net_r:.4f}", "" if math.isnan(t.baseline_r) else f"{t.baseline_r:.4f}"])
+                    w.writerow(
+                        [
+                            setup,
+                            variant,
+                            t.session,
+                            t.symbol,
+                            t.token,
+                            f"{minute // 60:02d}:{minute % 60:02d}",
+                            "LONG" if t.side > 0 else "SHORT",
+                            f"{t.entry:.2f}",
+                            f"{t.stop_pct:.4f}",
+                            f"{t.exit_price:.2f}",
+                            t.reason,
+                            f"{t.gross_r:.4f}",
+                            f"{t.cost_r:.4f}",
+                            f"{t.net_r:.4f}",
+                            "" if math.isnan(t.baseline_r) else f"{t.baseline_r:.4f}",
+                        ]
+                    )
 
 
 # ---------------------------------------------------------------- entry point
@@ -971,12 +1042,17 @@ def parse_day(value: str) -> date:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     src = p.add_mutually_exclusive_group(required=True)
     src.add_argument("--data-dir", type=Path, help="Research CSV dataset (one directory per instrument).")
     src.add_argument("--database-url", help="A research database. Read in a READ ONLY transaction. Never printed.")
-    p.add_argument("--allow-app-database", action="store_true",
-                   help="Permit --database-url to equal this environment's DATABASE_URL (the app's own database).")
+    p.add_argument(
+        "--allow-app-database",
+        action="store_true",
+        help="Permit --database-url to equal this environment's DATABASE_URL (the app's own database).",
+    )
     p.add_argument("--universe", type=Path, help="JSON [[token, symbol, sector], ...]; needed for SECTOR_LEADER.")
     p.add_argument("--from", dest="from_date", type=parse_day, default=DEFAULT_FROM)
     p.add_argument("--to", dest="to_date", type=parse_day, default=DEFAULT_TO)
@@ -995,8 +1071,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.to_date >= HOLDOUT_START and not args.unseal_holdout:
-        print(f"Refusing: --to {args.to_date} reaches the sealed holdout (from {HOLDOUT_START}). "
-              "Pass --unseal-holdout only for the one final, untuned test.", file=sys.stderr)
+        print(
+            f"Refusing: --to {args.to_date} reaches the sealed holdout (from {HOLDOUT_START}). "
+            "Pass --unseal-holdout only for the one final, untuned test.",
+            file=sys.stderr,
+        )
         return 2
     if args.from_date > args.to_date:
         print("Refusing: --from is after --to.", file=sys.stderr)
@@ -1015,8 +1094,11 @@ def main(argv: list[str] | None = None) -> int:
         app_url = os.environ.get("DATABASE_URL", "")
         same = app_url and app_url.split("://", 1)[-1] == args.database_url.split("://", 1)[-1]
         if same and not args.allow_app_database:
-            print("Refusing: --database-url is this environment's application database. Point it at a research "
-                  "copy, or pass --allow-app-database if that is really meant.", file=sys.stderr)
+            print(
+                "Refusing: --database-url is this environment's application database. Point it at a research "
+                "copy, or pass --allow-app-database if that is really meant.",
+                file=sys.stderr,
+            )
             return 2
         try:
             data = load_db(args.database_url, load_from, args.to_date)

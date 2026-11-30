@@ -25,7 +25,6 @@ sys.path.insert(0, str(SCRIPTS))
 
 import setup_study as ss  # noqa: E402
 
-
 # ---------------------------------------------------------------- helpers
 
 
@@ -117,8 +116,9 @@ def write_month(root: Path, token_dir: str, days: list[ss.Day]) -> None:
                     if math.isnan(d.c[i]):
                         continue
                     minute = ss.SESSION_OPEN_MINUTE + i
-                    at = datetime(d.session.year, d.session.month, d.session.day, minute // 60, minute % 60,
-                                  tzinfo=ss.IST)
+                    at = datetime(
+                        d.session.year, d.session.month, d.session.day, minute // 60, minute % 60, tzinfo=ss.IST
+                    )
                     handle.write(f"{at.isoformat()},{d.o[i]},{d.h[i]},{d.low[i]},{d.c[i]},{d.v[i]}\n")
 
 
@@ -294,8 +294,12 @@ def test_sector_leader_picks_the_strongest_share_of_the_strongest_sector():
     strong = [100 * (1 + 0.0003 * i) for i in range(ss.BARS_PER_SESSION)]
     falling = [100 * (1 - 0.0002 * i) for i in range(ss.BARS_PER_SESSION)]
     weak = [100 * (1 - 0.0003 * i) for i in range(ss.BARS_PER_SESSION)]
-    days = {"A1": make_day("A1", session, strong), "A2": make_day("A2", session, rising),
-            "B1": make_day("B1", session, falling), "B2": make_day("B2", session, weak)}
+    days = {
+        "A1": make_day("A1", session, strong),
+        "A2": make_day("A2", session, rising),
+        "B1": make_day("B1", session, falling),
+        "B2": make_day("B2", session, weak),
+    }
     feats = {t: ss.Features(prev_close=100, atr_pct=0.02, rvol15=1.0) for t in days}
     nifty = flat_day(ss.NIFTY_TOKEN, session, 20_000)
     events = ss.detect_sector_leaders(days, feats, nifty, universe, P)
@@ -346,8 +350,25 @@ def test_session_bootstrap_interval_contains_the_mean():
 
 
 def test_the_verdict_needs_a_hundred_trades():
-    trades = [ss.Trade("S", "2R", "T", "T", date(2024, 1, 1) + timedelta(days=i), 15, 1, 100, 0.01, 100, "X",
-                       2.0, 0.1, baseline_r=-0.5) for i in range(50)]
+    trades = [
+        ss.Trade(
+            "S",
+            "2R",
+            "T",
+            "T",
+            date(2024, 1, 1) + timedelta(days=i),
+            15,
+            1,
+            100,
+            0.01,
+            100,
+            "X",
+            2.0,
+            0.1,
+            baseline_r=-0.5,
+        )
+        for i in range(50)
+    ]
     passed, checks, _ = ss.verdict(trades, 1)
     assert not passed and checks[0].startswith("fail")
 
@@ -375,9 +396,26 @@ def test_end_to_end_on_a_small_synthetic_dataset(tmp_path, capsys):
     universe.write_text(json.dumps([[ss.dir_to_token(f), f[7:], s] for f, s in tokens.items()]))
     out = tmp_path / "out.json"
     trades_csv = tmp_path / "trades.csv"
-    code = ss.main(["--data-dir", str(data_dir), "--universe", str(universe), "--from", "2023-03-01",
-                    "--to", "2023-06-30", "--train-months", "2", "--test-months", "1",
-                    "--json", str(out), "--trades-csv", str(trades_csv)])
+    code = ss.main(
+        [
+            "--data-dir",
+            str(data_dir),
+            "--universe",
+            str(universe),
+            "--from",
+            "2023-03-01",
+            "--to",
+            "2023-06-30",
+            "--train-months",
+            "2",
+            "--test-months",
+            "1",
+            "--json",
+            str(out),
+            "--trades-csv",
+            str(trades_csv),
+        ]
+    )
     assert code == 0
     summary = json.loads(out.read_text())
     assert set(summary["setups"]) == set(ss.SETUPS)
