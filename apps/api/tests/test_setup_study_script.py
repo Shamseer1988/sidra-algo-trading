@@ -89,8 +89,9 @@ def test_cost_model_matches_the_application_charge_schedule(value):
 def test_cost_in_r_is_cost_over_stop_distance():
     params = ss.Params(risk_rupees=250, slippage_bps=2)
     frac = ss.cost_fraction(1, 100.0, 100.0, 0.008, params)
-    # about 6 bps of charges plus 4 bps of slippage at this size
-    assert 0.0008 < frac < 0.0012
+    # about 10.6 bps of charges (brokerage is 0.03% a leg below the cap) plus 4 bps of slippage:
+    # the ~14 bps round trip measured from live fills on 29 Nov 2026
+    assert 0.0013 < frac < 0.0016
     # the same trade with a stop twice as wide costs about half as much in R
     assert frac / 0.008 == pytest.approx(2 * ss.cost_fraction(1, 100.0, 100.0, 0.016, params) / 0.016, rel=0.1)
 
