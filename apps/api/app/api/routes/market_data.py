@@ -17,6 +17,7 @@ from app.db.session import SessionLocal
 from app.services import watchlist_store
 from app.services.broker_controls import BrokerControls, load_broker_controls, save_broker_controls
 from app.services.credential_store import effective_settings
+from app.services.day_type import read_day_type
 from app.services.scheduler import AUTO_AUTH_STATUS_KEY, send_auto_auth_telegram_alert
 from app.services.upstox_auto_auth import UpstoxAutoAuthError, perform_auto_login
 from app.services.upstox_instruments import InstrumentRefreshError, refresh_upstox_instruments
@@ -131,6 +132,43 @@ async def market_regime(settings: AppSettings, _: CurrentUser) -> MarketRegimeRe
         breadth=data.get("breadth"),
         session_date=data.get("session_date"),
         computed_at=data.get("computed_at"),
+    )
+
+
+class DayTypeResponse(BaseModel):
+    """Today's advisory day type. Nothing that places a trade reads it."""
+
+    available: bool
+    advisory: bool = True
+    day_type: str | None = None
+    allowed_sides: list[str] = []
+    reasons: list[str] = []
+    metrics: dict = {}
+    version: str | None = None
+    session_date: str | None = None
+    computed_at: str | None = None
+    changes: list[dict] = []
+
+
+@router.get("/day-type", response_model=DayTypeResponse)
+async def day_type(settings: AppSettings, _: CurrentUser) -> DayTypeResponse:
+    redis = await _redis(settings)
+    try:
+        data, changes = await read_day_type(redis)
+    finally:
+        await redis.aclose()
+    if data is None:
+        return DayTypeResponse(available=False)
+    return DayTypeResponse(
+        available=True,
+        day_type=data.get("day_type"),
+        allowed_sides=data.get("allowed_sides") or [],
+        reasons=data.get("reasons") or [],
+        metrics=data.get("metrics") or {},
+        version=data.get("version"),
+        session_date=data.get("session_date"),
+        computed_at=data.get("computed_at"),
+        changes=changes,
     )
 
 

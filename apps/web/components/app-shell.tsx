@@ -4,7 +4,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react
 import { useRouter } from "next/navigation";
 import { Activity, BellRing, Database, Radio, RefreshCw, Wifi } from "lucide-react";
 
-import { api, ApiError, type DataQuality, type MarketRegime, type MarketSession, type Overview, type PaperSignal, type SafetyStatus, type ScannerStatus, type TelegramStatus, type TradingControls, type User } from "./api";
+import { api, ApiError, type DataQuality, type DayType, type MarketRegime, type MarketSession, type Overview, type PaperSignal, type SafetyStatus, type ScannerStatus, type TelegramStatus, type TradingControls, type User } from "./api";
 import { DeskBanner } from "./layout/desk-banner";
 import { TerminalHeader } from "./layout/terminal-header";
 import { TerminalSidebar } from "./layout/terminal-sidebar";
@@ -92,6 +92,7 @@ export function AppShell() {
   const [marketSession, setMarketSession] = useState<MarketSession | null>(null);
   const [dataQuality, setDataQuality] = useState<DataQuality[]>([]);
   const [regime, setRegime] = useState<MarketRegime | null>(null);
+  const [dayType, setDayType] = useState<DayType | null>(null);
   const [scannerRevision, setScannerRevision] = useState(0);
   const [glanceRevision, setGlanceRevision] = useState(0);
 
@@ -106,10 +107,11 @@ export function AppShell() {
   }, [router, setMessage]);
 
   const loadMarketState = useCallback(async () => {
-    const [sessionResult, qualityResult, regimeResult] = await Promise.allSettled([api.marketSession(), api.dataQuality(), api.marketRegime()]);
+    const [sessionResult, qualityResult, regimeResult, dayTypeResult] = await Promise.allSettled([api.marketSession(), api.dataQuality(), api.marketRegime(), api.dayType()]);
     if (sessionResult.status === "fulfilled") setMarketSession(sessionResult.value);
     if (qualityResult.status === "fulfilled") setDataQuality(qualityResult.value);
     if (regimeResult.status === "fulfilled") setRegime(regimeResult.value);
+    if (dayTypeResult.status === "fulfilled") setDayType(dayTypeResult.value);
   }, []);
 
   useEffect(() => { void load(); const interval = window.setInterval(() => void load(), 15000); return () => window.clearInterval(interval); }, [load]);
@@ -173,7 +175,7 @@ export function AppShell() {
       content =
         showing === "universe" ? <UniverseWorkspace canOperate={Boolean(canOperate)} onMessage={setMessage} />
         : showing === "signals" ? <SignalsPanel signals={signals} />
-        : showing === "market" ? <MarketPanel session={marketSession} quality={dataQuality} overview={overview} scanner={scanner} regime={regime} onRefresh={refreshAll} />
+        : showing === "market" ? <MarketPanel session={marketSession} quality={dataQuality} overview={overview} scanner={scanner} regime={regime} dayType={dayType} onRefresh={refreshAll} />
         : <ScannerPanel scanner={scanner} safety={safety} dataQuality={dataQuality} refreshKey={scannerRevision} canOperate={Boolean(canOperate)} onStart={() => void scannerAction("start")} onStop={() => void scannerAction("stop")} onRefresh={refreshAll} />;
       break;
     case "orders":

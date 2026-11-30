@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
+import structlog
 from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -14,6 +15,7 @@ from app.core.config import Settings
 from app.db.models import MarketCandle, MarketIndicatorSnapshot
 from app.db.session import SessionLocal
 from app.services.data_quality import MarketDataQualityService
+from app.services.day_type import compute_and_store_day_type
 from app.services.market_calculations import (
     MARKET_TIMEZONE,
     CompletedCandle,
@@ -26,6 +28,8 @@ from app.services.paper_journal import update_outcomes
 from app.services.trading_calendar import DEFAULT_TRADING_CALENDAR, TradingCalendar
 
 DAILY_TIMEFRAME_SECONDS = 86_400
+
+logger = structlog.get_logger("candle_aggregation")
 
 
 def normalize_market_timestamp(value: object, fallback: datetime) -> datetime:
@@ -479,10 +483,34 @@ class MarketCalculationPersistenceService:
         )
         if self._settings.market_regime_enabled:
             await self._update_market_regime(candle, values)
+        await self._update_day_type(candle, values)
         await update_outcomes(candle)
         await PaperOrderManager().process_completed_candle(candle)
         if self._on_snapshot and notify_snapshot:
             await self._on_snapshot(candle, values)
+
+    async def _update_day_type(self, candle: CompletedCandle, values: dict) -> None:
+        """Advisory day type for the Market page. Never allowed to stop a candle.
+
+        Nothing that decides a signal or an order reads it, so a failure here
+        is logged and swallowed: the paper engine and the outcomes below must
+        run whatever this does. Breadth is recorded here as well when the
+        regime switch is off, because the regime path is then the only other
+        writer of it and does not run.
+        """
+        try:
+            if candle.instrument_token != self._benchmark_token:
+                if not self._settings.market_regime_enabled:
+                    vwap = values.get("vwap")
+                    last_close = values.get("last_close")
+                    if isinstance(vwap, int | float) and isinstance(last_close, int | float):
+                        await update_breadth_marker(
+                            self._redis, candle.session_date, candle.instrument_token, last_close > vwap
+                        )
+                return
+            await compute_and_store_day_type(self._redis, self._settings, candle.session_date, values)
+        except Exception:  # noqa: BLE001 - advisory only; see the docstring
+            logger.warning("day_type.update_failed", instrument_token=candle.instrument_token, exc_info=True)
 
     async def _update_market_regime(self, candle: CompletedCandle, values: dict) -> None:
         if candle.instrument_token != self._benchmark_token:
