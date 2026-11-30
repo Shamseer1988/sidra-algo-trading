@@ -356,20 +356,26 @@ def nifty_regime(candles: list[CompletedCandle], fast_period: int, slow_period: 
 def session_trend(candles: list[CompletedCandle]) -> dict[str, float | None]:
     """The session's open, its move since then, and how straight that move was.
 
-    ``efficiency`` is Kaufman's efficiency ratio over the session's closes: the
-    net move divided by the sum of every candle-to-candle move. 1.0 is a
-    straight line; a day that went nowhere through a lot of movement is near 0.
-    Used by the advisory day-type classifier (``day_type.py``) only.
+    ``efficiency`` is Kaufman's efficiency ratio over the session's 5-minute
+    closes: the net move divided by the sum of every close-to-close move. 1.0 is
+    a straight line; a day that went nowhere through a lot of movement is near
+    0. Five minutes, not the feed's one: one-minute noise drags the ratio down
+    on every day alike, and the thresholds were measured on 5-minute bars
+    (861 sessions, 2022 to mid-2025). Used by ``day_type.py`` only.
     """
     if not candles:
         return {"open": None, "move_percent": None, "efficiency": None}
     first_open = candles[0].open
     last_close = candles[-1].close
+    bucket_closes: dict[datetime, Decimal] = {}
+    for candle in candles:
+        opened = candle.opened_at
+        bucket_closes[opened.replace(minute=opened.minute - opened.minute % 5, second=0, microsecond=0)] = candle.close
     path = Decimal("0")
     previous = first_open
-    for candle in candles:
-        path += abs(candle.close - previous)
-        previous = candle.close
+    for close in bucket_closes.values():
+        path += abs(close - previous)
+        previous = close
     net = last_close - first_open
     return {
         "open": _decimal(first_open),

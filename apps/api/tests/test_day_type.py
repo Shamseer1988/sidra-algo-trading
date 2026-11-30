@@ -234,3 +234,10 @@ async def test_breadth_is_recorded_when_the_regime_switch_is_off() -> None:
     share = replace(candle(0, "100", "101"), instrument_token="NSE_EQ|INE002A01018")
     await service._update_day_type(share, {"vwap": 100.0, "last_close": 101.0})
     assert redis.hashes[f"market:breadth:{share.session_date.isoformat()}"] == {"NSE_EQ|INE002A01018": "1"}
+
+
+def test_one_minute_noise_inside_a_five_minute_bar_does_not_count_as_movement() -> None:
+    # Two 5-minute bars that each close 5 higher, with a zigzag inside each.
+    zigzag = ["104", "98", "104", "98", "105", "109", "103", "109", "103", "110"]
+    trend = session_trend([candle(i, "100", c) for i, c in enumerate(zigzag)])
+    assert trend["efficiency"] == 1.0

@@ -40,9 +40,13 @@ RANGE = "RANGE"
 VOLATILE = "VOLATILE"
 UNDECIDED = "UNDECIDED"
 
-# Starting thresholds, not fitted ones. day_type_history.py prints how often
-# each fires and what the record did under each, which is how they get set.
-TREND_MIN_EFFICIENCY = 0.25
+# Measured, not fitted to profit: on 861 sessions (Jan 2022 - Jun 2025, the
+# holdout untouched) no threshold made the 10:00 AM call predict the rest of
+# the day -- the best trend-up continuation was +0.06 ATR at t 1.1, trend-down
+# none, range days no reversion. These are the middle of that grid. The type
+# describes the morning; it does not forecast the afternoon, which is why it
+# stays advisory until a setup-level test says otherwise.
+TREND_MIN_EFFICIENCY = 0.3
 TREND_MIN_BREADTH = 0.55
 VOLATILE_OPENING_RANGE_ATR = 0.9
 
@@ -102,9 +106,7 @@ def classify_day(
         reasons.append("Opening range not complete yet")
         return verdict(UNDECIDED, [])
     if or_width_atr is not None and or_width_atr >= VOLATILE_OPENING_RANGE_ATR:
-        reasons.append(
-            f"Opening range is {or_width_atr:.2f}x the daily ATR: most of a day's movement is already spent"
-        )
+        reasons.append(f"Opening range is {or_width_atr:.2f}x the daily ATR: most of a day's movement is already spent")
         return verdict(VOLATILE, [])
 
     above = last_close > or_high

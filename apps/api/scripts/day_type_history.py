@@ -39,6 +39,7 @@ from sqlalchemy import select  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.db.models import MarketCandle  # noqa: E402
 from app.db.session import SessionLocal  # noqa: E402
+from app.services import watchlist_store  # noqa: E402
 from app.services.candle_aggregation import DAILY_TIMEFRAME_SECONDS, _as_completed  # noqa: E402
 from app.services.day_type import RANGE, TREND_DOWN, TREND_UP, classify_day  # noqa: E402
 from app.services.market_calculations import CompletedCandle, indicator_snapshot  # noqa: E402
@@ -137,14 +138,14 @@ async def main() -> int:
     parser.add_argument("--benchmark", help="Index instrument key. Default: the configured NIFTY benchmark.")
     args = parser.parse_args()
 
-    token = args.benchmark or get_settings().nifty_benchmark_token
+    # The Upstox benchmark as the scanner resolves it: Settings > Subscriptions
+    # first, .env underneath. nifty_benchmark_token is the Firstock key.
+    token = args.benchmark or (await watchlist_store.effective(get_settings())).upstox_nifty_benchmark_key
     to_date = args.to_date or datetime.now(MARKET_TZ).date()
     from_date = args.from_date or (to_date - timedelta(days=max(args.days, 1)))
 
     async with SessionLocal() as session:
-        trades = await load_trades(
-            session, from_date, to_date, execution_mode=LIVE if args.ledger == "live" else PAPER
-        )
+        trades = await load_trades(session, from_date, to_date, execution_mode=LIVE if args.ledger == "live" else PAPER)
         days: list[date] = []
         cursor = from_date
         while cursor <= to_date:
