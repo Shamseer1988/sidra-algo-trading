@@ -3807,3 +3807,34 @@ test.describe("Research Lab", () => {
     await expect(page.getByText("Experiment Selection")).toBeVisible();
   });
 });
+
+// --- Day type (advisory) --------------------------------------------------------
+
+test("Market page shows today's advisory day type and why", async ({ page }) => {
+  await setupMockRoutes(page, "ADMIN");
+  await page.route("**/api/v1/market-data/day-type", async (route: Route) => {
+    await route.fulfill({
+      json: {
+        available: true,
+        advisory: true,
+        day_type: "TREND_DOWN",
+        allowed_sides: ["SHORT"],
+        reasons: ["NIFTY is below its opening range", "Move efficiency 0.41 (directional, trend needs 0.25)"],
+        metrics: { gap_percent: -0.42, move_percent: -0.85, efficiency: 0.41, opening_range_atr: 0.38, breadth_ratio: 0.27 },
+        version: "day-type-v1",
+        session_date: "2026-11-30",
+        computed_at: "2026-11-30T05:00:00Z",
+        changes: [
+          { at: "2026-11-30T04:01:00Z", from: null, to: "RANGE" },
+          { at: "2026-11-30T04:40:00Z", from: "RANGE", to: "TREND_DOWN" },
+        ],
+      },
+    });
+  });
+  await page.goto("/");
+  await go(page, "Scanner & Universe", "Market");
+  await expect(page.getByText("Trend down", { exact: true })).toBeVisible();
+  await expect(page.getByText("Short setups only")).toBeVisible();
+  await expect(page.getByText("Advisory only · no trade reads this")).toBeVisible();
+  await expect(page.getByText("NIFTY is below its opening range")).toBeVisible();
+});

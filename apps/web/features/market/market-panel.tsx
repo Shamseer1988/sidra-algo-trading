@@ -10,7 +10,7 @@ import {
 import { useMemo, useState } from "react";
 
 import { Pager } from "../../components/paged";
-import type { DataQuality, MarketRegime, MarketSession, Overview, ScannerStatus } from "../../components/api";
+import type { DataQuality, DayType, MarketRegime, MarketSession, Overview, ScannerStatus } from "../../components/api";
 import { formatIstTimestamp, statusTone, titleCase } from "../../lib/formatting";
 import { resolveScriptName } from "../../lib/instruments";
 
@@ -20,6 +20,7 @@ export function MarketPanel({
   overview,
   scanner,
   regime,
+  dayType,
   onRefresh,
 }: {
   session: MarketSession | null;
@@ -27,6 +28,7 @@ export function MarketPanel({
   overview: Overview;
   scanner: ScannerStatus;
   regime?: MarketRegime | null;
+  dayType?: DayType | null;
   onRefresh: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -75,6 +77,7 @@ export function MarketPanel({
         </button>
       </div>
 
+      <DayTypeCard dayType={dayType ?? null} />
       {regime?.available && <MarketRegimeCard regime={regime} />}
 
       <div className="grid gap-4 lg:grid-cols-[.85fr_1.15fr]">
@@ -335,6 +338,84 @@ function MarketRegimeCard({ regime }: { regime: MarketRegime }) {
           value={breadth?.ratio != null ? `${(breadth.ratio * 100).toFixed(0)}% · ${breadth.state ?? ""}` : "—"}
         />
       </div>
+    </article>
+  );
+}
+
+const DAY_TYPE_LABELS: Record<string, string> = {
+  TREND_UP: "Trend up",
+  TREND_DOWN: "Trend down",
+  RANGE: "Range",
+  VOLATILE: "Volatile – stand aside",
+  UNDECIDED: "Undecided",
+};
+
+function DayTypeCard({ dayType }: { dayType: DayType | null }) {
+  if (!dayType?.available) {
+    return (
+      <article className="panel p-5 sm:p-6">
+        <p className="eyebrow">Today&apos;s market</p>
+        <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+          No day type yet. It is worked out from NIFTY 50 once the opening range completes (9:30 AM) and updates every minute.
+        </p>
+      </article>
+    );
+  }
+  const name = dayType.day_type ?? "UNDECIDED";
+  const tone =
+    name === "TREND_UP" ? "status-good" : name === "TREND_DOWN" || name === "VOLATILE" ? "status-bad" : "status-watch";
+  const metric = (key: string) => {
+    const value = dayType.metrics[key];
+    return typeof value === "number" ? value : null;
+  };
+  const efficiency = metric("efficiency");
+  const move = metric("move_percent");
+  const gap = metric("gap_percent");
+  const breadth = metric("breadth_ratio");
+  const orAtr = metric("opening_range_atr");
+  return (
+    <article className="panel p-5 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="eyebrow">Today&apos;s market · day type</p>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <span className={`status-pill ${tone}`}>{DAY_TYPE_LABELS[name] ?? name}</span>
+            <span className="text-sm text-slate-500 dark:text-slate-400">
+              {dayType.allowed_sides.length === 0
+                ? "No side suits this day"
+                : dayType.allowed_sides.length === 2
+                  ? "Both sides; range setups only"
+                  : `${titleCase(dayType.allowed_sides[0])} setups only`}
+            </span>
+          </div>
+        </div>
+        <span className="text-[11px] font-semibold uppercase tracking-[.14em] text-slate-500">
+          Advisory only · no trade reads this
+        </span>
+      </div>
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <Metric label="NIFTY gap" value={gap != null ? `${gap.toFixed(2)}%` : "—"} />
+        <Metric label="Move since open" value={move != null ? `${move.toFixed(2)}%` : "—"} />
+        <Metric label="Move efficiency" value={efficiency != null ? efficiency.toFixed(2) : "—"} />
+        <Metric label="Opening range / daily ATR" value={orAtr != null ? `${orAtr.toFixed(2)}x` : "—"} />
+        <Metric label="Breadth (above VWAP)" value={breadth != null ? `${(breadth * 100).toFixed(0)}%` : "—"} />
+      </div>
+      {dayType.reasons.length > 0 && (
+        <ul className="mt-4 list-disc space-y-1 pl-5 text-sm text-slate-600 dark:text-slate-300">
+          {dayType.reasons.map((reason) => (
+            <li key={reason}>{reason}</li>
+          ))}
+        </ul>
+      )}
+      {dayType.changes.length > 1 && (
+        <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+          Changed today:{" "}
+          {dayType.changes
+            .filter((change) => change.from)
+            .map((change) => `${formatIstTimestamp(change.at)} ${DAY_TYPE_LABELS[change.from ?? ""] ?? change.from} → ${DAY_TYPE_LABELS[change.to] ?? change.to}`)
+            .join(" · ")}
+        </p>
+      )}
     </article>
   );
 }

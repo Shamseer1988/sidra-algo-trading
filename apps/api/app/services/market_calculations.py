@@ -353,6 +353,31 @@ def nifty_regime(candles: list[CompletedCandle], fast_period: int, slow_period: 
     }
 
 
+def session_trend(candles: list[CompletedCandle]) -> dict[str, float | None]:
+    """The session's open, its move since then, and how straight that move was.
+
+    ``efficiency`` is Kaufman's efficiency ratio over the session's closes: the
+    net move divided by the sum of every candle-to-candle move. 1.0 is a
+    straight line; a day that went nowhere through a lot of movement is near 0.
+    Used by the advisory day-type classifier (``day_type.py``) only.
+    """
+    if not candles:
+        return {"open": None, "move_percent": None, "efficiency": None}
+    first_open = candles[0].open
+    last_close = candles[-1].close
+    path = Decimal("0")
+    previous = first_open
+    for candle in candles:
+        path += abs(candle.close - previous)
+        previous = candle.close
+    net = last_close - first_open
+    return {
+        "open": _decimal(first_open),
+        "move_percent": _decimal(net / first_open * Decimal("100")) if first_open > 0 else None,
+        "efficiency": _decimal(abs(net) / path) if path > 0 else 0.0,
+    }
+
+
 def india_vix_state(
     level: float | None,
     prior_level: float | None,
@@ -545,4 +570,5 @@ def indicator_snapshot(
         else relative_strength(active, active_benchmark)
     )
     values["nifty_regime"] = nifty_regime(active, fast_ema_period, slow_ema_period) if is_nifty else None
+    values["session_trend"] = session_trend(active) if is_nifty else None
     return values
