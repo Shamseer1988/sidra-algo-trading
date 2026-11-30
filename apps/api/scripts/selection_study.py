@@ -37,23 +37,21 @@ import json
 import sys
 import time
 from array import array
-from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from decimal import Decimal
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from run_sweep import CANDLE_BATCH, CANDLE_COLUMNS, _ranked_only, completed  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
 from app.db.models import ApplicationSetting, MarketCandle  # noqa: E402
 from app.db.session import SessionLocal  # noqa: E402
 from app.services.market_calculations import CompletedCandle  # noqa: E402
 from app.services.trading_calendar import MARKET_TIMEZONE  # noqa: E402
-from run_sweep import CANDLE_BATCH, CANDLE_COLUMNS, _ranked_only, completed  # noqa: E402
 
 RULE = "=" * 104
 MAIN_STRATEGY = "rs-pullback-default"
@@ -400,9 +398,12 @@ def select_day(
             break
         if gap_minutes and taken and c.entered - taken[-1].entered < timedelta(minutes=gap_minutes):
             continue
-        if early_cap is not None and c.entered.strftime("%H:%M") < early_until:
-            if sum(1 for t in taken if t.entered.strftime("%H:%M") < early_until) >= early_cap:
-                continue
+        if (
+            early_cap is not None
+            and c.entered.strftime("%H:%M") < early_until
+            and sum(1 for t in taken if t.entered.strftime("%H:%M") < early_until) >= early_cap
+        ):
+            continue
         taken.append(c)
     return taken
 
