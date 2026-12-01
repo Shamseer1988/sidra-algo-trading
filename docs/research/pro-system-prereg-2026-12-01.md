@@ -370,3 +370,25 @@ before any C3-C5 result was seen.
 
 **Intervals**
 - Month-block bootstrap, 4,000 resamples, percentile interval at 99%.
+
+### A3 (2 Dec 2026, before the first run of `pro_put_spread_study.py`)
+
+These were written after C2-C5 had been seen, and before C6 was run.
+
+**Lot size**
+- The option extract has no lot-size column, so C6 is scored per 75-unit lot
+  throughout, as `fo_f1.py` was.
+- Every check is a sign or a ratio, so the lot size changes only the fixed ₹20
+  an order slightly.
+
+**Entry and data handling**
+- "Nearest strike" breaks a tie toward the lower strike.
+- An expiry is skipped when either leg has no close or the sold leg did not
+  trade that day.
+- A week with fewer sessions than the rule needs (entry before the previous
+  expiry) is skipped.
+- The exercise STT on a long leg that finishes in the money is charged.
+
+**Checks**
+- The 1.5× check multiplies the slippage and the fees by 1.5.
+- The year check uses 2019-2024, by expiry year.
