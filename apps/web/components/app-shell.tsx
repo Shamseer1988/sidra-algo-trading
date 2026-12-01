@@ -34,6 +34,7 @@ import { StrategyBuilder } from "../features/strategies/strategy-builder";
 import { SubscriptionsPanel } from "../features/strategies/subscriptions";
 import { SwingWorkspace } from "../features/swing/swing-workspace";
 import { ResultsCalendarPanel } from "../features/scanner/results-calendar-panel";
+import { PortfolioWorkspace } from "../features/portfolio/portfolio-workspace";
 import { ResearchLab } from "../features/research/research-lab";
 import { DiagnosticsPanel } from "../features/reports/diagnostics-panel";
 import { SystemHealthPanel } from "../features/system/system-health-panel";
@@ -197,6 +198,9 @@ export function AppShell() {
       break;
     case "swing":
       content = <SwingWorkspace tab={showing ?? "portfolio"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
+      break;
+    case "portfolio":
+      content = <PortfolioWorkspace tab={showing ?? "books"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
       break;
     case "research":
       content = <ResearchLab tab={showing ?? "overview"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;

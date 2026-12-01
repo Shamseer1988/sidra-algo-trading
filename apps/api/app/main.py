@@ -25,6 +25,7 @@ from app.api.routes import (
     market_data,
     oms,
     paper,
+    portfolio,
     research,
     results_calendar,
     risk,
@@ -171,6 +172,7 @@ app.include_router(live.router, prefix="/api/v1")
 app.include_router(live_shadow.router, prefix="/api/v1")
 app.include_router(universe.router, prefix="/api/v1")
 app.include_router(swing.router, prefix="/api/v1")
+app.include_router(portfolio.router, prefix="/api/v1")
 app.include_router(charges.router, prefix="/api/v1")
 app.include_router(connections.router, prefix="/api/v1")
 app.include_router(swing_tools.router, prefix="/api/v1")

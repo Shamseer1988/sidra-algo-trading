@@ -10,6 +10,7 @@ import {
   Landmark,
   Layers,
   LineChart,
+  PieChart,
   RadioTower,
   ScrollText,
   Settings2,
@@ -54,6 +55,7 @@ export type WorkspaceId =
   | "risk"
   | "settings"
   | "swing"
+  | "portfolio"
   | "research"
   // Admin & diagnostics
   | "backtesting"
@@ -98,6 +100,10 @@ export const navigationSections: NavigationSection[] = [
     items: [{ id: "swing", label: "Swing (paper)", icon: Layers, desk: "swing" }],
   },
   {
+    label: "Portfolio desk",
+    items: [{ id: "portfolio", label: "Portfolio (paper)", icon: PieChart }],
+  },
+  {
     label: "Admin & diagnostics",
     collapsible: true,
     items: [
@@ -124,6 +130,7 @@ export const workspaceMeta: Record<WorkspaceId, { eyebrow: string; title: string
   risk: { eyebrow: "Safety controls", title: "Risk" },
   settings: { eyebrow: "Configuration", title: "Settings" },
   swing: { eyebrow: "Paper only — no real orders", title: "Swing desk" },
+  portfolio: { eyebrow: "Monthly rules-based portfolio — paper only, not advice", title: "Portfolio desk" },
   research: { eyebrow: "Evidence before money", title: "Research Lab" },
   backtesting: { eyebrow: "Research", title: "Backtesting" },
   oms: { eyebrow: "Execution lifecycle", title: "OMS operations" },
@@ -190,6 +197,12 @@ export const workspaceTabs: Partial<Record<WorkspaceId, WorkspaceTab[]>> = {
     { id: "history", label: "History" },
     { id: "backtest", label: "Backtest" },
     { id: "data", label: "Data & events" },
+  ],
+  portfolio: [
+    { id: "books", label: "Books" },
+    { id: "preview", label: "If the month ended today" },
+    { id: "history", label: "Months" },
+    { id: "settings", label: "Settings" },
   ],
   settings: [
     { id: "general", label: "General" },

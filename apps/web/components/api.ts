@@ -612,6 +612,56 @@ function brokerBookQuery({ broker, force }: { broker?: string; force?: boolean }
 
 export type ResultsCalendar = { days: Record<string, { symbols: string[]; sources: string[] }>; updated_at?: string };
 export type ResultsUpload = { parsed: { rows: number; kind: string | null; nifty200: number; other: number }; event_days_added: string[]; calendar: ResultsCalendar };
+export type PortfolioSettings = { enabled: boolean; monthly_contribution: number; variants: string[] };
+export type PortfolioTrade = { side: "BUY" | "SELL"; symbol: string; token: string; quantity: number; price: number; value: number; charges: number; reason: string };
+export type PortfolioRankRow = { rank: number; symbol: string; mom_pct: number; vol_pct: number };
+export type PortfolioRun = {
+  month: string;
+  signal_date: string;
+  fill_date: string;
+  contribution: number;
+  tax_paid: number;
+  charges: number;
+  cash_after: number;
+  value_after: number;
+  benchmark_value_after: number;
+  detail: { trades?: PortfolioTrade[]; ranking?: PortfolioRankRow[]; universe?: number; target_value?: number; skipped?: string[] };
+};
+export type PortfolioHolding = {
+  symbol: string;
+  quantity: number;
+  basis: number;
+  last_close: number | null;
+  last_close_date: string | null;
+  value: number | null;
+  unrealised: number | null;
+  first_bought: string;
+  weight_pct: number | null;
+};
+export type PortfolioBook = {
+  id: string;
+  name: string;
+  evidence: string;
+  evidence_note: string;
+  active: boolean;
+  started_on: string;
+  months_run: number;
+  contributed: number;
+  cash: number;
+  value: number;
+  realised_gain: number;
+  tax_paid: number;
+  charges_paid: number;
+  xirr: number | null;
+  benchmark_value: number;
+  benchmark_xirr: number | null;
+  as_of: string;
+  holdings: PortfolioHolding[];
+  last_run: PortfolioRun | null;
+};
+export type PortfolioVariantInfo = { id: string; name: string; evidence: string; note: string };
+export type PortfolioOverview = { settings: PortfolioSettings; paper_only: boolean; books: PortfolioBook[]; variants: PortfolioVariantInfo[]; disclaimer: string };
+export type PortfolioPreview = { as_of: string | null; universe?: number; variants: Record<string, PortfolioRankRow[]> };
 export const api = {
   me: () => request<User>("/auth/me"), login: (email: string, password: string) => request<{ email: string; role: string }>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }), refresh: () => request<{ email: string; role: string }>("/auth/refresh", { method: "POST" }), logout: () => request<void>("/auth/logout", { method: "POST" }), sessions: () => request<UserSession[]>("/auth/sessions"), revokeSession: (id: string) => request<void>(`/auth/sessions/${id}`, { method: "DELETE" }), auditLogs: () => request<AuditLog[]>("/auth/audit-logs"), overview: () => request<Overview>("/system/overview"), researchWorker: () => request<ResearchWorkerStatus>("/research/worker"), researchJobs: () => request<ResearchJob[]>("/research/jobs"), cancelResearchJob: (id: string) => request<ResearchJob>(`/research/jobs/${id}/cancel`, { method: "POST" }), researchDatasets: () => request<ResearchDataset[]>("/research/datasets"), researchHypotheses: () => request<ResearchHypothesis[]>("/research/hypotheses"), createHypothesis: (body: { title: string; statement: string; rationale?: string }) => request<ResearchHypothesis>("/research/hypotheses", { method: "POST", body: JSON.stringify(body) }), researchExperiments: () => request<ResearchExperiment[]>("/research/experiments"), researchExperiment: (id: string) => request<ResearchExperimentDetail>(`/research/experiments/${id}`), createExperiment: (body: NewExperiment) => request<ResearchExperiment>("/research/experiments", { method: "POST", body: JSON.stringify(body) }), registerExperiment: (id: string) => request<ResearchExperiment>(`/research/experiments/${id}/register`, { method: "POST" }), scoreHoldout: (id: string) => request<ResearchExperiment>(`/research/experiments/${id}/holdout`, { method: "POST", body: JSON.stringify({ confirm_single_use: true }) }), marketSession: (at?: string) => request<MarketSession>(`/system/market-session${at ? `?at=${encodeURIComponent(at)}` : ""}`), scanner: () => request<ScannerStatus>("/scanner/status"), dataQuality: () => request<DataQuality[]>("/scanner/data-quality"), evaluations: (limit = 100) => request<ScannerEvaluation[]>(`/scanner/evaluations?limit=${limit}`), signals: () => request<PaperSignal[]>("/scanner/signals"), paperSummary: () => request<PaperExecutionSummary>("/paper/summary"), paperOrders: () => request<PaperOrder[]>("/paper/orders"), paperPositions: () => request<PaperPosition[]>("/paper/positions"), paperRiskSummary: () => request<PaperRiskSummary>("/risk/summary"), shadowOrders: () => request<ShadowOrder[]>("/shadow/orders"), shadowSummary: () => request<ShadowSummary>("/shadow/summary"), omsOrders: () => request<OmsOrder[]>("/oms/orders"), omsReconciliations: () => request<OmsReconciliation[]>("/oms/reconciliations"), runOmsReconciliation: () => request<OmsReconciliation>("/oms/reconciliations/run", { method: "POST" }), backtests: () => request<BacktestRun[]>("/backtests"), runBacktest: (input: { start_date: string; end_date: string; instrument_tokens: string[]; strategy_ids: string[]; timeframe_seconds: number }) => request<BacktestRunDetail>("/backtests/run", { method: "POST", body: JSON.stringify(input) }), sweeps: () => request<BacktestSweep[]>("/backtests/sweeps"), createSweep: (input: { strategy_id: string; start_date: string; end_date: string; instrument_tokens: string[]; validation_fraction: number; parameter_grid: Record<string, number[]> }) => request<BacktestSweep>("/backtests/sweeps", { method: "POST", body: JSON.stringify(input) }), promoteSweepCombination: (id: string, index: number) => request<PaperStrategy[]>(`/backtests/sweeps/${id}/promote?combination_index=${index}`, { method: "POST" }), candles: (instrument: string, sessionDate: string) => request<MarketCandle[]>(`/market-data/candles/${encodeURIComponent(instrument)}?session_date=${encodeURIComponent(sessionDate)}`), strategies: () => request<PaperStrategy[]>("/settings/strategies"), strategyMetrics: () => request<StrategyMetric[]>("/settings/strategies/metrics"), strategyDefinitions: () => request<StrategyDefinition[]>("/settings/strategies/definitions"), strategyDetail: (id: string) => request<StrategyDetail>(`/settings/strategies/${encodeURIComponent(id)}/detail`), updateStrategies: (items: PaperStrategy[]) => request<PaperStrategy[]>("/settings/strategies", { method: "PUT", body: JSON.stringify(items) }), startScanner: () => request<ScannerStatus>("/scanner/start", { method: "POST" }), stopScanner: () => request<ScannerStatus>("/scanner/stop", { method: "POST" }), universe: (sessionDate?: string) => request<UniverseEntry[]>(`/universe${historyQuery({ session_date: sessionDate })}`), universeSummary: (sessionDate?: string) => request<UniverseSummary>(`/universe/summary${historyQuery({ session_date: sessionDate })}`), refreshUniverse: () => request<UniverseSummary>("/universe/refresh", { method: "POST" }), marketRegime: () => request<MarketRegime>("/market-data/regime"), dayType: () => request<DayType>("/market-data/day-type"), scoreAnalysis: () => request<ScoreAnalysis>("/journal/score-analysis"), controls: () => request<TradingControls>("/settings/trading"), updateControls: (controls: TradingControls) => request<TradingControls>("/settings/trading", { method: "PUT", body: JSON.stringify(controls) }), settingsCatalog: () => request<SettingsCatalog>("/settings/trading/catalog"), indicatorCatalog: () => request<IndicatorCatalog>("/settings/indicators/catalog"), updateIndicators: (indicators: IndicatorSettings) => request<IndicatorSettings>("/settings/indicators", { method: "PUT", body: JSON.stringify(indicators) }), brokerSnapshot: (options: { broker?: string; force?: boolean } = {}) => request<BrokerSnapshot>(`/broker-books/snapshot${brokerBookQuery(options)}`), brokerChoices: () => request<BrokerChoices>("/broker-books/brokers"), tradingStatus: () => request<TradingStatus>("/safety/trading-status"), notificationCatalog: () => request<NotificationCatalog>("/settings/notifications"), updateNotifications: (values: Record<string, boolean>) => request<Record<string, boolean>>("/settings/notifications", { method: "PUT", body: JSON.stringify(values) }), settingsHistory: () => request<SettingRevision[]>("/settings/trading/history"), riskPresets: () => request<RiskPreset[]>("/settings/trading/presets"), applyRiskPreset: (preset: string, confirmRiskIncrease: boolean) => request<TradingControls>(`/settings/trading/presets/${encodeURIComponent(preset)}`, { method: "POST", body: JSON.stringify({ preset, confirm_risk_increase: confirmRiskIncrease }) }),
 
@@ -619,6 +669,12 @@ export const api = {
   resultsCalendar: () => request<ResultsCalendar>("/results-calendar"),
   uploadResultsCalendar: (body: { csv_text: string; reason: string }) =>
     request<ResultsUpload>("/results-calendar/upload", { method: "POST", body: JSON.stringify(body) }),
+  portfolioOverview: () => request<PortfolioOverview>("/portfolio"),
+  portfolioRuns: (book: string) => request<PortfolioRun[]>(`/portfolio/runs/${encodeURIComponent(book)}`),
+  portfolioPreview: () => request<PortfolioPreview>("/portfolio/preview"),
+  portfolioSettings: () => request<PortfolioSettings>("/portfolio/settings"),
+  savePortfolioSettings: (value: PortfolioSettings & { reason: string | null }) =>
+    request<PortfolioSettings>("/portfolio/settings", { method: "PUT", body: JSON.stringify(value) }),
   swingStrategies: () => request<SwingStrategy[]>("/swing/strategies"),
   setSwingStrategyMode: (id: string, mode: StrategyMode, reason: string | null) =>
     request<SwingStrategy[]>(`/swing/strategies/${encodeURIComponent(id)}/mode`, { method: "PUT", body: JSON.stringify({ mode, reason }) }),

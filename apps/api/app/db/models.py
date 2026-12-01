@@ -1394,3 +1394,72 @@ class ResearchExperimentResult(Base):
     dataset_sha256: Mapped[str] = mapped_column(String(64))
     summary: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PortfolioBook(TimestampMixin, Base):
+    """One monthly portfolio rule's paper account: its cash and its NIFTY SIP benchmark.
+
+    One row per rule (``id`` is the variant, e.g. ``V1_MOM20``). Paper only:
+    nothing reads this table to place an order.
+    """
+
+    __tablename__ = "portfolio_books"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    started_on: Mapped[date] = mapped_column(Date)
+    cash: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    contributed: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    tax_paid: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    charges_paid: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    # The same contributions put into the NIFTY index at each fill day's open.
+    benchmark_units: Mapped[Decimal] = mapped_column(Numeric(24, 8), default=Decimal("0"))
+
+
+class PortfolioLot(TimestampMixin, Base):
+    """One purchase on a portfolio book, FIFO for tax, closed whole when the share is sold."""
+
+    __tablename__ = "portfolio_lots"
+    __table_args__ = (Index("ix_portfolio_lots_book_status", "book_id", "status"),)
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    book_id: Mapped[str] = mapped_column(ForeignKey("portfolio_books.id", ondelete="CASCADE"))
+    instrument_token: Mapped[str] = mapped_column(String(64), index=True)
+    symbol: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(8), default="OPEN")
+    quantity: Mapped[int] = mapped_column(Integer)
+    buy_date: Mapped[date] = mapped_column(Date)
+    buy_price: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    buy_charges: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    sell_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    sell_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    sell_quantity: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    proceeds: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    gain: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    short_term: Mapped[bool | None] = mapped_column(nullable=True)
+
+    @property
+    def basis(self) -> Decimal:
+        return (self.buy_price * self.quantity + self.buy_charges).quantize(Decimal("0.01"))
+
+
+class PortfolioRun(Base):
+    """One month's rebalance on one book: what was decided, from which data, and what it cost."""
+
+    __tablename__ = "portfolio_runs"
+    __table_args__ = (UniqueConstraint("book_id", "month", name="uq_portfolio_runs_book_month"),)
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    book_id: Mapped[str] = mapped_column(ForeignKey("portfolio_books.id", ondelete="CASCADE"), index=True)
+    month: Mapped[date] = mapped_column(Date)  # first day of the month
+    signal_date: Mapped[date] = mapped_column(Date)
+    fill_date: Mapped[date] = mapped_column(Date)
+    contribution: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    tax_paid: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    charges: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    cash_after: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    value_after: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    benchmark_value_after: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    # The trades with their reasons, the top of the ranking with its scores, and
+    # anything skipped. The columns say how much; this says why.
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

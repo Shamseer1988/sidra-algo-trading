@@ -184,6 +184,24 @@ async def process(settings, now: datetime, *, new_entries: bool = True) -> list[
     return reports
 
 
+async def portfolio_enabled() -> bool:
+    from app.services.portfolio_runner import portfolio_settings
+
+    async with SessionLocal() as session:
+        return (await portfolio_settings(session)).enabled
+
+
+async def run_portfolio(settings, now: datetime) -> dict:  # noqa: ANN001
+    """The monthly portfolio desk's due months, paper only (``app.services.portfolio_runner``)."""
+    from app.services.portfolio_runner import run_due
+
+    async with SessionLocal() as session:
+        costs = await swing_cost_model(session)
+    return await run_due(
+        SessionLocal, settings.upstox_nifty_benchmark_key, nifty200(), last_final_day(now), costs, now.date()
+    )
+
+
 async def announce(settings, report: EveningReport, logger) -> None:  # noqa: ANN001
     from app.services.telegram import TelegramNotificationService
 
@@ -208,7 +226,10 @@ async def run() -> None:
             enabled = await swing_enabled()
             # Off stops new plans, never the positions already held: those are
             # still managed to their exits, and waiting plans are cancelled.
-            if not market_quiet(now) and (enabled or await positions_held()):
+            swing_active = enabled or await positions_held()
+            # The monthly portfolio desk shares the daily candles and the quiet hours.
+            portfolio_active = await portfolio_enabled()
+            if not market_quiet(now) and (swing_active or portfolio_active):
                 due = last_fetch is None or loop.time() - last_fetch >= FETCH_EVERY_SECONDS
                 # Only a fetch that happened starts the hour: with no token yet,
                 # the next look is in fifteen minutes.
@@ -216,7 +237,7 @@ async def run() -> None:
                     last_fetch = loop.time()
                 waiting = None
                 try:
-                    reports = await process(settings, now, new_entries=enabled)
+                    reports = await process(settings, now, new_entries=enabled) if swing_active else []
                 except NotReady as not_ready:
                     reports, waiting = not_ready.reports, not_ready.detail
                 for report in reports:
@@ -233,6 +254,15 @@ async def run() -> None:
                     logger.warning("swing.waiting_for_candles", **waiting)
                     # The day exists at the broker: look again next time round, not in an hour.
                     last_fetch = None
+                if portfolio_active:
+                    try:
+                        outcome = await run_portfolio(settings, now)
+                        if outcome.get("waiting"):
+                            logger.warning("portfolio.waiting", **outcome["waiting"])
+                            last_fetch = None
+                    except Exception:
+                        # A portfolio failure never stops the swing desk's evening.
+                        logger.exception("portfolio.cycle_failed")
         except Exception:
             logger.exception("swing.worker_cycle_failed")
         await asyncio.sleep(POLL_SECONDS)
