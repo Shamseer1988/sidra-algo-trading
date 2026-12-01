@@ -277,4 +277,35 @@ setting is changed by Claude. Pausing RS Pullback's live orders
 
 ## Amendments
 
-(none yet)
+### A1 (1 Dec 2026, Phase 2 data, before any C2-C6 test was run)
+
+What was fetched:
+
+- **Validation cash bhavcopy**, 2025-07-01 .. 2026-11-30.
+  - Fetched from the public NSE archives by `cm_fetch_val.py` into
+    `/opt/sidra-lab/cm_data/val`.
+  - 349 sessions. The 21 weekdays missing are all NSE holidays.
+  - Not read by any script yet. It stays sealed until a candidate passes
+    selection.
+- **NSE Financial Results archive**, 2015-01 .. 2021-12.
+  - 8 CSVs, 73,305 rows, in `research_data/nse_results_archive/`.
+  - The columns are the same as the 2022-25 file (company name, no symbol), so
+    the name matching of `results_day_study.py` applies.
+  - With the existing files, C4's calendar covers 2015 .. 2026.
+- **NSE block deals**, Dec 2021 .. Dec 2026.
+  - 5 CSVs, 9,170 rows, in `research_data/nse_block_deals/`.
+- **NIFTY lot size:** 65 since Jan 2026 (75 before). C6 uses the lot size in the
+  data for each date.
+
+Not fetched:
+
+- **NSE corporate announcements** (C2). The NSE page freezes for minutes even on
+  a one-month range, and the subject filter does not reduce the load. Only April
+  2022 was downloaded (11,508 rows), in `research_data/nse_announcements/`.
+- C2's announcement-based events therefore have no historical data.
+- Proposed, awaiting Shamseer's decision: until a bulk source is found, test C2
+  on its block-deal events alone. This would narrow C2; the rule and the pass
+  criteria would be unchanged.
+
+India VIX and NIFTY option data for 2025-07 onward are deferred until C6 passes
+selection.
