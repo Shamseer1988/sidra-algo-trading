@@ -33,6 +33,7 @@ import { StrategiesPanel } from "../features/strategies/strategies-panel";
 import { StrategyBuilder } from "../features/strategies/strategy-builder";
 import { SubscriptionsPanel } from "../features/strategies/subscriptions";
 import { SwingWorkspace } from "../features/swing/swing-workspace";
+import { ResultsCalendarPanel } from "../features/scanner/results-calendar-panel";
 import { PortfolioWorkspace } from "../features/portfolio/portfolio-workspace";
 import { ResearchLab } from "../features/research/research-lab";
 import { DiagnosticsPanel } from "../features/reports/diagnostics-panel";
@@ -176,6 +177,7 @@ export function AppShell() {
       content =
         showing === "universe" ? <UniverseWorkspace canOperate={Boolean(canOperate)} onMessage={setMessage} />
         : showing === "signals" ? <SignalsPanel signals={signals} />
+        : showing === "results" ? <ResultsCalendarPanel isAdmin={Boolean(isAdmin)} onMessage={setMessage} />
         : showing === "market" ? <MarketPanel session={marketSession} quality={dataQuality} overview={overview} scanner={scanner} regime={regime} dayType={dayType} onRefresh={refreshAll} />
         : <ScannerPanel scanner={scanner} safety={safety} dataQuality={dataQuality} refreshKey={scannerRevision} canOperate={Boolean(canOperate)} onStart={() => void scannerAction("start")} onStop={() => void scannerAction("stop")} onRefresh={refreshAll} />;
       break;

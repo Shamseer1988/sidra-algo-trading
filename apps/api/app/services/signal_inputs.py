@@ -67,6 +67,10 @@ DEFAULT_REQUIRED_INPUTS = {
     # The entry side is checked against VWAP, and ATR sizes the stop floor.
     # The session volume, daily ATR and yesterday's close it checks itself.
     "sip-momentum-v1": [ATR, VWAP],
+    # The 9:15-9:30 range and the results calendar it checks itself. ATR is
+    # what plan_trade sizes its (tiny, 0.1x) volatility floor against, and
+    # fourteen 1-minute candles exist long before the first 9:35 decision.
+    "results-orb-v1": [ATR],
 }
 
 

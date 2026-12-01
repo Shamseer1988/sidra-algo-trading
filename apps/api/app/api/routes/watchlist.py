@@ -21,6 +21,9 @@ class ShareView(BaseModel):
     in_nifty200: bool
     known: bool
     sector: str | None
+    # Whether a strategy with live orders may evaluate this share. True for
+    # every share when no live-eligible list is saved.
+    live_eligible: bool = True
 
 
 class BenchmarkOption(BaseModel):
@@ -37,6 +40,11 @@ class WatchlistView(BaseModel):
     applies: str
     max_shares: int
     updated_at: datetime | None
+    live_max_shares: int = watchlist_store.LIVE_MAX_SHARES
+    # None: every share above is live-eligible (no separate list saved).
+    live_instruments: list[str] | None = None
+    # The NIFTY 200 members, so the screen can add them all for paper strategies.
+    nifty200: list[ShareView] = []
 
 
 class SearchResult(BaseModel):
@@ -55,6 +63,10 @@ class SaveRequest(BaseModel):
     # Set by the screen only after its confirmation popup, which says the live
     # strategy may trade an added share with real money.
     confirm: bool = False
+    # The shares live strategies may evaluate. Left out, a saved live list is
+    # kept (narrowed to shares still in the watchlist), so a save from an older
+    # screen can never widen what live strategies see.
+    live_instruments: list[str] | None = None
 
 
 def _applies_now() -> str:
@@ -71,12 +83,31 @@ async def _view(session, settings) -> WatchlistView:  # noqa: ANN001
     keys = [k for k in watchlist_store.env_instruments(effective) if not watchlist_store.is_index(k)]
     names = await resolve_script_names(session, keys)
     benchmark = effective.upstox_nifty_benchmark_key
+    live = watchlist_store.live_eligible(saved)
+    shares = []
+    for share in await watchlist_store.describe(keys, names):
+        shares.append(ShareView(**share, live_eligible=live is None or share["instrument_key"] in live))
     return WatchlistView(
+        live_instruments=sorted(live) if live is not None else None,
+        nifty200=[
+            ShareView(
+                instrument_key=member.instrument_token,
+                symbol=member.symbol,
+                name=member.name,
+                in_nifty200=True,
+                known=True,
+                sector=None
+                if watchlist_store.sector_of(member.symbol).startswith("UNMAPPED:")
+                else watchlist_store.sector_of(member.symbol),
+                live_eligible=live is None or member.instrument_token in live,
+            )
+            for member in watchlist_store.nifty200()
+        ],
         source="screen" if saved else "server file",
         benchmark=benchmark,
         benchmark_name=watchlist_store.BENCHMARKS.get(benchmark, benchmark.split("|", 1)[-1]),
         benchmarks=[BenchmarkOption(key=k, name=v) for k, v in watchlist_store.BENCHMARKS.items()],
-        shares=[ShareView(**row) for row in await watchlist_store.describe(keys, names)],
+        shares=shares,
         applies=_applies_now(),
         max_shares=watchlist_store.MAX_SHARES,
         updated_at=row.updated_at if row is not None and saved else None,
@@ -117,11 +148,16 @@ async def save(
     """Replace the watchlist and benchmark. Needs ``confirm`` and a reason."""
     if not request.confirm:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Confirm the change first.")
+    previous = await watchlist_store.load(session)
+    live = request.live_instruments
+    if live is None and previous is not None and previous.live_instruments is not None:
+        wanted = set(request.instruments)
+        live = [key for key in previous.live_instruments if key in wanted]
     try:
-        saved = await watchlist_store.validate(request.instruments, request.benchmark)
+        saved = await watchlist_store.validate(request.instruments, request.benchmark, live)
     except watchlist_store.WatchlistError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
-    before = watchlist_store.apply(settings, await watchlist_store.load(session))
+    before = watchlist_store.apply(settings, previous)
     old_keys = set(watchlist_store.env_instruments(before))
     new_keys = set(saved.instruments)
     row = await session.get(ApplicationSetting, watchlist_store.WATCHLIST_KEY)
@@ -141,6 +177,7 @@ async def save(
                 "benchmark_from": before.upstox_nifty_benchmark_key,
                 "benchmark_to": saved.benchmark,
                 "count": len(saved.instruments),
+                "live_eligible": None if saved.live_instruments is None else len(saved.live_instruments),
                 "reason": request.reason,
             },
         )

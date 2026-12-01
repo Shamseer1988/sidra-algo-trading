@@ -173,6 +173,27 @@ PROFILES: dict[str, StrategyProfile] = {
             "(volume times move) is recorded so the paper record can be cut to each day's best one or three."
         ),
     ),
+    "results-orb-v1": StrategyProfile(
+        purpose=(
+            "Trades the one catalyst the research found real: a share reporting quarterly results moves more on "
+            "the day. Backtest 2022-25: +0.061R over 897 trades; one-time holdout: +0.008R over 592, with a lead "
+            "of +0.075R over ordinary days. Consistent, roughly break-even after costs. Paper only."
+        ),
+        regime=(
+            "Only works in results seasons (mid-January, April-May, July-August, October-November). Between "
+            "seasons it has nothing to trade and stands aside."
+        ),
+        entry=(
+            "On a share whose results were published after yesterday's 3:30 PM and before today's 9:15 AM: the "
+            "first 5-minute close beyond the 9:15-9:30 range between 9:35 and 11:30 AM, in that direction. Stop "
+            "at the range's other side, at least 0.8% away; no trade if it would be more than 4%. Held to 3 PM."
+        ),
+        does_not=(
+            "It never trades a share without results that morning, and it stands aside for the whole day when "
+            "the results calendar could not be read. Results released during market hours are left out, as in "
+            "the backtest."
+        ),
+    ),
 }
 
 GENERIC_PROFILE = StrategyProfile(

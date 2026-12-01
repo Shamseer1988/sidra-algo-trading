@@ -151,3 +151,105 @@ async def test_a_save_is_stored_audited_and_shown_and_reset_returns_to_env(admin
         reset = await routes.use_server_file(session, settings, admin)
     assert reset.source == "server file"
     assert [share.instrument_key for share in reset.shares] == [OUTSIDE]
+
+
+# --- the live-eligible list (3 Dec 2026) ----------------------------------------------
+#
+# Growing the scan to the NIFTY 200 for paper strategies must never hand those
+# shares to a strategy with live orders. A list longer than LIVE_MAX_SHARES must
+# name its live-eligible shares, a save that leaves them out keeps the saved
+# ones, and the scanner offers a live strategy only those.
+
+
+def test_a_paper_strategy_sees_everything_and_a_live_one_only_its_list():
+    live = frozenset({ADANIPORTS})
+    assert watchlist_store.may_evaluate(False, OUTSIDE, live)
+    assert watchlist_store.may_evaluate(True, ADANIPORTS, live)
+    assert not watchlist_store.may_evaluate(True, OUTSIDE, live)
+    assert watchlist_store.may_evaluate(True, OUTSIDE, None)  # no list saved: as before
+    assert not watchlist_store.may_evaluate(True, OUTSIDE, frozenset())
+
+
+def test_a_list_saved_before_the_field_existed_keeps_every_share_live():
+    old = SavedWatchlist.model_validate({"instruments": [OUTSIDE, ADANIPORTS], "benchmark": "NSE_INDEX|Nifty 50"})
+    assert watchlist_store.live_eligible(old) is None
+    assert watchlist_store.live_eligible(None) is None
+
+
+async def test_live_list_must_be_inside_the_watchlist():
+    with pytest.raises(watchlist_store.WatchlistError, match="also be in the watchlist"):
+        await watchlist_store.validate([ADANIPORTS], "NSE_INDEX|Nifty 50", [OUTSIDE])
+    saved = await watchlist_store.validate([OUTSIDE, ADANIPORTS], "NSE_INDEX|Nifty 50", [ADANIPORTS])
+    assert saved.live_instruments == [ADANIPORTS]
+
+
+async def test_a_long_list_needs_a_live_list(monkeypatch):
+    many = [f"NSE_EQ|INE{k:09d}" for k in range(watchlist_store.LIVE_MAX_SHARES + 1)]
+
+    async def master(force=False):
+        return ({k: Listing(k, k[-5:], k, False, "Upstox NSE list") for k in many}, {"NSE_INDEX|Nifty 50": "Nifty 50"})
+
+    monkeypatch.setattr(watchlist_store, "_upstox_master", master)
+    with pytest.raises(watchlist_store.WatchlistError, match="needs its live-eligible list"):
+        await watchlist_store.validate(many, "NSE_INDEX|Nifty 50")
+    saved = await watchlist_store.validate(many, "NSE_INDEX|Nifty 50", many[:33])
+    assert len(saved.instruments) == len(many) and len(saved.live_instruments) == 33
+    with pytest.raises(watchlist_store.WatchlistError, match="live-eligible shares"):
+        await watchlist_store.validate(many, "NSE_INDEX|Nifty 50", many)
+
+
+async def test_a_save_without_a_live_list_keeps_the_saved_one(admin):
+    settings = get_settings()
+    async with SessionLocal() as session:
+        await routes.save(
+            routes.SaveRequest(
+                instruments=[OUTSIDE, ADANIPORTS],
+                benchmark="NSE_INDEX|Nifty 50",
+                reason="live only ports",
+                confirm=True,
+                live_instruments=[ADANIPORTS],
+            ),
+            session,
+            settings,
+            admin,
+        )
+    async with SessionLocal() as session:
+        view = await routes.save(
+            routes.SaveRequest(
+                instruments=[OUTSIDE, ADANIPORTS], benchmark="NSE_INDEX|Nifty 50", reason="older screen", confirm=True
+            ),
+            session,
+            settings,
+            admin,
+        )
+    assert view.live_instruments == [ADANIPORTS]
+    assert {s.instrument_key: s.live_eligible for s in view.shares} == {OUTSIDE: False, ADANIPORTS: True}
+
+
+async def test_the_scanner_offers_a_live_strategy_only_live_eligible_shares(admin):
+    from types import SimpleNamespace
+
+    from app.services.scanner_orchestration import PaperScannerOrchestrator
+
+    async with SessionLocal() as session:
+        await routes.save(
+            routes.SaveRequest(
+                instruments=[OUTSIDE, ADANIPORTS],
+                benchmark="NSE_INDEX|Nifty 50",
+                reason="scope",
+                confirm=True,
+                live_instruments=[ADANIPORTS],
+            ),
+            session,
+            get_settings(),
+            admin,
+        )
+    scanner = PaperScannerOrchestrator.__new__(PaperScannerOrchestrator)
+    scanner._live = {"date": None, "tokens": None}
+    scanner._logger = SimpleNamespace(exception=lambda *a, **k: None)
+    from datetime import date
+
+    scope = await scanner._live_scope(date(2026, 12, 3))
+    assert scope == frozenset({ADANIPORTS})
+    assert not watchlist_store.may_evaluate(True, OUTSIDE, scope)
+    assert watchlist_store.may_evaluate(False, OUTSIDE, scope)

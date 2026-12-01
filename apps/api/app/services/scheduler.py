@@ -745,6 +745,23 @@ async def _send_exit_alert(settings: Settings, result) -> None:
         logger.warning("scheduler.exit_alert_failed", error=str(exc))
 
 
+def _make_results_calendar_job(settings: Settings):
+    """Read NSE's latest results filings into the results calendar (``results_calendar``).
+
+    Paper strategy input only: the calendar decides which shares the
+    results-day breakout may look at. A failed read changes nothing and is
+    logged; the strategy then stands aside for a day with no entry.
+    """
+
+    async def _job() -> None:
+        from app.services import results_calendar
+
+        now = datetime.now(MARKET_TIMEZONE)
+        await results_calendar.refresh_from_nse(SessionLocal, settings, now.date(), logger)
+
+    return _job
+
+
 def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
     """Create and configure the APScheduler instance.
 
@@ -763,6 +780,29 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         name="Upstox Morning Token Renewal (08:30 IST)",
         replace_existing=True,
         misfire_grace_time=3600,  # allow up to 1 hour late if container was down
+    )
+
+    # The results calendar for the results-day breakout (paper): before the open,
+    # to catch filings made overnight and early in the morning, and in the
+    # evening for filings after the close. Weekend evenings too -- results are
+    # filed on Saturdays. A few requests to NSE each time; never in market hours.
+    scheduler.add_job(
+        _make_results_calendar_job(settings),
+        trigger=CronTrigger(day_of_week="mon-fri", hour="7-8", minute="0,20,40,52", timezone="Asia/Kolkata"),
+        id="results_calendar_morning",
+        name="Results calendar, morning NSE read (07:00-08:52 IST)",
+        replace_existing=True,
+        misfire_grace_time=600,
+        max_instances=1,
+    )
+    scheduler.add_job(
+        _make_results_calendar_job(settings),
+        trigger=CronTrigger(hour="18,21", minute=5, timezone="Asia/Kolkata"),
+        id="results_calendar_evening",
+        name="Results calendar, evening NSE read (18:05, 21:05 IST)",
+        replace_existing=True,
+        misfire_grace_time=3600,
+        max_instances=1,
     )
 
     # After the close and after settlement has had time to happen. The job skips

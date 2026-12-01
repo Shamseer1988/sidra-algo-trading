@@ -67,6 +67,10 @@ ABOUT: dict[str, str] = {
         "At 10:10 AM, picks shares that have traded far more than usual this morning and moved at least 1% from "
         "yesterday's close, on the same side of VWAP; holds to 3 PM with a stop half a daily ATR away. Paper only."
     ),
+    "results-orb-v1": (
+        "Only on shares whose quarterly results came out overnight: enters on the first 5-minute close beyond the "
+        "9:15-9:30 range, stop at its other side (0.8% to 4%), held to 3 PM. Paper only."
+    ),
 }
 
 # Starting values that differ from the generic defaults, per type. The SIP
@@ -84,6 +88,20 @@ TEMPLATE_OVERRIDES: dict[str, dict] = {
             "square_off_time": "15:00",
             "min_stop_distance_percent": 0.3,
             "stop_atr_multiple": 2.1,
+        },
+    },
+    # E1 as backtested: stop at the range's other side floored at 0.8%, no
+    # target (10R is never reached in a day), flat at 3 PM; results days only.
+    # The ATR multiple must be above zero; 0.1 of a 1-minute ATR is far inside
+    # the 0.8% floor, so it never widens the stop the backtest used.
+    "results-orb-v1": {
+        "max_trades_per_day": 10,
+        "minimum_score": 0,
+        "exit_rules": {
+            "target_rr": 10,
+            "square_off_time": "15:00",
+            "min_stop_distance_percent": 0.8,
+            "stop_atr_multiple": 0.1,
         },
     },
 }

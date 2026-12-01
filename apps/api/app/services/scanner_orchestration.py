@@ -15,9 +15,10 @@ from app.api.routes.settings import DEFAULT_TRADING_CONTROLS, TRADING_KEY, Tradi
 from app.core.config import Settings
 from app.db.models import ApplicationSetting, PaperSignal, ScannerEvaluation, ScanUniverseEntry, TelegramAlert
 from app.db.session import SessionLocal
+from app.services import results_calendar, watchlist_store
 from app.services.desks import INTRADAY_DESK, desk_enabled
 from app.services.entry_gate import entry_gate
-from app.services.extra_strategies import SIP_CANDIDATE_STATES, SIP_MOMENTUM_VERSION
+from app.services.extra_strategies import RESULTS_ORB_VERSION, SIP_CANDIDATE_STATES, SIP_MOMENTUM_VERSION
 from app.services.market_calculations import CompletedCandle
 from app.services.paper_execution import PaperOrderManager
 from app.services.paper_strategy import AWAITING, SIGNALLED
@@ -60,6 +61,8 @@ class PaperScannerOrchestrator:
         self._benchmark_token = benchmark_token or settings.nifty_benchmark_token
         self._benchmark_warned = False
         self._universe: dict[str, object] = {"date": None, "tokens": frozenset()}
+        self._live: dict[str, object] = {"date": None, "tokens": None}
+        self._results: dict[str, object] = {"date": None, "tokens": frozenset(), "checked": None}
 
     def _state_key(self, candle: CompletedCandle, strategy: StrategyConfiguration) -> str:
         return (
@@ -97,6 +100,49 @@ class PaperScannerOrchestrator:
         if side == "SHORT" and regime.get("allow_short") is False:
             return f"Market regime blocks short entries ({regime.get('reason', 'risk-on')})"
         return None
+
+    async def _live_scope(self, session_date) -> frozenset[str] | None:  # noqa: ANN001
+        """The live-eligible shares for this session, read once a day (``watchlist_store.live_eligible``).
+
+        None means every scanned share, which is the behaviour of a watchlist
+        saved before the live-eligible list existed. A failed read is not
+        cached and answers the empty set: for one candle no live strategy is
+        offered any share, which can cost a live signal but can never widen
+        what live strategies see.
+        """
+        if self._live.get("date") == session_date:
+            return self._live.get("tokens")  # type: ignore[return-value]
+        try:
+            async with SessionLocal() as session:
+                tokens = watchlist_store.live_eligible(await watchlist_store.load(session))
+        except Exception:
+            self._logger.exception("scanner.live_scope_read_failed")
+            return frozenset()
+        self._live = {"date": session_date, "tokens": tokens}
+        return tokens
+
+    async def _results_today(self, candle: CompletedCandle) -> frozenset[str]:
+        """Instrument keys with results to react to this session (``results_calendar``).
+
+        Cached for the day once found. An empty answer is re-read once a minute,
+        not cached, because the morning NSE read or an upload may land after the
+        first candle -- the same reason the universe gate re-reads.
+        """
+        minute = candle.opened_at
+        cached = self._results
+        if cached.get("date") == candle.session_date and cached.get("tokens"):
+            return cached["tokens"]  # type: ignore[return-value]
+        if cached.get("date") == candle.session_date and cached.get("checked") == minute:
+            return frozenset()
+        try:
+            async with SessionLocal() as session:
+                symbols = await results_calendar.symbols_on(session, candle.session_date)
+        except Exception:
+            self._logger.exception("scanner.results_calendar_read_failed")
+            symbols = None
+        tokens = results_calendar.tokens_for(symbols)
+        self._results = {"date": candle.session_date, "tokens": tokens, "checked": minute}
+        return tokens
 
     async def _in_active_universe(self, candle: CompletedCandle, controls: dict) -> bool:
         """When the dynamic universe is enabled, only score its selected instruments.
@@ -660,7 +706,21 @@ class PaperScannerOrchestrator:
         regime = await self._market_regime()
         async with SessionLocal() as session:
             strategies = await StrategyRegistry.enabled(session)
+        live_scope = await self._live_scope(candle.session_date)
         for strategy in strategies:
+            # A strategy with live orders is offered only the live-eligible
+            # shares; paper-only strategies scan the whole watchlist. Skipped
+            # here, before evaluation, so a live strategy never signals on -- or
+            # spends its daily ceilings on -- a share it may not trade.
+            if not watchlist_store.may_evaluate(strategy.live_orders, candle.instrument_token, live_scope):
+                continue
+            # The results-day breakout sees only the day's results shares; with
+            # no calendar entry for the day it sees none and stands aside.
+            if (
+                strategy.strategy_type == RESULTS_ORB_VERSION
+                and candle.instrument_token not in await self._results_today(candle)
+            ):
+                continue
             try:
                 await self._evaluate_strategy(candle, indicators, nifty, controls, strategy, regime)
             except Exception:
