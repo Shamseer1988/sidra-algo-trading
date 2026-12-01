@@ -309,3 +309,64 @@ Not fetched:
 
 India VIX and NIFTY option data for 2025-07 onward are deferred until C6 passes
 selection.
+
+**Decision (Shamseer, 1 Dec 2026):** option (a). C2 is tested on block-deal
+events only.
+
+### A2 (1 Dec 2026, before the first run of `pro_swing_study.py`)
+
+Implementation details that the text above leaves open. All of them were fixed
+before any C3-C5 result was seen.
+
+**Prices**
+- Prices are back-adjusted per share. A session counts as a corporate action when
+  either:
+  - NSE's previous close differs from the stored close by more than 0.5%; or
+  - the opening gap is outside 0.72 .. 1.6.
+
+  That level change is removed from all earlier prices.
+- Indicators and returns use adjusted prices.
+- Raw prices and traded value are used for the ₹50 floor, liquidity ranks and
+  the volume tests.
+
+**Universe**
+- A share needs 60 own sessions of history.
+- On each date it is ranked by the median traded value of its last 60 sessions,
+  including that date.
+
+**Holds and exits**
+- Holds count the entry session as session 1:
+  - C3 exits at the close of session 60 at the latest.
+  - C5 exits at the close of session 10 at the latest.
+  - C4 exits at the close of the 20th session after the entry session.
+- An exit signal on a close fills at the next open.
+
+**Slots and ranking**
+- A signal is skipped when one share costs more than the ₹12,500 slot.
+- A slot is busy up to and including its exit day.
+- A share already held is not bought again.
+- C4 has no ranking in the text above. Its ranking is the reaction-day return,
+  highest first.
+
+**Controls**
+- 5 control draws per trade.
+- Controls are not slot-limited.
+- The lead is the trade's net minus the mean of its controls.
+
+**Costs**
+- Charges are computed at ₹12,500 per leg: about ₹97, or 0.77% round trip, not
+  the "about 0.5%" estimated in section 1.
+- At 1.5×, both the slippage and the charges are multiplied by 1.5.
+
+**Data gaps**
+- Results-calendar names are matched through NSE's current `EQUITY_L.csv` and
+  the NIFTY 200 list. Companies delisted since 2015 are not matched; the count
+  is reported.
+
+**Sub-periods and C4 control (b)**
+- C4's calendar starts in 2015, so its 2010-14 sub-period is empty. C4 can
+  therefore pass check 6 only if both 2015-19 and 2020-Jun 25 are positive.
+- C4 control (b) covers all qualifying non-results days from 2015.
+
+**Intervals**
+- Month-block bootstrap, 4,000 resamples, percentile interval at 99%.
