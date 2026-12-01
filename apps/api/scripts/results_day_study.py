@@ -365,7 +365,7 @@ def main(argv: list[str] | None = None) -> int:
 
     rule = "=" * 100
     print(rule)
-    print(f"RESULTS-DAY STUDY  {a.start} .. {a.end}  (holdout from {HOLDOUT_START} NOT used)")
+    print(f"RESULTS-DAY STUDY  {a.start} .. {a.end}  " + ("(ONE-TIME HOLDOUT RUN)" if a.holdout else f"(holdout from {HOLDOUT_START} NOT used)"))
     print(
         f"pre-registered: docs/research/results-day-prereg-2026-12-01.md   intervals {es.CI_LEVEL:.2%} (Bonferroni, {TRIALS} trials)"
     )
