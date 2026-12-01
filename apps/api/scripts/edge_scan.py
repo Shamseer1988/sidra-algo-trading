@@ -130,9 +130,14 @@ def file_symbol(symbol: str) -> str:
     return symbol.replace("&", "_")
 
 
-def load_file(path: Path, start: date, end: date) -> list[Day]:
-    """One symbol's sessions in [start, end]; rows after ``end`` are never kept."""
-    end = min(end, HOLDOUT_START - timedelta(days=1))
+def load_file(path: Path, start: date, end: date, unsealed: bool = False) -> list[Day]:
+    """One symbol's sessions in [start, end]; rows after ``end`` are never kept.
+
+    The holdout (HOLDOUT_START onwards) is cut unless ``unsealed`` is passed, which
+    only the one-time holdout run does (docs/research/holdout-prereg-2026-12-01.md).
+    """
+    if not unsealed:
+        end = min(end, HOLDOUT_START - timedelta(days=1))
     days: dict[date, Day] = {}
     with gzip.open(path, "rt", newline="") as fh:
         for row in csv.reader(fh):
@@ -151,7 +156,7 @@ def load_file(path: Path, start: date, end: date) -> list[Day]:
             day.o[i], day.h[i], day.lo[i], day.c[i] = (float(x) for x in row[1:5])
             day.v[i] = float(row[5]) if len(row) > 5 and row[5] else 0.0
     out = [days[d] for d in sorted(days) if sum(1 for x in days[d].c if not math.isnan(x)) >= MIN_BARS]
-    assert all(x.session < HOLDOUT_START and x.session <= end for x in out)
+    assert all(x.session <= end and (unsealed or x.session < HOLDOUT_START) for x in out)
     return out
 
 

@@ -39,6 +39,7 @@ DRIFT_DAYS = 5
 MAX_FILING_LAG_DAYS = 75  # a late filing of an old quarter is not a catalyst
 OPEN, CLOSE = time(9, 15), time(15, 30)
 DELIVERY_NOTIONAL = 50_000.0
+HOLDOUT_END = date(2026, 11, 30)
 
 
 # ---------------------------------------------------------------- calendar
@@ -63,11 +64,34 @@ def parse_dt(s: str) -> datetime | None:
         return None
 
 
-def load_events(path: Path, names: dict[str, str]) -> tuple[dict[str, list[datetime]], dict]:
-    """Earliest dissemination per (symbol, period ended), before the holdout."""
+def _in_scope(t: datetime, holdout: bool) -> bool:
+    return (t.date() >= HOLDOUT_START) if holdout else (t.date() < HOLDOUT_START)
+
+
+def load_events(
+    path: Path, names: dict[str, str], holdout: bool = False, integrated: Path | None = None
+) -> tuple[dict[str, list[datetime]], dict]:
+    """Earliest dissemination per (symbol, period ended).
+
+    Selection run: only releases before the holdout. Holdout run (holdout=True):
+    only releases from HOLDOUT_START on, and the Integrated Filing - Financials
+    CSV (``integrated``, "Original" submissions, SYMBOL column) is joined in.
+    """
     first: dict[tuple[str, str], datetime] = {}
     unmatched: set[str] = set()
     rows = late = 0
+
+    def add(sym: str, t: datetime | None, period: date) -> None:
+        nonlocal late
+        if t is None or not _in_scope(t, holdout):
+            return
+        if (t.date() - period).days > MAX_FILING_LAG_DAYS:
+            late += 1
+            return
+        key = (sym, period.isoformat())
+        if key not in first or t < first[key]:
+            first[key] = t
+
     with path.open(newline="", encoding="utf-8-sig") as fh:
         for r in csv.DictReader(fh):
             rows += 1
@@ -75,23 +99,37 @@ def load_events(path: Path, names: dict[str, str]) -> tuple[dict[str, list[datet
             if sym is None:
                 unmatched.add(r["COMPANY NAME"])
                 continue
-            t = parse_dt(r.get("Exchange Dissemination Time") or "")
             try:
                 period = datetime.strptime(r["PERIOD ENDED"].strip(), "%d-%b-%Y").date()
             except ValueError:
                 continue
-            if t is None or t.date() >= HOLDOUT_START:
-                continue
-            if (t.date() - period).days > MAX_FILING_LAG_DAYS:
-                late += 1
-                continue
-            key = (sym, period.isoformat())
-            if key not in first or t < first[key]:
-                first[key] = t
+            add(sym, parse_dt(r.get("Exchange Dissemination Time") or ""), period)
+    if integrated is not None:
+        wanted = set(names.values())
+        with integrated.open(newline="", encoding="utf-8-sig") as fh:
+            reader = csv.reader(fh)
+            header = [h.strip().upper() for h in next(reader)]
+            col = {h: i for i, h in enumerate(header)}
+            for row in reader:
+                rows += 1
+                rec = {h: (row[i].strip() if i < len(row) else "") for h, i in col.items()}
+                if rec.get("TYPE OF SUBMISSION", "").lower() != "original" or rec.get("SYMBOL") not in wanted:
+                    continue
+                try:
+                    period = datetime.strptime(rec["QUARTER END DATE"].title(), "%d-%b-%Y").date()
+                except ValueError:
+                    continue
+                add(rec["SYMBOL"], parse_dt(rec.get("EXCHANGE DISSEMINATION TIME", "")), period)
     out: dict[str, list[datetime]] = defaultdict(list)
     for (sym, _p), t in first.items():
         out[sym].append(t)
-    meta = {"rows": rows, "matched_symbols": len(out), "events": len(first), "late_filings_dropped": late, "unmatched_names": len(unmatched)}
+    meta = {
+        "rows": rows,
+        "matched_symbols": len(out),
+        "events": len(first),
+        "late_filings_dropped": late,
+        "unmatched_names": len(unmatched),
+    }
     return {k: sorted(v) for k, v in out.items()}, meta
 
 
@@ -199,8 +237,8 @@ def _intraday_baseline(trade: es.Trade, days, k, pool_ok, rng) -> list[float]:
 
 
 def scan(args) -> dict:
-    path, symbol, times, start, end = args
-    days = es.load_file(Path(path), es.WARMUP_FROM, end)
+    path, symbol, times, start, end, unsealed = args
+    days = es.load_file(Path(path), es.WARMUP_FROM, end, unsealed=unsealed)
     sessions = [d.session for d in days]
     rng = random.Random(f"{CFG.seed}:{symbol}:results")
     reactions: dict[int, bool] = {}
@@ -235,7 +273,15 @@ def scan(args) -> dict:
             if v is not None:
                 lo, hi = max(1, k - CFG.baseline_window), min(len(days) - 1 - DRIFT_DAYS, k + CFG.baseline_window)
                 pool = [j for j in range(lo, hi + 1) if j not in event_set]
-                base = [b for b in (drift(days, rng.choice(pool), side) for _ in range(CFG.baseline_draws)) if b is not None] if pool else []
+                base = (
+                    [
+                        b
+                        for b in (drift(days, rng.choice(pool), side) for _ in range(CFG.baseline_draws))
+                        if b is not None
+                    ]
+                    if pool
+                    else []
+                )
                 out["E4_DRIFT_5D_LONG" if side > 0 else "E4_DRIFT_5D_SHORT_INFO"].append((d.session, v, base))
     return {"symbol": symbol, "out": out, "reactions": len([k for k in reactions if days[k].session >= start])}
 
@@ -267,7 +313,10 @@ def evaluate_bps(rows: list) -> dict:
     # 1.5x costs: add half a round trip of delivery cost again (approximate, at a flat price)
     half = delivery_cost_bps(1.0, 1.0) / 2
     ev = es.evaluate(main, lead, [(d, v - half) for d, v in main], CFG.seed)
-    ev["diag"] = {"cost_bps": delivery_cost_bps(1.0, 1.0), "baseline": es.stats([(d, sum(b) / len(b)) for d, _, b in rows if b], CFG.seed + 3)}
+    ev["diag"] = {
+        "cost_bps": delivery_cost_bps(1.0, 1.0),
+        "baseline": es.stats([(d, sum(b) / len(b)) for d, _, b in rows if b], CFG.seed + 3),
+    }
     return ev
 
 
@@ -280,17 +329,24 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--to", dest="end", type=date.fromisoformat, default=es.DEFAULT_TO)
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--json", type=Path)
+    ap.add_argument(
+        "--holdout", action="store_true", help="the one-time holdout run (docs/research/holdout-prereg-2026-12-01.md)"
+    )
+    ap.add_argument("--integrated", type=Path, help="Integrated Filing - Financials CSV (holdout run)")
     a = ap.parse_args(argv)
-    if a.end >= HOLDOUT_START:
+    if a.holdout:
+        a.start, a.end = HOLDOUT_START, HOLDOUT_END
+        es.CI_LEVEL = 0.95
+    elif a.end >= HOLDOUT_START:
         print("refusing: --to reaches the sealed holdout (2025-07-01 onwards)", file=sys.stderr)
         return 2
     names = load_names(a.names)
-    events, meta = load_events(a.results, names)
+    events, meta = load_events(a.results, names, holdout=a.holdout, integrated=a.integrated if a.holdout else None)
     tasks = []
     for sym, times in events.items():
         p = a.data_dir / f"{es.file_symbol(sym)}.csv.gz"
         if p.exists():
-            tasks.append((str(p), sym, times, a.start, a.end))
+            tasks.append((str(p), sym, times, a.start, a.end, a.holdout))
     meta["symbols_with_prices"] = len(tasks)
     meta["nifty200_names_without_events"] = sorted(set(names.values()) - set(events))
     by: dict[str, list] = defaultdict(list)
@@ -310,13 +366,17 @@ def main(argv: list[str] | None = None) -> int:
     rule = "=" * 100
     print(rule)
     print(f"RESULTS-DAY STUDY  {a.start} .. {a.end}  (holdout from {HOLDOUT_START} NOT used)")
-    print(f"pre-registered: docs/research/results-day-prereg-2026-12-01.md   intervals {es.CI_LEVEL:.2%} (Bonferroni, {TRIALS} trials)")
+    print(
+        f"pre-registered: docs/research/results-day-prereg-2026-12-01.md   intervals {es.CI_LEVEL:.2%} (Bonferroni, {TRIALS} trials)"
+    )
     print(
         f"calendar rows {meta['rows']}, events {meta['events']} on {meta['matched_symbols']} NIFTY 200 symbols"
         f" ({meta['symbols_with_prices']} with prices), late filings dropped {meta['late_filings_dropped']},"
         f" reaction sessions in range {reactions}"
     )
-    print(f"NIFTY 200 symbols with no matched result: {len(meta['nifty200_names_without_events'])} {meta['nifty200_names_without_events'][:15]}")
+    print(
+        f"NIFTY 200 symbols with no matched result: {len(meta['nifty200_names_without_events'])} {meta['nifty200_names_without_events'][:15]}"
+    )
     print(rule)
     passed = []
     for fam, ev in results["families"].items():
@@ -327,7 +387,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  vs base    {es.fmt(ev['lead'], unit)}")
         print(f"  1.5x cost  {es.fmt(ev['stressed'], unit)}")
         if unit == "R":
-            print(f"  gross {dg['gross_bps']:+.1f} bps - cost {dg['cost_bps']:.1f} bps; median stop {dg['median_stop_pct']:.2f}%; long {dg['long_share']:.0%}")
+            print(
+                f"  gross {dg['gross_bps']:+.1f} bps - cost {dg['cost_bps']:.1f} bps; median stop {dg['median_stop_pct']:.2f}%; long {dg['long_share']:.0%}"
+            )
         else:
             print(f"  delivery round trip {dg['cost_bps']:.1f} bps")
         print(f"  same rule on ordinary days {es.fmt(dg['baseline'], unit)}")
@@ -338,6 +400,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  VERDICT: {verdict}")
         if ev["pass"] and not fam.endswith("INFO"):
             passed.append(fam)
+    if a.holdout:
+        ev = results["families"]["E1_RESULTS_ORB"]
+        s, ld, st = ev["summary"], ev["lead"], ev["stressed"]
+        ok = s.get("n", 0) > 0 and ld.get("n", 0) > 0
+        strict = ok and s["n"] >= 100 and s["ci_low"] > 0 and ld["ci_low"] > 0 and s["pf"] >= 1.1 and st["mean"] > 0
+        consistent = ok and s["mean"] > 0 and ld["ci_low"] > 0
+        hv = "PASS" if strict else ("CONSISTENT (paper only)" if consistent else "FAIL")
+        results["holdout_verdict_E1"] = hv
+        print("\n" + rule)
+        print(f"HOLDOUT VERDICT for E1 (docs/research/holdout-prereg-2026-12-01.md, 95% intervals): {hv}")
+        print("E2-E4 above are information only in this run; the six-check verdict lines do not apply to the holdout.")
     print("\n" + rule)
     print(f"PASSED: {', '.join(passed) if passed else 'none'}")
     print("Read-only: no database, no broker.")

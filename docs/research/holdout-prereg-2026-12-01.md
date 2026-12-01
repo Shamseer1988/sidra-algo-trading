@@ -12,6 +12,14 @@ neither rule may be re-tuned and re-tested on it.
   as in `results_day_study.py` at commit efc5844.
 - Results calendar: NSE Financial Results, Equity, Quarterly, dissemination
   01-07-2025 .. 30-11-2026, downloaded 1 Dec 2026 through the NSE web page.
+- Amendment, made before any holdout price was loaded: the Financial Results page
+  holds only 95 rows for this range, because NSE moved quarterly results to
+  "Integrated Filing - Financials" in 2025. The holdout calendar is therefore the
+  Integrated Filing - Financials CSV (31,653 rows, downloaded 1 Dec 2026), joined
+  with those 95 rows. Only "Original" submissions count (revisions are not news);
+  the SYMBOL column is used directly; earliest "Exchange Dissemination Time" per
+  (symbol, quarter end); the same 75-day late-filing filter. Side effect noted:
+  the selection calendar also lacks the May 2025 results season for the same reason.
 - Prices: NIFTY 200 5-minute candles, 2025-07-01 .. 2026-11-26 (the last day held).
   Warm-up sessions before 2025-07-01 are loaded only for previous-close lookups.
 - Selection-period result: 897 trades, +0.061R, lead +0.121R.
