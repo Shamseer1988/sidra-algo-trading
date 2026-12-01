@@ -146,3 +146,24 @@ with the highest after-tax XIRR among PROMISING: **V1 MOM20**.
 Amendment V1, made before the validation run: the window ends on 2026-11-26, the
 last day of NIFTY data held (taken from the 5-minute file's daily first open and
 last close), so both sides are valued on the same day.
+
+## Validation result (2 Dec 2026, run once, commit 290a61c): V1 MOM20 CONSISTENT
+
+SIP from 2025-07-01 to 2026-11-26 (17 months, ₹17 lakh invested):
+
+| | V1 MOM20 | NIFTY 50 SIP |
+|---|---|---|
+| Time-weighted return | **+21.5%** | +1.3% |
+| XIRR after tax | **14.7%** | 6.8% |
+| Max drawdown | -11.3% | -14.3% |
+| Value after tax | ₹18.83 lakh | — |
+
+Costs over the window were ₹23,671 and tax ₹40,843.
+
+- The month-by-month record was mixed: V1 lagged in Oct and Nov 2026, when NIFTY
+  rallied 12% in November.
+- Seventeen months cannot prove an edge. This shows only that the effect did
+  not reverse out of sample.
+- The validation data is now spent for V1.
+- V2 (PROMISING, not validated) may be paper traded alongside V1, labelled as
+  such, at Shamseer's choice.
