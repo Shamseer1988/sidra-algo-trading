@@ -401,12 +401,56 @@ def evaluate(name: str, res: dict, res15: dict, bench: dict, last_day: date) -> 
     }
 
 
+VALIDATION_START, VALIDATION_END = date(2025, 7, 1), date(2026, 11, 26)  # last day the NIFTY series is held
+
+
+def validate(a) -> int:
+    """One-time validation: CONSISTENT if the variant's time-weighted return beats NIFTY over the window."""
+    global END, FIRST_CONTRIBUTION
+    END, FIRST_CONTRIBUTION = VALIDATION_END, VALIDATION_START
+    dates, px = load(a.cm_dir, END)
+    nifty, above = nifty_monthly(a.nifty, dates)
+    mes = [me for me in month_ends(dates) if dates[me + 1] >= FIRST_CONTRIBUTION]
+    unis = {me: scores_at(me, px) for me in mes}
+    bench = benchmark(dates, nifty, mes)
+    r = simulate(a.validate, dates, px, mes, unis, above)
+    tw, bt = twr_stats(r["monthly"]), twr_stats(bench["monthly"])
+    n = len(r["monthly"])
+    total = math.prod(1 + x for _, x in r["monthly"]) - 1
+    btotal = math.prod(1 + x for _, x in bench["monthly"]) - 1
+    verdict = "CONSISTENT" if total > btotal else "NOT CONSISTENT"
+    x_at = xirr(r["flows"], (dates[-1], r["after_tax_value"]))
+    bx = xirr(bench["flows"], (dates[-1], bench["after_tax_value"]))
+    rule = "=" * 100
+    print(rule)
+    print(f"PORTFOLIO DESK VALIDATION (ONE-TIME)  {a.validate}  SIP {VALIDATION_START}..{dates[-1]}  months {n}")
+    print(rule)
+    print(f"  time-weighted return {total:+.2%} vs NIFTY {btotal:+.2%}   max DD {tw['max_drawdown']:.1%} (NIFTY {bt['max_drawdown']:.1%})")
+    print(f"  XIRR after tax {x_at:.2%} vs NIFTY SIP {bx:.2%}   invested Rs {-sum(v for _, v in r['flows']):,.0f}"
+          f" -> Rs {r['after_tax_value']:,.0f} after tax; costs Rs {r['costs']:,.0f}, tax Rs {r['tax_paid']:,.0f}")
+    print("  months " + " ".join(f"{d:%Y-%m}:{x:+.1%}/{dict(bench['monthly']).get(d, float('nan')):+.1%}" for d, x in r["monthly"]))
+    print(f"  VALIDATION VERDICT: {verdict}")
+    print(rule)
+    if a.json:
+        a.json.write_text(json.dumps({"variant": a.validate, "twr": total, "nifty_twr": btotal, "xirr_after_tax": x_at,
+                                      "nifty_xirr": bx, "max_dd": tw["max_drawdown"], "verdict": verdict}, indent=1))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--cm-dir", type=Path, required=True)
     ap.add_argument("--nifty", type=Path, required=True)
     ap.add_argument("--json", type=Path)
+    ap.add_argument(
+        "--validate",
+        choices=VARIANTS,
+        help="the one-time validation run (prereg): SIP from 2025-07-01 to 2026-11-30 for this variant only;"
+        " --cm-dir must then hold the selection and the validation bhavcopies together",
+    )
     a = ap.parse_args(argv)
+    if a.validate:
+        return validate(a)
     dates, px = load(a.cm_dir, END)
     nifty, above = nifty_monthly(a.nifty, dates)
     mes = [me for me in month_ends(dates) if dates[me + 1] >= FIRST_CONTRIBUTION]

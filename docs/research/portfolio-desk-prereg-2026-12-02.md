@@ -130,3 +130,19 @@ Shamseer may choose to paper trade it, labelled as such.
 - It is CONSISTENT if its time-weighted return beats NIFTY over that window.
 - Seventeen months cannot prove anything; this checks that the effect has not
   reversed.
+
+## Selection results (2 Dec 2026, run once, commit 5de8727)
+
+| Variant | XIRR after tax | NIFTY SIP | TWR CAGR | Max DD (NIFTY -29.4%) | Monthly excess [98.75% CI] | Verdict |
+|---|---|---|---|---|---|---|
+| V1 MOM20 | 18.63% | 11.47% | 16.44% | -37.1% | +0.58% [-0.34, +1.58] | PROMISING |
+| V2 MOMLV20 | 16.18% | 11.47% | 17.91% | -21.9% | +0.52% [-0.15, +1.13] | PROMISING |
+| V3 MOMLV20-REGIME | 12.78% | 11.47% | 14.66% | -18.0% | +0.24% [-0.60, +1.08] | FAIL |
+| V4 LOWVOL20 | 11.04% | 11.47% | 11.85% | -15.9% | +0.03% [-0.42, +0.51] | FAIL |
+
+By the pre-registered rule, the variant for the one-time validation run is the one
+with the highest after-tax XIRR among PROMISING: **V1 MOM20**.
+
+Amendment V1, made before the validation run: the window ends on 2026-11-26, the
+last day of NIFTY data held (taken from the 5-minute file's daily first open and
+last close), so both sides are valued on the same day.
