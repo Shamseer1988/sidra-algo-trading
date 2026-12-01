@@ -25,6 +25,9 @@ ordinary days of the same stock?
 
 - One event per (company, period ended): the earliest dissemination time across
   its standalone/consolidated filings.
+- Added before the first run (data hygiene, no prices seen): a filing more than
+  75 days after its period end is dropped. The calendar contains late re-filings
+  of old quarters, which are not news. (Results are due within 45 days, 60 for Q4.)
 - Released before 09:15 on a trading day -> reaction session is that day.
   Released after 15:30 -> reaction session is the next trading session.
   Released during 09:15-15:30 -> excluded from E1-E3 (no clean open), kept for E4.
