@@ -941,3 +941,96 @@ def _sip_enter_if_selected(
         reason=f"Paper signal confirmed: {facts}, rank {candidate.get('rank')} ({standing})",
         details={**candidate, "position": position, "candidates": of},
     )
+
+
+# --- Results-day opening-range breakout (E1) -----------------------------------------
+#
+# Only on a share whose quarterly results were published after the previous
+# session's close (3:30 PM) and before this session's open: the scanner offers
+# this strategy those shares alone, from the day's results calendar
+# (``app.services.results_calendar``). The rule is E1 exactly as backtested
+# (docs/research/results-day-prereg-2026-12-01.md): the 9:15-9:30 range, the
+# first 5-minute close beyond it between 9:30 and 11:30, entered in that
+# direction with the stop at the other side of the range -- no closer than
+# 0.8% and no trade when it would be more than 4% away -- and held to 3 PM.
+#
+# Evidence: 897 trades 2022-25 at +0.061R; on the one-time holdout 592 trades
+# at +0.008R with a lead of +0.075R over the same rule on ordinary days.
+# CONSISTENT, which earns paper trading and nothing more.
+
+RESULTS_ORB_VERSION = "results-orb-v1"
+RORB_DONE = "RORB_DONE"
+RORB_STATES = {AWAITING, RORB_DONE}
+RORB_TIMEFRAME_SECONDS = 60
+RORB_FIRST_CLOSE = "09:35"  # the close of the 9:30-9:35 five-minute bar
+RORB_LAST_CLOSE = "11:30"
+RORB_MAX_STOP_PERCENT = Decimal("4")
+
+
+def evaluate_results_orb(
+    candle: CompletedCandle,
+    indicators: dict,
+    benchmark: dict,
+    controls: dict,
+    prior_state: str = AWAITING,
+) -> StrategyDecision:
+    """Enter on the first five-minute close beyond the 9:15-9:30 range, 9:35 to 11:30."""
+    if prior_state == SIGNALLED:
+        return StrategyDecision(next_state=SIGNALLED, reason="Instrument already signalled this session")
+    if prior_state not in RORB_STATES:
+        return StrategyDecision(next_state=AWAITING, reason="Unknown strategy state was reset")
+    if prior_state == RORB_DONE:
+        return StrategyDecision(next_state=RORB_DONE, reason="Today's results-day window has closed")
+    if candle.timeframe_seconds != RORB_TIMEFRAME_SECONDS:
+        return StrategyDecision(
+            next_state=prior_state,
+            reason=f"Runs on 1-minute candles only, not {candle.timeframe_seconds}-second ones",
+        )
+    closed = _hhmm(candle.closed_at)
+    if closed > RORB_LAST_CLOSE:
+        return StrategyDecision(next_state=RORB_DONE, reason="No close beyond the opening range by 11:30 AM")
+    # Only the close that ends a five-minute bar counts, as in the backtest.
+    if closed < RORB_FIRST_CLOSE or int(closed[-2:]) % 5:
+        return StrategyDecision(next_state=AWAITING, reason="Waiting for a five-minute close from 9:35 AM")
+    rng = indicators.get("opening_range_15") if isinstance(indicators.get("opening_range_15"), dict) else {}
+    high, low = _level(rng, "high"), _level(rng, "low")
+    if high is None or low is None or not rng.get("complete"):
+        return StrategyDecision(next_state=RORB_DONE, reason="The 9:15-9:30 range is not available today")
+    close = candle.close
+    if close > high:
+        side: Side = "LONG"
+        structural_stop = low
+    elif close < low:
+        side = "SHORT"
+        structural_stop = high
+    else:
+        return StrategyDecision(next_state=AWAITING, reason=f"Inside the opening range {low}-{high}")
+    stop_percent = abs(close - structural_stop) / close * Decimal("100")
+    if stop_percent > RORB_MAX_STOP_PERCENT:
+        return StrategyDecision(
+            next_state=RORB_DONE,
+            reason=f"Breakout found, but the stop would be {stop_percent:.2f}% away (more than 4%); no trade",
+        )
+    refusal = _required_refusal(indicators, benchmark, controls)
+    if refusal is not None:
+        return StrategyDecision(next_state=RORB_DONE, reason=refusal.reason)
+    plan = plan_trade(side, close, structural_stop, indicators, controls)
+    if plan is None:
+        return StrategyDecision(next_state=RORB_DONE, reason="Risk plan is invalid")
+    stop, target, quantity, risk_amount = plan
+    breakdown = {"results_day": 50, "opening_range_breakout": 50}
+    return StrategyDecision(
+        next_state=SIGNALLED,
+        side=side,
+        entry_price=close,
+        stop_price=stop,
+        target_price=target,
+        quantity=quantity,
+        risk_amount=risk_amount,
+        score=100,
+        score_breakdown=breakdown,
+        reason=(
+            f"Paper signal confirmed: results day, {closed} close {close} beyond the 9:15-9:30 range "
+            f"{low}-{high}; stop {stop_percent:.2f}% before the 0.8% floor"
+        ),
+    )

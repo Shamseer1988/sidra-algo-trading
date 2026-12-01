@@ -26,6 +26,7 @@ from app.api.routes import (
     oms,
     paper,
     research,
+    results_calendar,
     risk,
     safety,
     scanner,
@@ -179,3 +180,4 @@ app.include_router(strategy_builder.router, prefix="/api/v1")
 app.include_router(watchlist.router, prefix="/api/v1")
 app.include_router(swing_settings.router, prefix="/api/v1")
 app.include_router(research.router, prefix="/api/v1")
+app.include_router(results_calendar.router, prefix="/api/v1")

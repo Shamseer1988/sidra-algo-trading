@@ -34,12 +34,36 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
   const [reason, setReason] = useState("");
   const [understood, setUnderstood] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The shares a strategy with live orders may trade. null: every listed share
+  // (no separate list saved), which is how the account has always run.
+  const [live, setLive] = useState<Set<string> | null>(null);
 
   function take(next: WatchlistView) {
     setView(next);
     setShares(next.shares);
     setRemoved(new Set());
     setBenchmark(next.benchmark);
+    setLive(next.live_instruments ? new Set(next.live_instruments) : null);
+  }
+
+  function addNifty200() {
+    if (!view?.nifty200?.length) return;
+    const present = new Set(shares.map((share) => share.instrument_key));
+    const extra = view.nifty200.filter((member) => !present.has(member.instrument_key)).map((member) => ({ ...member, added: true }));
+    // Before the list grows, freeze what live strategies may trade at today's list:
+    // the new shares are for paper strategies only.
+    if (live === null) setLive(new Set(shares.filter((share) => !removed.has(share.instrument_key)).map((share) => share.instrument_key)));
+    setShares((current) => [...current, ...extra]);
+    onMessage(`${extra.length} NIFTY 200 shares added for paper strategies. Live strategies keep today's list. Save to apply.`);
+  }
+
+  function toggleLive(key: string) {
+    setLive((current) => {
+      const next = new Set(current ?? shares.map((share) => share.instrument_key));
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   }
 
   useEffect(() => {
@@ -71,7 +95,11 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
   const removing = shares.filter((share) => removed.has(share.instrument_key));
   const kept = shares.filter((share) => !removed.has(share.instrument_key));
   const benchmarkChanged = view !== null && benchmark !== view.benchmark;
-  const dirty = added.length > 0 || removing.length > 0 || benchmarkChanged;
+  const savedLive = view?.live_instruments ? [...view.live_instruments].sort().join(",") : null;
+  const liveChanged = (live ? [...live].sort().join(",") : null) !== savedLive;
+  const dirty = added.length > 0 || removing.length > 0 || benchmarkChanged || liveChanged;
+  const isLive = (key: string) => live === null || live.has(key);
+  const liveCount = live === null ? kept.length : kept.filter((share) => live.has(share.instrument_key)).length;
   const nameOf = (key: string) => view?.benchmarks.find((item) => item.key === key)?.name ?? key;
 
   function confirmAdd() {
@@ -106,7 +134,16 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
   async function save() {
     setBusy(true);
     try {
-      take(await api.saveWatchlist({ instruments: kept.map((share) => share.instrument_key), benchmark, reason, confirm: true }));
+      const keptKeys = kept.map((share) => share.instrument_key);
+      take(
+        await api.saveWatchlist({
+          instruments: keptKeys,
+          benchmark,
+          reason,
+          confirm: true,
+          live_instruments: live === null ? null : keptKeys.filter((key) => live.has(key)),
+        }),
+      );
       onMessage("Watchlist saved.");
       setSaving(false);
       setReason("");
@@ -171,13 +208,27 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
           <div className="flex items-center gap-3">
             <ListPlus className="h-5 w-5 text-emerald-400" />
             <div>
-              <p className="eyebrow">Watchlist · {kept.length} of at most {view.max_shares}</p>
+              <p className="eyebrow">
+                Watchlist · {kept.length} of at most {view.max_shares} · live-eligible {liveCount}
+                {view.live_max_shares ? ` of at most ${view.live_max_shares}` : ""}
+              </p>
               <h3 className="font-semibold text-white">The shares the intraday scanner streams and can trade</h3>
               <p className="mt-1 text-xs text-slate-400">{view.applies}</p>
+              <p className="mt-1 text-xs text-slate-400" data-testid="live-scope-note">
+                {live === null
+                  ? "Every listed share is live-eligible: a strategy with live orders may trade any of them."
+                  : "Strategies with live orders evaluate only the shares ticked Live; paper strategies scan the whole list."}
+              </p>
             </div>
           </div>
           {isAdmin && (
             <div className="flex flex-wrap gap-2">
+              {Boolean(view.nifty200?.length) && (
+                <button className="secondary-button" onClick={addNifty200} data-testid="add-nifty200">
+                  <ListPlus className="h-4 w-4" />
+                  Add the NIFTY 200 for paper
+                </button>
+              )}
               {dirty && (
                 <button className="secondary-button" onClick={discard}>
                   <Undo2 className="h-4 w-4" />
@@ -248,6 +299,7 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
                     <th>Company</th>
                     <th>Sector group</th>
                     <th>Index</th>
+                    <th title="May a strategy with live orders trade this share?">Live</th>
                     {isAdmin && <th>Action</th>}
                   </tr>
                 </thead>
@@ -266,6 +318,15 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
                         </td>
                         <td className="text-xs">{share.sector ?? <span className="text-amber-400" title="No sector group: the per-sector limit treats it as its own group.">Own group</span>}</td>
                         <td className="text-xs text-slate-400">{share.in_nifty200 ? "NIFTY 200" : "—"}</td>
+                        <td className="text-xs">
+                          <input
+                            type="checkbox"
+                            aria-label={`Live-eligible ${share.symbol}`}
+                            checked={isLive(share.instrument_key)}
+                            disabled={!isAdmin || out}
+                            onChange={() => toggleLive(share.instrument_key)}
+                          />
+                        </td>
                         {isAdmin && (
                           <td>
                             <button className="secondary-button px-2 py-1 text-xs" aria-label={`${out ? "Keep" : "Remove"} ${share.symbol}`} onClick={() => toggleRemove(share)}>

@@ -45,7 +45,10 @@ from app.services.swing_universe import SwingUniverseError, nifty200
 WATCHLIST_KEY = "intraday_watchlist"
 NSE_INSTRUMENTS_URL = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
 MASTER_TTL_SECONDS = 12 * 3600
-MAX_SHARES = 100
+MAX_SHARES = 250  # room for the whole NIFTY 200 and a few more
+# The most shares a strategy with live orders may evaluate. A list longer than
+# this must name its live-eligible shares explicitly (see SavedWatchlist).
+LIVE_MAX_SHARES = 100
 PRE_OPEN_CUTOFF = (9, 0)  # IST: changes saved before this apply the same session
 
 # The indices offered as the benchmark. Each is checked against Upstox's own
@@ -66,6 +69,32 @@ class WatchlistError(ValueError):
 class SavedWatchlist(BaseModel):
     instruments: list[str] = Field(min_length=1, max_length=MAX_SHARES)
     benchmark: str
+    # The shares a strategy with live orders may evaluate; paper-only strategies
+    # scan every share above. None means all of them, which is how every list
+    # saved before this field existed behaves, so a stored list keeps trading
+    # exactly as it did. A list longer than LIVE_MAX_SHARES must set it: growing
+    # the scan to the NIFTY 200 for paper must never hand 200 shares to a live
+    # strategy by accident.
+    live_instruments: list[str] | None = None
+
+
+def live_eligible(saved: SavedWatchlist | None) -> frozenset[str] | None:
+    """The shares live strategies may evaluate, or None for every scanned share."""
+    if saved is None or saved.live_instruments is None:
+        return None
+    return frozenset(saved.live_instruments)
+
+
+def may_evaluate(live_orders: bool, token: str, live_set: frozenset[str] | None) -> bool:
+    """Whether the scanner offers this share to this strategy.
+
+    A paper-only strategy sees every scanned share. A strategy with live orders
+    sees only the live-eligible list -- it is not evaluated on the others at all,
+    so it neither signals nor spends its daily ceilings on shares it may not trade.
+    """
+    if not live_orders or live_set is None:
+        return True
+    return token in live_set
 
 
 @dataclass(frozen=True)
@@ -204,13 +233,30 @@ async def describe(keys: list[str], names: dict[str, str] | None = None) -> list
     return rows
 
 
-async def validate(instruments: list[str], benchmark: str) -> SavedWatchlist:
-    """Refuse anything that is not a known NSE equity, or a benchmark not on the list."""
+async def validate(instruments: list[str], benchmark: str, live_instruments: list[str] | None = None) -> SavedWatchlist:
+    """Refuse anything that is not a known NSE equity, or a benchmark not on the list.
+
+    ``live_instruments`` must be a subset of the list, at most LIVE_MAX_SHARES,
+    and is required once the list itself is longer than that.
+    """
     keys = list(dict.fromkeys(key.strip() for key in instruments if key.strip()))
     if not keys:
         raise WatchlistError("Keep at least one share in the watchlist.")
     if len(keys) > MAX_SHARES:
         raise WatchlistError(f"At most {MAX_SHARES} shares.")
+    live: list[str] | None = None
+    if live_instruments is not None:
+        live = list(dict.fromkeys(key.strip() for key in live_instruments if key.strip()))
+        outside = [key for key in live if key not in keys]
+        if outside:
+            raise WatchlistError(f"A live-eligible share must also be in the watchlist: {', '.join(outside[:5])}.")
+        if len(live) > LIVE_MAX_SHARES:
+            raise WatchlistError(f"At most {LIVE_MAX_SHARES} live-eligible shares.")
+    elif len(keys) > LIVE_MAX_SHARES:
+        raise WatchlistError(
+            f"A watchlist of more than {LIVE_MAX_SHARES} shares needs its live-eligible list: "
+            "the shares a strategy with live orders may trade."
+        )
     if benchmark not in BENCHMARKS:
         raise WatchlistError("Pick the benchmark from the list.")
     known = await catalogue()
@@ -220,4 +266,4 @@ async def validate(instruments: list[str], benchmark: str) -> SavedWatchlist:
     _, indices = await _upstox_master()
     if indices and benchmark not in indices:
         raise WatchlistError(f"Upstox does not list the index {BENCHMARKS[benchmark]}.")
-    return SavedWatchlist(instruments=keys, benchmark=benchmark)
+    return SavedWatchlist(instruments=keys, benchmark=benchmark, live_instruments=live)

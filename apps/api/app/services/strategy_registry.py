@@ -12,11 +12,13 @@ from app.services.exit_rules import ExitRules
 from app.services.extra_strategies import (
     CPR_BREAKOUT_VERSION,
     EMA_MOMENTUM_VERSION,
+    RESULTS_ORB_VERSION,
     RS_PULLBACK_VERSION,
     SIP_MOMENTUM_VERSION,
     VWAP_PULLBACK_VERSION,
     evaluate_cpr_breakout,
     evaluate_ema_momentum,
+    evaluate_results_orb,
     evaluate_rs_pullback,
     evaluate_sip_momentum,
     evaluate_vwap_pullback,
@@ -266,6 +268,20 @@ class SipMomentumDefinition:
         )
 
 
+class ResultsOrbDefinition:
+    metadata = StrategyMetadata(
+        identifier=RESULTS_ORB_VERSION,
+        name="Results-day Opening Range Breakout",
+        implementation_version=RESULTS_ORB_VERSION,
+        prerequisites=("completed candle", "results calendar", "9:15-9:30 range"),
+    )
+
+    def evaluate(self, candle, indicators, benchmark, controls, configuration, prior_state) -> StrategyDecision:
+        return _direction_gated(
+            evaluate_results_orb(candle, indicators, benchmark, controls, prior_state), configuration
+        )
+
+
 def _direction_gated(decision: StrategyDecision, configuration: "StrategyConfiguration") -> StrategyDecision:
     if decision.side and decision.side not in configuration.allowed_sides:
         return StrategyDecision(next_state=AWAITING, reason=f"{decision.side.title()} signals are disabled")
@@ -285,6 +301,7 @@ class StrategyRegistry:
         RS_PULLBACK_VERSION: RsPullbackDefinition(),
         CPR_BREAKOUT_VERSION: CprBreakoutDefinition(),
         SIP_MOMENTUM_VERSION: SipMomentumDefinition(),
+        RESULTS_ORB_VERSION: ResultsOrbDefinition(),
     }
 
     @classmethod

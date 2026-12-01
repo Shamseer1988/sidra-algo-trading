@@ -565,6 +565,8 @@ def indicator_snapshot(
         # and the 9:15-10:15 range, independent of opening_range_minutes.
         "cpr": cpr_levels(daily, active[-1].session_date) if active else None,
         "first_hour": opening_range(active, FIRST_HOUR_MINUTES),
+        # For the results-day breakout: the 9:15-9:30 range, independent of opening_range_minutes.
+        "opening_range_15": opening_range(active, 15),
     }
     values["relative_strength"] = (
         {
