@@ -34,7 +34,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import ApplicationSetting, CorporateEvent, SwingPaperPosition
 from app.services.market_calculations import CompletedCandle
-from app.services.swing_data import Adjustment
 from app.services.swing_backtest import (
     CostModel,
     SwingRules,
@@ -45,6 +44,7 @@ from app.services.swing_backtest import (
     find_setups,
     regime_by_day,
 )
+from app.services.swing_data import Adjustment
 from app.services.swing_strategies import BASE_BREAKOUT, STRATEGIES, TREND_PULLBACK, Series, SwingSetup
 
 PROGRESS_KEY = "swing_paper_progress"

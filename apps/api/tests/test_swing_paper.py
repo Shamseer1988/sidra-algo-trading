@@ -406,7 +406,13 @@ def worker(monkeypatch):
     async def load(_session, token, *, from_date):  # noqa: ARG001
         return bars.get(token, [])
 
+    async def no_events(_session, _token):
+        return []
+
+    # The index through the adjusted loader, the shares raw (adjusted per evening).
     monkeypatch.setattr(swing_worker, "load_adjusted_daily", load)
+    monkeypatch.setattr(swing_worker, "load_daily", load)
+    monkeypatch.setattr(swing_worker, "confirmed_adjustments", no_events)
     monkeypatch.setattr(swing_worker, "nifty200", lambda: members)
     for member in members:
         bars[member.instrument_token] = series_for(member.instrument_token, 6, {})
@@ -471,9 +477,7 @@ def halved_after(token: str, days: int, ex: int, overrides: dict[int, tuple]) ->
     """Raw candles of a share given a 1:1 bonus on day ``ex``: every price from then on halves."""
     bars = series_for(token, days, overrides)
     return [
-        bar
-        if n < ex
-        else candle(token, n, bar.open / 2, bar.high / 2, bar.low / 2, bar.close / 2)
+        bar if n < ex else candle(token, n, bar.open / 2, bar.high / 2, bar.low / 2, bar.close / 2)
         for n, bar in enumerate(bars)
     ]
 
