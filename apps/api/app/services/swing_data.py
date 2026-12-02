@@ -16,7 +16,9 @@ shows in unadjusted history as a crash that never happened. Whether Upstox's
 daily history is already adjusted is something the data has to answer, so
 ``suspected_splits`` flags overnight jumps matching a standard ratio, a person
 confirms them in ``corporate_events``, and ``adjust_for_events`` applies only
-those. A guessed adjustment applied silently would be worse than none.
+those. A guessed adjustment applied silently would be worse than none --
+for research. The paper desks are the exception (``adjustments``): there an
+unconfirmed 1:1 bonus booked as a 50% crash proved worse than the guess.
 
 **Coverage is measured against NIFTY, not the calendar.** The trading calendar
 refuses years it has not been told are confirmed, which is right for deciding
@@ -269,6 +271,40 @@ def suspected_splits(bars: list[CompletedCandle]) -> list[SuspectedSplit]:
                 )
             )
     return found
+
+
+# The paper desks (swing and portfolio) also apply suspected splits, from this
+# factor up. On 30 Nov 2026 TECHM opened at half its previous close (a 1:1
+# bonus); nobody had confirmed the event, so the swing desk read it as a crash
+# through the stop and booked a -Rs 9,076 loss on a position really worth +Rs 400.
+# A drop of a third or more overnight cannot be a real NIFTY 200 open (price
+# bands stop it), so from 1.5x the guess is safe; a 1.25x drop (a 1:4 bonus or
+# a real 20% crash) still waits for a person to confirm it.
+AUTO_MIN_FACTOR = Decimal("1.5")
+
+
+@dataclass(frozen=True)
+class Adjustment:
+    ex_date: date
+    price_factor: Decimal
+    confirmed: bool
+
+
+def adjustments(bars: list[CompletedCandle], confirmed: Iterable) -> list[Adjustment]:  # noqa: ANN001
+    """Confirmed splits and bonuses, plus suspected ones of AUTO_MIN_FACTOR or more on other dates.
+
+    For the paper desks only: research and backtests keep reading confirmed
+    events alone (``load_adjusted_daily``).
+    """
+    found = {
+        event.ex_date: Adjustment(event.ex_date, Decimal(str(event.price_factor)), True)
+        for event in confirmed
+        if event.price_factor
+    }
+    for suspect in suspected_splits(bars):
+        if suspect.nearest_factor >= AUTO_MIN_FACTOR and suspect.ex_date not in found:
+            found[suspect.ex_date] = Adjustment(suspect.ex_date, suspect.nearest_factor, False)
+    return [found[d] for d in sorted(found)]
 
 
 @dataclass

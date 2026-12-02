@@ -148,6 +148,26 @@ def test_an_ordinary_day_is_not_suspected():
     assert suspected_splits(bars) == []
 
 
+def test_the_paper_desks_apply_a_suspected_halving_but_not_a_one_in_five_fall():
+    from app.services.swing_data import adjustments
+
+    techm = [bar(date(2026, 11, 27), "1813.9"), bar(date(2026, 11, 30), "950.5", open_="911")]
+    [found] = adjustments(techm, [])
+    assert (found.ex_date, found.price_factor, found.confirmed) == (date(2026, 11, 30), Decimal("2"), False)
+    # 1.25x: a 1:4 bonus or a real 20% crash. A person decides that one.
+    fall = [bar(date(2025, 6, 11), "1000"), bar(date(2025, 6, 12), "800", open_="800")]
+    assert adjustments(fall, []) == []
+
+
+def test_a_confirmed_event_wins_over_the_suspected_one_on_its_date():
+    from app.services.swing_data import adjustments
+
+    bars = [bar(date(2025, 6, 11), "3000"), bar(date(2025, 6, 12), "1000", open_="1010")]
+    confirmed = [SimpleNamespace(ex_date=date(2025, 6, 12), price_factor=Decimal("3"))]
+    [found] = adjustments(bars, confirmed)
+    assert (found.price_factor, found.confirmed) == (Decimal("3"), True)
+
+
 # --- coverage --------------------------------------------------------------------
 
 

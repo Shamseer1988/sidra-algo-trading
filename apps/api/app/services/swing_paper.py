@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import ApplicationSetting, CorporateEvent, SwingPaperPosition
 from app.services.market_calculations import CompletedCandle
+from app.services.swing_data import Adjustment
 from app.services.swing_backtest import (
     CostModel,
     SwingRules,
@@ -98,6 +99,11 @@ RESULTS_AVOID_DAYS = 5  # no new plan when results are due within this many cale
 RESULTS_EXIT_DAYS = 3  # sell at the next open when results are due within this many
 
 PLANNED, OPEN, CLOSED, CANCELLED = "PLANNED", "OPEN", "CLOSED", "CANCELLED"
+# The exit reason of a closed trade the desk got wrong, kept for the record but
+# left out of the closed P&L: so far only a stop caused by an unadjusted split
+# or bonus (scripts/void_swing_split_exits.py). The row's numbers are not
+# changed, and the status stays CLOSED (the table's CHECK constraint).
+VOID_REASON = "corporate action"
 
 
 # --- rows <-> the backtest's trade --------------------------------------------------
@@ -176,6 +182,50 @@ def save_trade(row: SwingPaperPosition, trade: SwingTrade, day: date) -> None:
         row.status = OPEN
 
 
+def restate_for_split(row: SwingPaperPosition, ex_date: date, factor: Decimal, day: date) -> bool:
+    """Put a held or planned position into the share's new count after a split or bonus.
+
+    Shares held times the factor (rounded down: NSE pays cash for a fraction),
+    every price divided by it, the money at risk and the cost unchanged. Applied
+    once per ex-date (recorded in the snapshot), and only to an event after the
+    position was bought -- or after the plan was made, for one not yet bought --
+    and not after the day being processed. Returns whether anything changed.
+    """
+    snapshot = dict(row.snapshot or {})
+    done = list(snapshot.get("adjustments", []))
+    key = ex_date.isoformat()
+    if any(item.get("ex_date") == key for item in done):
+        return False
+    since = row.entry_date if row.status == OPEN else row.plan_date
+    if since is None or not (since < ex_date <= day):
+        return False
+    q = Decimal("0.0001")
+    old_quantity = int(row.quantity)
+    state = dict(snapshot.get("state", {}))
+    remaining = int(state.get("remaining", old_quantity))
+    new_remaining = int(Decimal(remaining) * factor)
+    new_quantity = old_quantity - remaining + new_remaining
+    if row.entry_price is not None and new_quantity:
+        cost = Decimal(str(row.entry_price)) * old_quantity
+        row.entry_price = (cost / new_quantity).quantize(q)
+    row.quantity = new_quantity
+    row.entry_trigger = (Decimal(str(row.entry_trigger)) / factor).quantize(q)
+    row.initial_stop = (Decimal(str(row.initial_stop)) / factor).quantize(q)
+    row.stop_price = (Decimal(str(row.stop_price)) / factor).quantize(q)
+    if row.target_price is not None:
+        row.target_price = (Decimal(str(row.target_price)) / factor).quantize(q)
+    # A partial exit already sold stays as sold: its shares and price are history.
+    if state:
+        state["remaining"] = new_remaining
+        snapshot["state"] = state
+    done.append(
+        {"ex_date": key, "factor": str(factor), "quantity_before": old_quantity, "quantity_after": new_quantity}
+    )
+    snapshot["adjustments"] = done
+    row.snapshot = snapshot
+    return True
+
+
 def plan_row(token: str, symbol: str, sector: str, setup: SwingSetup, quantity: int) -> SwingPaperPosition:
     return SwingPaperPosition(
         instrument_token=token,
@@ -209,6 +259,7 @@ class EveningReport:
     refused: list[tuple[str, str, str]] = field(default_factory=list)  # symbol, strategy, reason
     results_exits: list[str] = field(default_factory=list)
     missing_candles: list[str] = field(default_factory=list)
+    restated: list[str] = field(default_factory=list)  # "SYMBOL x2 from 2026-11-30"
 
 
 def results_due(events: Sequence[CorporateEvent], day: date, within_days: int) -> dict[str, str]:
@@ -233,8 +284,14 @@ async def run_evening(
     costs: CostModel | None = None,
     strategies: dict | None = None,
     new_entries: bool = True,
+    adjustments: dict[str, Sequence[Adjustment]] | None = None,
 ) -> EveningReport:
     """Process one trading day. The caller commits.
+
+    `universe` must already be adjusted for `adjustments` (splits and bonuses up
+    to `day`, ``swing_data.adjustments``); positions bought or planned before
+    one of them are restated into the new share count first, so a bonus is not
+    read as a crash through the stop.
 
     `new_entries` is False while the swing desk is switched off: positions already
     held are still managed to their exits -- a switch never abandons a position --
@@ -247,6 +304,16 @@ async def run_evening(
 
     series = {token: Series.of(bars) for token, bars in universe.items() if bars}
     position_of = {token: {bar.session_date: i for i, bar in enumerate(s.bars)} for token, s in series.items()}
+
+    # 0. Splits and bonuses since a position was bought or planned.
+    if adjustments:
+        live_rows = (
+            await session.scalars(select(SwingPaperPosition).where(SwingPaperPosition.status.in_((OPEN, PLANNED))))
+        ).all()
+        for row in live_rows:
+            for event in adjustments.get(row.instrument_token, ()):
+                if restate_for_split(row, event.ex_date, event.price_factor, day):
+                    report.restated.append(f"{row.symbol} x{event.price_factor} from {event.ex_date.isoformat()}")
 
     # 1. Positions already held.
     open_rows = list((await session.scalars(select(SwingPaperPosition).where(SwingPaperPosition.status == OPEN))).all())
@@ -403,6 +470,8 @@ def day_is_complete(
 def summary_message(report: EveningReport) -> str:
     """The evening's Telegram message: what changed, and tomorrow's plan."""
     lines = [f"📒 <b>SWING DESK — PAPER ONLY</b> ({report.day:%d %b %Y})", "No real order is placed by this desk."]
+    for item in report.restated:
+        lines.append(f"✂ Split/bonus: {item} (shares and prices restated)")
     for row in report.filled:
         lines.append(f"✅ Bought {row.symbol} {row.quantity} @ {row.entry_price} (stop {row.stop_price})")
     for row in report.closed:

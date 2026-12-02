@@ -38,7 +38,14 @@ from app.db.session import SessionLocal
 from app.services.charges import swing_cost_model
 from app.services.desks import SWING_DESK, desk_enabled
 from app.services.market_calculations import MARKET_TIMEZONE
-from app.services.swing_data import backfill_daily_range, load_adjusted_daily
+from app.services.swing_data import (
+    adjust_for_events,
+    adjustments,
+    backfill_daily_range,
+    confirmed_adjustments,
+    load_adjusted_daily,
+    load_daily,
+)
 from app.services.swing_paper import (
     EveningReport,
     day_is_complete,
@@ -130,9 +137,17 @@ async def process(settings, now: datetime, *, new_entries: bool = True) -> list[
         rules = await swing_rules(session, strategies)
         if not days:
             return []
-        universe = {
-            member.instrument_token: await load_adjusted_daily(session, member.instrument_token, from_date=since)
+        # Raw candles, and the splits and bonuses in them: confirmed ones and, for
+        # this paper desk, suspected ones (``swing_data.adjustments``). Adjusted per
+        # evening below, so a catch-up run never sees a split before its day.
+        raw = {
+            member.instrument_token: await load_daily(session, member.instrument_token, from_date=since)
             for member in members
+        }
+        splits = {
+            token: found
+            for token, bars in raw.items()
+            if (found := adjustments(bars, await confirmed_adjustments(session, token)))
         }
         events = list(
             (
@@ -141,7 +156,7 @@ async def process(settings, now: datetime, *, new_entries: bool = True) -> list[
                 )
             ).all()
         )
-    traded = {token: {bar.session_date for bar in bars} for token, bars in universe.items()}
+    traded = {token: {bar.session_date for bar in bars} for token, bars in raw.items()}
     index_days = [bar.session_date for bar in benchmark]
     reports = []
     for day in days:
@@ -163,7 +178,11 @@ async def process(settings, now: datetime, *, new_entries: bool = True) -> list[
                 reports, {"day": day.isoformat(), "candles": present, "expected": expected, "held_missing": len(absent)}
             )
         # Each evening sees only what was known that evening.
-        seen = {token: [bar for bar in bars if bar.session_date <= day] for token, bars in universe.items()}
+        known = {token: [e for e in found if e.ex_date <= day] for token, found in splits.items()}
+        seen = {
+            token: adjust_for_events([bar for bar in bars if bar.session_date <= day], known.get(token, ()))
+            for token, bars in raw.items()
+        }
         index = [bar for bar in benchmark if bar.session_date <= day]
         async with SessionLocal() as session:
             report = await run_evening(
@@ -177,6 +196,7 @@ async def process(settings, now: datetime, *, new_entries: bool = True) -> list[
                 new_entries=new_entries,
                 rules=rules,
                 costs=costs,
+                adjustments=known,
             )
             await mark_processed(session, day)
             await session.commit()

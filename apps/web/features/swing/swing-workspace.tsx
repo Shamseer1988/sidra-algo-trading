@@ -66,6 +66,7 @@ const REASON_LABELS: Record<string, string> = {
   trail: "Trailing exit",
   time: "Holding limit reached",
   results: "Sold before results",
+  "corporate action": "A split or bonus was read as a price fall",
 };
 
 export function SwingWorkspace({ tab, isAdmin = false, onMessage }: { tab: string; isAdmin?: boolean; onMessage: (message: string) => void }) {
@@ -340,6 +341,7 @@ function HistoryTable({ rows }: { rows: SwingPosition[] }) {
                       <td>{STRATEGY_LABELS[row.strategy] ?? row.strategy}</td>
                       <td className="text-xs">
                         {row.status === "CANCELLED" ? "Not bought: " : ""}
+                        {row.exit_reason === "corporate action" ? "Void, not counted in P&L: " : ""}
                         {REASON_LABELS[row.exit_reason ?? ""] ?? row.exit_reason}
                       </td>
                       <td className="numeric">

@@ -265,3 +265,51 @@ async def test_a_month_waits_when_history_is_missing(ledger, monkeypatch):
     members = [SimpleNamespace(instrument_token=f"T{s}", symbol=f"S{s}") for s in range(40)]
     result = await pr.run_due(SessionLocal, "NIFTY", members, market.index_days[-1], COSTS, today=market.index_days[0])
     assert result["ran"] == [] and "shares_with_a_year_of_history" in result["waiting"]
+
+
+async def test_an_unconfirmed_bonus_neither_halves_a_holding_nor_its_score():
+    # TECHM, 30 Nov 2026: a 1:1 bonus nobody had confirmed. The desk must see
+    # twice the shares at half the price, and a momentum series without a crash.
+    from app.db.models import MarketCandle
+
+    token = "PD-SPLIT-TEST"
+    days = [date(2031, 3, 3) + timedelta(days=k) for k in range(5)]
+    closes = [1800, 1810, 1813.9, 950.5, 924.45]
+    opens = [1795, 1800, 1810, 911, 950.5]
+
+    async def wipe():
+        async with SessionLocal() as session:
+            await session.execute(delete(MarketCandle).where(MarketCandle.instrument_token == token))
+            await session.commit()
+
+    await wipe()
+    try:
+        async with SessionLocal() as session:
+            for d, o, c in zip(days, opens, closes, strict=True):
+                b = _bar(token, d, o, c)
+                session.add(
+                    MarketCandle(
+                        instrument_token=token,
+                        timeframe_seconds=86_400,
+                        session_date=d,
+                        opened_at=b.opened_at,
+                        closed_at=b.closed_at,
+                        open=b.open,
+                        high=b.high,
+                        low=b.low,
+                        close=b.close,
+                        volume=b.volume,
+                        tick_count=1,
+                    )
+                )
+            await session.commit()
+        members = [SimpleNamespace(instrument_token=token, symbol="TECHM")]
+        async with SessionLocal() as session:
+            market = await pr.load_market(session, "NIFTY-NONE", members, days[0], days[-1])
+            held = await pr.held_events(session, token, days[0])
+        assert market.events[token] == [(days[3], Decimal("2"))]
+        assert held == [(days[3], Decimal("2"))]
+        assert market.adjusted[token][2].close == Decimal("906.95")  # 1813.9 halved
+        assert pd.shares_now(10, days[1], market.events[token], days[4]) == 20
+    finally:
+        await wipe()
