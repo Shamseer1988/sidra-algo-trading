@@ -288,3 +288,54 @@ run.
 
 With four candidates the Bonferroni level becomes **98.75%** (1 - 0.05/4) for
 checks 4 and 5. Every other rule is unchanged.
+
+## S3 selection results (3 Dec 2026, run once, commit e775956)
+
+2010-01-04 .. 2025-06-30, ₹10 lakh, no leverage, after costs and tax. NIFTY 50
+buy-and-hold: after-tax CAGR 10.09%, max drawdown -38.4% (23 Mar 2020).
+
+| | T1 52w breakout | T2 RS leaders | T3 VCP breakout | T4 momentum + trend exit |
+|---|---|---|---|---|
+| After-tax CAGR | 8.55% | **22.10%** | 4.93% | **16.40%** |
+| At 1.5x costs | 6.08% | 20.51% | 4.47% | 15.49% |
+| ₹10L became (after tax) | ₹35.6L | **₹2.20 cr** | ₹21.1L | ₹1.05 cr |
+| Max drawdown | -45.1% | **-56.0%** | -20.9% | -52.1% |
+| Longest below a peak (sessions) | 1,065 | 900 | 1,469 | 864 |
+| Trades / win rate / PF | 1,099 / 33% / 1.31 | 912 / 35% / 1.95 | 314 / 39% / 1.80 | 1,001 / 38% / 1.63 |
+| Avg win / loss | +26.2% / -10.1% | +35.8% / -9.2% | +18.7% / -6.4% | +28.1% / -10.0% |
+| Sharpe | 0.56 | 1.18 | 0.66 | 0.91 |
+| Monthly excess [98.75% CI] | -0.08% [-1.12, +1.01] | +1.00% [-0.20, +2.24] | -0.53% [-1.42, +0.40] | +0.54% [-0.67, +1.79] |
+| Lead over random entry [98.75% CI] | +1.35% [-0.94, +3.89] | **+5.68% [+2.04, +10.01]** | +1.45% [-1.49, +5.41] | **+4.05% [+1.86, +6.38]** |
+| Random-entry control median CAGR | 7.63% | 2.22% | 2.83% | 7.15% |
+| Checks passed (of 7) | 2 | 5 (fails 3, 4) | 2 | 5 (fails 3, 4) |
+| **Verdict** | **FAIL** | **FAIL** | **FAIL** | **FAIL** |
+
+Information only: with 1.5x MTF leverage, T2 28.66% (drawdown -72.0%), T4
+20.54% (-69.7%). At ₹2 lakh capital, T2 21.56%, T4 15.26%.
+
+Calendar years, T2: 2010 +43, 2011 -22, 2012 +12, 2013 -7, 2014 +99, 2015 +18,
+2016 +13, 2017 +118, 2018 -37, 2019 -10, 2020 +84, 2021 +72, 2022 -4, 2023 +42,
+2024 +35, 2025 (to June) +9.
+
+What this says:
+- **No candidate passes, so nothing goes to validation (S4).** The rule is applied
+  as written.
+- **For the first time in this project an entry signal beats random entry with
+  the same exits, clearly:** T2 by +5.7% a trade and T4 by +4.1%, both with the
+  98.75% interval above zero, across about 900-1,000 trades each. The random
+  portfolios with T2's exits made only 2.2% a year. C3 (29 Nov, 1 Dec) failed
+  exactly this check.
+- **Both fail on drawdown.** T2 fell 56% in 2018-19 and T4 52% into 2020. The
+  NIFTY 200-day filter did not protect them: in 2018 small and mid caps
+  crashed while NIFTY stayed above its average. Their monthly excess interval
+  also reaches just below zero, because the returns come in a few big years.
+- T1 and T3 do not beat NIFTY after costs and tax.
+- Compared with the vendor report: T2's 2017 - Jun 2025 years compound to about
+  27% a year, close to its 28.3%, without leverage, but with a much deeper
+  drawdown than the -20.2% it states. That figure could not be reproduced by
+  any of these rules.
+
+Any rule changed to cut the drawdown would now be designed after seeing this
+data. It must be pre-registered as a new candidate, and its selection-period
+result counts as in-sample; only the validation window and forward paper
+trading can judge it.
