@@ -195,3 +195,26 @@ def test_data_after_the_period_end_is_never_loaded(tmp_path):
             fh.write("symbol,series,isin,open,high,low,close,prevclose,value\nA,EQ,X,1,1,1,1,1,1")
     dates, _ = ps.load_market(cm, ts.SEL_END)
     assert dates == [date(2025, 6, 30)]
+
+
+def test_t4_takes_the_top_momentum_names_above_their_average_only():
+    def rising(rate: float, last_drop: float = 0.0):
+        closes = [100.0 * (1 + rate) ** k for k in range(300)]
+        rows = [(c, c * 1.005, c * 0.995, c) for c in closes]
+        if last_drop:
+            # Opens at yesterday's close and falls during the day: a real fall, not a split.
+            prev, c = closes[-2], closes[-1] * (1 - last_drop)
+            rows[-1] = (prev, prev * 1.005, c * 0.995, c)
+        return rows
+
+    series = {
+        "FAST": make("FAST", rising(0.004)),
+        "SLOW": make("SLOW", rising(0.001)),
+        "FLAT": make("FLAT", rising(0.0)),
+        # Strongest 12-1 momentum, but its last close fell under SMA200: not taken.
+        "CRASH": make("CRASH", rising(0.006, last_drop=0.6)),
+    }
+    members = [(sym, 299, k) for k, sym in enumerate(series, start=1)]
+    got = ts.t4_signals(members, series)
+    assert [g.sym for g in got] == ["FAST", "SLOW"]  # FLAT is not above its SMA200 either
+    assert got[0].score == pytest.approx(series["FAST"].ac[278] / series["FAST"].ac[47] - 1)
