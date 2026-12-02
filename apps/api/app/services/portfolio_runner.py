@@ -32,7 +32,13 @@ from app.db.models import ApplicationSetting, CorporateEvent, PortfolioBook, Por
 from app.services import portfolio_desk as pd
 from app.services.market_calculations import CompletedCandle
 from app.services.swing_backtest import CostModel
-from app.services.swing_data import ADJUSTING_EVENTS, adjust_for_events, load_daily
+from app.services.swing_data import (
+    ADJUSTING_EVENTS,
+    adjust_for_events,
+    adjustments,
+    confirmed_adjustments,
+    load_daily,
+)
 
 logger = structlog.get_logger("portfolio")
 
@@ -143,10 +149,23 @@ async def load_market(session: AsyncSession, index_token: str, members, since: d
             CorporateEvent.price_factor.is_not(None),
         )
     )
-    events: dict[str, list[tuple[date, Decimal]]] = {}
+    confirmed: dict[str, list] = {}
     for ev in rows.all():
-        events.setdefault(ev.instrument_token, []).append((ev.ex_date, Decimal(str(ev.price_factor))))
+        confirmed.setdefault(ev.instrument_token, []).append(ev)
+    # Confirmed splits and bonuses plus suspected ones (``swing_data.adjustments``):
+    # an unconfirmed bonus must not halve a holding's value, nor its momentum score.
+    events = {
+        token: [(a.ex_date, a.price_factor) for a in found]
+        for token, bars in raw.items()
+        if (found := adjustments(bars, confirmed.get(token, [])))
+    }
     return Market(index_bars, raw, events, {m.instrument_token: m.symbol for m in members})
+
+
+async def held_events(session: AsyncSession, token: str, since: date) -> list[tuple[date, Decimal]]:
+    """Splits and bonuses for one share since a date, confirmed or suspected, as (ex_date, factor)."""
+    bars = await load_daily(session, token, from_date=since - timedelta(days=7))
+    return [(a.ex_date, a.price_factor) for a in adjustments(bars, await confirmed_adjustments(session, token))]
 
 
 # ---------------------------------------------------------------- the month
@@ -384,18 +403,9 @@ async def overview(session: AsyncSession, index_token: str, members, today: date
         lots = await open_lots(session, book.id)
         tokens = sorted({lot.instrument_token for lot in lots})
         events: dict[str, list[tuple[date, Decimal]]] = {}
-        if tokens:
-            for ev in (
-                await session.scalars(
-                    select(CorporateEvent).where(
-                        CorporateEvent.instrument_token.in_(tokens),
-                        CorporateEvent.confirmed.is_(True),
-                        CorporateEvent.event_type.in_(ADJUSTING_EVENTS),
-                        CorporateEvent.price_factor.is_not(None),
-                    )
-                )
-            ).all():
-                events.setdefault(ev.instrument_token, []).append((ev.ex_date, Decimal(str(ev.price_factor))))
+        for token in tokens:
+            first = min(lot.buy_date for lot in lots if lot.instrument_token == token)
+            events[token] = await held_events(session, token, first)
         holdings = []
         value = Decimal(book.cash)
         for token in tokens:

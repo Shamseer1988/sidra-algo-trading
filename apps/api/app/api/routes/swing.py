@@ -28,6 +28,7 @@ from app.services.swing_paper import (
     SWING_MODES,
     SWING_MODES_KEY,
     SWING_NAMES,
+    VOID_REASON,
     last_processed,
     paper_strategies,
     swing_modes,
@@ -162,7 +163,11 @@ async def summary(_: CurrentUser, session: DbSession) -> SwingSummary:
     open_rows = [row for row in rows if row.status == OPEN]
     closes = await _last_closes(session, {row.instrument_token for row in open_rows})
     open_views = [view(row, closes.get(row.instrument_token)) for row in open_rows]
-    closed = list((await session.scalars(select(SwingPaperPosition).where(SwingPaperPosition.status == CLOSED))).all())
+    closed = [
+        row
+        for row in (await session.scalars(select(SwingPaperPosition).where(SwingPaperPosition.status == CLOSED))).all()
+        if row.exit_reason != VOID_REASON  # void: kept in the history, not counted
+    ]
     return SwingSummary(
         enabled=desk_enabled(controls.value if controls and isinstance(controls.value, dict) else {}, SWING_DESK),
         strategies=list(running),

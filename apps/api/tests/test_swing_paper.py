@@ -406,7 +406,13 @@ def worker(monkeypatch):
     async def load(_session, token, *, from_date):  # noqa: ARG001
         return bars.get(token, [])
 
+    async def no_events(_session, _token):
+        return []
+
+    # The index through the adjusted loader, the shares raw (adjusted per evening).
     monkeypatch.setattr(swing_worker, "load_adjusted_daily", load)
+    monkeypatch.setattr(swing_worker, "load_daily", load)
+    monkeypatch.setattr(swing_worker, "confirmed_adjustments", no_events)
     monkeypatch.setattr(swing_worker, "nifty200", lambda: members)
     for member in members:
         bars[member.instrument_token] = series_for(member.instrument_token, 6, {})
@@ -462,3 +468,150 @@ async def test_without_a_token_nothing_counts_as_a_fetch(monkeypatch):
     monkeypatch.setattr(upstox_oauth, "load_access_token", none)
     logger = SimpleNamespace(warning=lambda *_a, **_k: None, info=lambda *_a, **_k: None)
     assert await swing_worker.refresh(SimpleNamespace(), logger, datetime.now(MARKET_TIMEZONE)) is False
+
+
+# --- splits and bonuses -------------------------------------------------------------
+
+
+def halved_after(token: str, days: int, ex: int, overrides: dict[int, tuple]) -> list[CompletedCandle]:
+    """Raw candles of a share given a 1:1 bonus on day ``ex``: every price from then on halves."""
+    bars = series_for(token, days, overrides)
+    return [
+        bar if n < ex else candle(token, n, bar.open / 2, bar.high / 2, bar.low / 2, bar.close / 2)
+        for n, bar in enumerate(bars)
+    ]
+
+
+async def worker_like_run(raw, strategy, *, days: int):
+    """As the swing worker runs it: raw candles, adjusted per evening for the splits known by then."""
+    from app.services.swing_data import adjust_for_events, adjustments
+
+    splits = {token: adjustments(bars, []) for token, bars in raw.items()}
+    for n in range(days):
+        known = {token: [e for e in found if e.ex_date <= day(n)] for token, found in splits.items()}
+        seen = {
+            token: adjust_for_events([bar for bar in bars if bar.session_date <= day(n)], known[token])
+            for token, bars in raw.items()
+        }
+        async with SessionLocal() as session:
+            await run_evening(
+                session,
+                day(n),
+                universe=seen,
+                benchmark=[bar for bar in INDEX if bar.session_date <= day(n)],
+                sectors={token: token for token in raw},
+                symbols={token: token for token in raw},
+                rules=RULES,
+                costs=CostModel(),
+                strategies={"stub": strategy},
+                adjustments=known,
+            )
+            await session.commit()
+    async with SessionLocal() as session:
+        return list((await session.scalars(select(SwingPaperPosition))).all())
+
+
+async def test_a_bonus_while_held_is_restated_not_read_as_a_stop():
+    # TECHM, 30 Nov 2026: bought, then a 1:1 bonus opened it at half the last close.
+    raw = {"A": halved_after("A", 16, 10, {6: (100, 102, 99.5, 101.5)})}
+    [row] = await worker_like_run(raw, stub({"A": [5]}), days=16)
+    assert row.status == OPEN, row.exit_reason
+    bought = (row.snapshot or {})["adjustments"][0]["quantity_before"]
+    assert row.quantity == bought * 2
+    assert row.entry_price == Decimal("50.5")  # 101 halved: the cost is unchanged
+    assert row.initial_stop == Decimal("48") and row.stop_price == Decimal("48")
+    assert row.target_price == Decimal("55.5")
+    assert row.risk_amount == Decimal("5") * bought  # the rupees at risk did not change
+    assert (row.snapshot or {})["state"]["remaining"] == row.quantity
+
+
+async def test_a_bonus_between_the_plan_and_the_fill_restates_the_plan():
+    # Planned on day 5 at a 101 buy-stop; the bonus is on day 6, the fill day.
+    raw = {"A": halved_after("A", 10, 6, {6: (100, 102, 99.5, 101.5)})}
+    [row] = await worker_like_run(raw, stub({"A": [5]}), days=8)
+    assert row.status == OPEN
+    assert row.entry_trigger == Decimal("50.5") and row.entry_price == Decimal("50.5")
+    assert row.stop_price == Decimal("48")
+
+
+def test_a_restatement_happens_once_and_only_after_the_purchase():
+    from app.services.swing_paper import restate_for_split
+
+    row = SwingPaperPosition(
+        instrument_token="A",
+        symbol="A",
+        strategy_version="stub",
+        status=OPEN,
+        plan_date=day(5),
+        entry_trigger=Decimal("101"),
+        quantity=7,
+        initial_stop=Decimal("96"),
+        stop_price=Decimal("96"),
+        target_price=Decimal("111"),
+        risk_amount=Decimal("35"),
+        max_holding_days=12,
+        entry_price=Decimal("101"),
+        entry_date=day(6),
+        snapshot={"state": {"remaining": 7}},
+    )
+    assert not restate_for_split(row, day(6), Decimal("2"), day(9))  # on the buy day: bought in the new count
+    assert not restate_for_split(row, day(12), Decimal("2"), day(9))  # not yet happened
+    assert restate_for_split(row, day(8), Decimal("1.5"), day(9))
+    assert row.quantity == 10  # 10.5 rounded down
+    assert row.entry_price == Decimal("70.7000")  # 707 of cost over 10 shares
+    assert row.stop_price == Decimal("64.0000")
+    assert not restate_for_split(row, day(8), Decimal("1.5"), day(9))  # once
+
+
+async def test_a_voided_trade_stays_in_the_history_but_not_in_the_closed_pnl():
+    from app.api.routes.swing import history, summary
+    from app.services.swing_paper import VOID_REASON
+
+    async with SessionLocal() as session:
+        for reason, pnl in ((VOID_REASON, "-9075.63"), ("stop", "-872.82")):
+            session.add(
+                SwingPaperPosition(
+                    instrument_token=reason,
+                    symbol=reason,
+                    strategy_version="stub",
+                    status=CLOSED,
+                    plan_date=day(1),
+                    entry_trigger=Decimal("101"),
+                    quantity=10,
+                    initial_stop=Decimal("96"),
+                    stop_price=Decimal("96"),
+                    risk_amount=Decimal("50"),
+                    max_holding_days=12,
+                    entry_price=Decimal("101"),
+                    entry_date=day(2),
+                    exit_date=day(3),
+                    exit_reason=reason,
+                    net_pnl=Decimal(pnl),
+                )
+            )
+        await session.commit()
+    async with SessionLocal() as session:
+        result = await summary(None, session)
+        shown = await history(None, session, limit=100)
+    assert result.realised == pytest.approx(-872.82) and result.closed_trades == 1
+    assert {row.exit_reason for row in shown} == {VOID_REASON, "stop"}
+
+
+def test_the_void_script_finds_only_a_stop_on_an_ex_date_after_the_purchase():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "void_script", Path(__file__).resolve().parents[1] / "scripts" / "void_swing_split_exits.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    event = SimpleNamespace(ex_date=day(10), price_factor=Decimal("2"), confirmed=False)
+
+    def row(**kw):
+        base = {"status": "CLOSED", "exit_reason": "stop", "exit_date": day(10), "entry_date": day(6)}
+        return SimpleNamespace(**{**base, **kw})
+
+    assert module.split_exit(row(), [event]) is event
+    assert module.split_exit(row(exit_reason="time"), [event]) is None
+    assert module.split_exit(row(exit_date=day(11)), [event]) is None
+    assert module.split_exit(row(entry_date=day(10)), [event]) is None
