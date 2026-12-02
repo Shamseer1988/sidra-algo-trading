@@ -366,3 +366,28 @@ paper trading, which are the real tests.
 Everything else (sizing, stops, exits, costs, tax, controls, the seven checks)
 is unchanged. Bonferroni over the two S3b candidates: **97.5%** intervals for
 checks 4 and 5. No other variant will be run on the selection period.
+
+### S3b results (3 Dec 2026, run once, commit 093d729): both FAIL
+
+In-sample (see A3). NIFTY 50: 10.09% after tax, drawdown -38.4%. The breadth
+filter allowed new entries on 69% of sessions.
+
+| | T2 (S3) | **T2B** | T4 (S3) | **T4B** |
+|---|---|---|---|---|
+| After-tax CAGR | 22.10% | **14.23%** | 16.40% | **11.59%** |
+| Max drawdown | -56.0% | **-35.7%** (31 Aug 2020) | -52.1% | **-43.5%** (22 May 2025) |
+| ₹10L became | ₹2.20 cr | ₹78.5L | ₹1.05 cr | ₹54.7L |
+| Trades / PF | 912 / 1.95 | 853 / 1.92 | 1,001 / 1.63 | 849 / 1.48 |
+| Lead over random entry | +5.68% | +3.26% [+1.01, +5.89] | +4.05% | +3.73% [+1.82, +5.79] |
+| Monthly excess [97.5% CI] | | +0.35% [-0.65, +1.32] | | +0.13% [-0.86, +1.17] |
+| Checks passed | 5 | 5 (fails 3, 4) | 5 | 3 (fails 2, 3, 4, 7) |
+
+- The filter cut T2's drawdown from -56% to -36%, now better than NIFTY's, but
+  not to the -30% the rule demands, and it took 8 points a year of return
+  with it.
+- T4B is barely above NIFTY and falls 43.5%, the deepest in May 2025.
+- The entry edge over random entry survives in both (interval above zero),
+  so the stock selection is real; what fails is turning it into a portfolio
+  that is smoother than the index.
+- As A3 says, no further variant is run on the selection period. This study
+  closes with no strategy passing; the next step is the report (S5).
