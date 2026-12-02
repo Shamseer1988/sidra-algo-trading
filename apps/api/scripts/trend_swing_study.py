@@ -33,7 +33,25 @@ import pro_swing_study as ps  # noqa: E402
 SEL_START, SEL_END = date(2010, 1, 1), date(2025, 6, 30)
 CANDIDATES = ("T1_52W_BREAKOUT", "T2_RS_LEADERS", "T3_VCP_BREAKOUT", "T4_MOM_TREND")
 CI_LEVEL = 1 - 0.05 / 4  # Bonferroni over four candidates (amendment A2)
+# S3b (amendment A3): drawdown-controlled versions of T2 and T4, designed after S3 was seen.
+S3B = ("T2B_RS_BREADTH", "T4B_MOM_BREADTH")
+ALL_CANDIDATES = CANDIDATES + S3B
+BASE = {"T2B_RS_BREADTH": "T2_RS_LEADERS", "T4B_MOM_BREADTH": "T4_MOM_TREND"}
+S3B_CI_LEVEL = 1 - 0.05 / 2  # Bonferroni over the two S3b candidates
+B_UNIVERSE_N = 200  # S3b trades only the 200 most liquid shares
+BREADTH_MIN = 0.5  # S3b: new entries only while more than half the top 500 close above their SMA200
 T4_TOP = 20
+
+
+def base(cand: str) -> str:
+    """The rule family a candidate uses for signals and exits (S3b variants reuse T2/T4)."""
+    return BASE.get(cand, cand)
+
+
+def ci_level(cand: str) -> float:
+    return S3B_CI_LEVEL if cand in S3B else CI_LEVEL
+
+
 SUBPERIODS = ((2010, 2014, "2010-14"), (2015, 2019, "2015-19"), (2020, 2025, "2020-Jun25"))
 
 CAPITAL = 1_000_000.0
@@ -248,6 +266,7 @@ def signals_for(
     cand: str, dates, series, uni, index: Index
 ) -> tuple[dict[int, list[Signal]], dict[int, dict[str, float]]]:
     """Signals on each market day's close (regime applied), best first; and T2's weekly RS percentiles."""
+    cand = base(cand)
     sigs: dict[int, list[Signal]] = {}
     rs_weekly: dict[int, dict[str, float]] = {}
     for di in range(len(dates)):
@@ -283,6 +302,23 @@ def signals_for(
     return sigs, rs_weekly
 
 
+def breadth(series, uni) -> list[float]:
+    """Per market day: the share of the top-500 universe closing above its 200-day SMA (those with one)."""
+    out = []
+    for members in uni:
+        known = [series[sym].ac[i] > series[sym].sma200[i] for sym, i, _r in members if _ok(series[sym].sma200[i])]
+        out.append(sum(known) / len(known) if known else 0.0)
+    return out
+
+
+def s3b_inputs(series, uni, index: Index):
+    """S3b: the top-200 universe, and the NIFTY regime with the breadth filter added."""
+    br = breadth(series, uni)
+    small = [[m for m in members if m[2] <= B_UNIVERSE_N] for members in uni]
+    gated = Index(index.o, index.c, [u and b > BREADTH_MIN for u, b in zip(index.up, br, strict=True)], index.ret126)
+    return small, gated, br
+
+
 def control_pool(dates, series, uni) -> dict[int, list[tuple[str, int, int]]]:
     """Per market day: universe shares above their 200-day SMA (the random-entry control's choice set)."""
     out = {}
@@ -296,7 +332,7 @@ def control_pool(dates, series, uni) -> dict[int, list[tuple[str, int, int]]]:
 
 
 def control_signal(cand: str, s, sym: str, i: int, r: int) -> Signal:
-    if cand == "T3_VCP_BREAKOUT":
+    if base(cand) == "T3_VCP_BREAKOUT":
         ll = s.ll20[i - 1] if i >= 1 and _ok(s.ll20[i - 1]) else s.ac[i] * 0.9
         return Signal(sym, i, 0.0, r, stop_level=max(ll, 0.9 * s.ac[i]))
     atr = s.atr20[i] if _ok(s.atr20[i]) else 0.05 * s.ac[i]
@@ -483,7 +519,7 @@ def simulate(
                 continue
             c = s.ac[i]
             p.maxc = max(p.maxc, c)
-            if cand == "T2_RS_LEADERS":
+            if base(cand) == "T2_RS_LEADERS":
                 if _ok(s.sma50[i]) and c < s.sma50[i]:
                     p.exit_next = "below SMA50"
                 elif rs is not None and _rs_of(rs, series, index, p.sym, i, di) < 0.7:
@@ -659,7 +695,7 @@ def evaluate(
     n_cagr = cagr(capital, nifty_after_tax, d0, d1)
     n_dd, _, _ = drawdown(nifty_curve)
     excess = [(d, r - nm[d]) for d, r in monthly_returns(main.equity, capital) if d in nm]
-    m, lo, hi = ps.month_block_ci(excess, CI_LEVEL, SEED)
+    m, lo, hi = ps.month_block_ci(excess, ci_level(cand), SEED)
     periods = {}
     for a, b, label in SUBPERIODS:
         xs = [v for d, v in excess if a <= d.year <= b]
@@ -670,7 +706,7 @@ def evaluate(
         for t in c.trades:
             ctl_by_day.setdefault(t.entry, []).append(t.net_pct)
     leads = [(t.entry, t.net_pct - statistics.fmean(ctl_by_day[t.entry])) for t in main.trades if t.entry in ctl_by_day]
-    lm, llo, lhi = ps.month_block_ci(leads, CI_LEVEL, SEED + 1)
+    lm, llo, lhi = ps.month_block_ci(leads, ci_level(cand), SEED + 1)
     ctl_cagrs = sorted(cagr(capital, c.final_after_tax, d0, d1) for c in controls)
     ctl_med = statistics.median(ctl_cagrs) if ctl_cagrs else math.nan
     c15 = cagr(capital, r15.final_after_tax, d0, d1)
@@ -750,6 +786,15 @@ def run_all(a) -> dict:
     index = load_index(a.nifty, dates, a.end)
     uni = build_universe(dates, series)
     pool = control_pool(dates, series, uni)
+    b_uni = b_index = b_pool = None
+    if any(c in S3B for c in a.candidates):
+        b_uni, b_index, br = s3b_inputs(series, uni, index)
+        b_pool = control_pool(dates, series, b_uni)
+        sel = [b for d, b in zip(dates, br, strict=True) if d >= a.start]
+        print(
+            f"S3b breadth > {BREADTH_MIN:.0%} on {sum(b > BREADTH_MIN for b in sel) / len(sel):.0%} of sessions",
+            flush=True,
+        )
     print(f"sessions {len(dates)} {dates[0]}..{dates[-1]}, shares {len(series)}", flush=True)
     nifty_curve, nifty_after_tax = nifty_run(index, dates, a.start, CAPITAL)
     out: dict = {"nifty": {"curve": [(d.isoformat(), v) for d, v in nifty_curve], "after_tax": nifty_after_tax}}
@@ -757,7 +802,9 @@ def run_all(a) -> dict:
     print(rule)
     print(f"TREND SWING STUDY  Rs {CAPITAL:,.0f}  {a.start}..{a.end}  no leverage  validation data NOT used")
     print(rule)
+    all_uni, all_index, all_pool = uni, index, pool
     for cand in a.candidates:
+        uni, index, pool = (b_uni, b_index, b_pool) if cand in S3B else (all_uni, all_index, all_pool)
         sigs, rs_weekly = signals_for(cand, dates, series, uni, index)
         kw = {"start": a.start}
         main = simulate(cand, dates, series, uni, index, sigs, rs_weekly, **kw)
@@ -819,7 +866,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--nifty", type=Path, required=True)
     ap.add_argument("--json", type=Path)
     ap.add_argument("--trades-csv", type=Path)
-    ap.add_argument("--candidates", nargs="+", choices=CANDIDATES, default=list(CANDIDATES))
+    ap.add_argument("--candidates", nargs="+", choices=ALL_CANDIDATES, default=list(CANDIDATES))
     ap.add_argument("--controls", type=int, default=N_CONTROL_SEEDS)
     a = ap.parse_args(argv)
     a.start, a.end = SEL_START, SEL_END
