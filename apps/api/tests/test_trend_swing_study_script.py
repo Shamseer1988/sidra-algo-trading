@@ -218,3 +218,25 @@ def test_t4_takes_the_top_momentum_names_above_their_average_only():
     got = ts.t4_signals(members, series)
     assert [g.sym for g in got] == ["FAST", "SLOW"]  # FLAT is not above its SMA200 either
     assert got[0].score == pytest.approx(series["FAST"].ac[278] / series["FAST"].ac[47] - 1)
+
+
+def test_s3b_trades_only_the_top_200_and_needs_broad_strength():
+    up = [(100.0 + 0.2 * k, 100.5 + 0.2 * k, 99.5 + 0.2 * k, 100.0 + 0.2 * k) for k in range(300)]
+    down = [(200.0 - 0.2 * k, 200.5 - 0.2 * k, 199.5 - 0.2 * k, 200.0 - 0.2 * k) for k in range(300)]
+    series = {"U1": make("U1", up), "U2": make("U2", up), "D1": make("D1", down)}
+    uni = [[("U1", k, 1), ("U2", k, 250), ("D1", k, 3)] for k in range(300)]
+    br = ts.breadth(series, uni)
+    assert br[299] == pytest.approx(2 / 3)
+    small, gated, _ = ts.s3b_inputs(series, uni, flat_index(300))
+    assert [m[0] for m in small[299]] == ["U1", "D1"]  # rank 250 is outside the top 200
+    assert gated.up[299]
+    series["U2"] = make("U2", down)  # now only 1 of 3 is above its SMA200
+    _, gated, _ = ts.s3b_inputs(series, uni, flat_index(300))
+    assert not gated.up[299]
+
+
+def test_s3b_variants_reuse_the_t2_and_t4_rules():
+    assert ts.base("T2B_RS_BREADTH") == "T2_RS_LEADERS" and ts.base("T4B_MOM_BREADTH") == "T4_MOM_TREND"
+    assert ts.ci_level("T2B_RS_BREADTH") == pytest.approx(0.975) and ts.ci_level("T2_RS_LEADERS") == pytest.approx(
+        0.9875
+    )

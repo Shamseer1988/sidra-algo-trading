@@ -339,3 +339,30 @@ Any rule changed to cut the drawdown would now be designed after seeing this
 data. It must be pre-registered as a new candidate, and its selection-period
 result counts as in-sample; only the validation window and forward paper
 trading can judge it.
+
+## A3 (3 Dec 2026): S3b, drawdown control for T2 and T4 — written AFTER S3 was seen
+
+**Status: in-sample.** These rules were designed after the S3 results above
+were seen, to address the drawdown that failed T2 and T4. Their 2010-2025
+result can therefore overstate what they will do. A PASS here is not proof.
+It only earns the validation run (Jul 2025 - Nov 2026, once) and then forward
+paper trading, which are the real tests.
+
+**Candidates**
+- **T2B_RS_BREADTH:** T2 with the two changes below.
+- **T4B_MOM_BREADTH:** T4 with the two changes below.
+
+**Changes**
+1. **Universe:** only the 200 most liquid shares (60-session median traded
+   value rank ≤ 200, the same ranking as before). RS percentiles (T2B), the
+   momentum top 20 (T4B) and the random-entry controls are all drawn from
+   these 200.
+2. **Breadth filter:** new entries only on days when, in addition to NIFTY
+   above its 200-day SMA, more than 50% of the top-500 universe closes above
+   its own 200-day SMA (shares without a 200-day SMA are left out of the
+   count). Open positions are not sold because of the filter; their exits are
+   unchanged.
+
+Everything else (sizing, stops, exits, costs, tax, controls, the seven checks)
+is unchanged. Bonferroni over the two S3b candidates: **97.5%** intervals for
+checks 4 and 5. No other variant will be run on the selection period.
