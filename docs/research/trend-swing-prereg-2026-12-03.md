@@ -266,3 +266,25 @@ data has been through it.
   capital.
 - The leverage information run: 1.5% risk, 15% cap, cash floor -0.5 × equity,
   12% a year on borrowed money.
+
+### A2 (3 Dec 2026, before any run on real data): a fourth candidate, T4
+
+Added at Shamseer's request for a stronger candidate, before S3 and before any
+result was seen. It combines the one effect that has held up in our data
+(12-1 month momentum, V1 MOM20) with a trend-following exit that lets winners
+run.
+
+**T4. Momentum leaders with a trend exit**
+- **Evaluated** on the last session of each week only.
+- **Entry** when all hold:
+  - MOM (adjusted close 21 sessions ago over 252 sessions ago, minus 1) is in
+    the top 20 of the universe that day;
+  - close > SMA200.
+- **Rank:** MOM, highest first.
+- **Initial stop:** entry - 2.5 × ATR(20).
+- **Exit:** the chandelier trail of T1 (close below the highest close since
+  entry - 3 × ATR(20), sold at the next open). No time limit.
+- **Control:** as T1/T2 (2.5 × ATR(20) stop, the same exits).
+
+With four candidates the Bonferroni level becomes **98.75%** (1 - 0.05/4) for
+checks 4 and 5. Every other rule is unchanged.

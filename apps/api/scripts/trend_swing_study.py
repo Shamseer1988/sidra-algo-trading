@@ -31,8 +31,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pro_swing_study as ps  # noqa: E402
 
 SEL_START, SEL_END = date(2010, 1, 1), date(2025, 6, 30)
-CANDIDATES = ("T1_52W_BREAKOUT", "T2_RS_LEADERS", "T3_VCP_BREAKOUT")
-CI_LEVEL = 1 - 0.05 / 3  # Bonferroni over three candidates
+CANDIDATES = ("T1_52W_BREAKOUT", "T2_RS_LEADERS", "T3_VCP_BREAKOUT", "T4_MOM_TREND")
+CI_LEVEL = 1 - 0.05 / 4  # Bonferroni over four candidates (amendment A2)
+T4_TOP = 20
 SUBPERIODS = ((2010, 2014, "2010-14"), (2015, 2019, "2015-19"), (2020, 2025, "2020-Jun25"))
 
 CAPITAL = 1_000_000.0
@@ -97,6 +98,7 @@ def prepare(s: ps.Series) -> None:
     s.hh20 = ps.rolling_max(s.ah, 20)  # highest high of the 20 sessions ending i
     s.ll20 = rolling_min(s.al, 20)
     s.ret252 = array("d", [s.ac[i] / s.ac[i - 252] - 1 if i >= 252 else math.nan for i in range(n)])
+    s.mom = array("d", [s.ac[i - 21] / s.ac[i - 252] - 1 if i >= 252 else math.nan for i in range(n)])  # 12-1 month
 
 
 @dataclass
@@ -228,6 +230,20 @@ def t2_ok(s, i: int) -> bool:
     )
 
 
+def t4_signals(members, series) -> list[Signal]:
+    """T4 (amendment A2): the universe's top 20 by 12-1 month momentum that close above their SMA200, best first."""
+    ranked = sorted(
+        ((series[sym].mom[i], sym, i, r) for sym, i, r in members if _ok(series[sym].mom[i])),
+        key=lambda x: (-x[0], x[1]),
+    )[:T4_TOP]
+    out = []
+    for m, sym, i, r in ranked:
+        s = series[sym]
+        if _ok(s.sma200[i], s.atr20[i]) and s.ac[i] > s.sma200[i]:
+            out.append(Signal(sym, i, m, r, stop_dist=2.5 * s.atr20[i]))
+    return out
+
+
 def signals_for(
     cand: str, dates, series, uni, index: Index
 ) -> tuple[dict[int, list[Signal]], dict[int, dict[str, float]]]:
@@ -241,6 +257,12 @@ def signals_for(
         if not index.up[di]:
             continue
         out: list[Signal] = []
+        if cand == "T4_MOM_TREND":
+            if is_week_end(dates, di):
+                out = t4_signals(members, series)
+            if out:
+                sigs[di] = out
+            continue
         for sym, i, r in members:
             s = series[sym]
             if cand == "T1_52W_BREAKOUT":
