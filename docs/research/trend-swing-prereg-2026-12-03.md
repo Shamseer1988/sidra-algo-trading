@@ -223,5 +223,46 @@ checks that the effect has not reversed.
 
 ## Amendments
 
-None yet. Any change to the above before S3 is recorded here with its reason,
-before any result is seen.
+### A1 (3 Dec 2026, S2, before any run on real data)
+
+Implementation details the text above leaves open, fixed in
+`trend_swing_study.py` before it was run on the bhavcopies. Only synthetic test
+data has been through it.
+
+**Indicators**
+- ATR is the simple mean of true range (as `pro_swing_study.py`).
+- The 252-session high and low (T1, T2, T3) are of adjusted closes.
+- T3's base: the highest high and lowest low (adjusted) of the 20 sessions
+  before t; ATR(10) and ATR(50) are measured at t-1, the base's last day.
+- T2's RS percentile ranks the universe that day. A held share that has left
+  the top 500 is placed among the universe's values.
+
+**Portfolio**
+- Sizing uses equity at the previous close.
+- On the entry day the hard stop is checked against that day's low and fills at
+  the stop (the open was the entry).
+- A share with no session on a day is neither stopped nor exited that day; a
+  pending exit fills at its next open.
+- Delisted: sold at its last adjusted close on the first market day without a
+  session.
+- If a July tax payment exceeds cash, the shortfall is carried as negative cash
+  at 12% a year until sales cover it.
+- The after-tax end value sells everything on the last day: slippage, sell
+  charges and tax on the open gains included.
+- NIFTY's after-tax value pays LTCG on its gain at the end.
+
+**Controls**
+- 20 seeded portfolios per candidate. On each day the candidate's portfolio
+  made entries, the control enters the same number, drawn at random from
+  universe shares above their 200-day SMA on the signal day.
+- Initial stop: T1/T2 controls use 2.5 × ATR(20) (5% of the price if ATR is
+  missing). T3 controls use the 20-session low before the signal day, but no
+  more than 10% below its close (random shares rarely have a base).
+- Exits, sizing, costs and tax are the candidate's.
+
+**Statistics**
+- Sharpe and Sortino from daily equity changes, risk-free 0, × √252.
+- Monthly returns from month-end equity; the first month against the starting
+  capital.
+- The leverage information run: 1.5% risk, 15% cap, cash floor -0.5 × equity,
+  12% a year on borrowed money.
