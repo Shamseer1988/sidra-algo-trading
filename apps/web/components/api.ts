@@ -502,6 +502,7 @@ export type DayType = { available: boolean; advisory: boolean; day_type: string 
 export type MarketRegime = { enabled: boolean; available: boolean; regime: string | null; score: number | null; allow_long: boolean | null; allow_short: boolean | null; size_multiplier: number | null; reason: string | null; components: Record<string, number>; vix: Record<string, unknown> | null; breadth: Record<string, unknown> | null; session_date: string | null; computed_at: string | null };
 export type StrategyDefinition = { identifier: string; name: string; prerequisites: string[] };
 export type StrategyMetric = { strategy_id: string; strategy_name: string; strategy_version: number; evaluations: number; accepted: number; rejected: number; watching: number; acceptance_rate: number; sessions: number; first_session: string | null; last_session: string | null };
+export type StrategyDemotion = { rule: { fuse_trades: number; fuse_r: number; test_from: number; expected_r: number; rule_start: string }; since: Record<string, string>; last: Record<string, { trades: number; total_r: number; mean_r: number | null; upper_r: number | null; reason: string; demote: boolean; since: string; checked_on: string }> };
 export type SafetyStatus = { paper_tracking_enabled: boolean; application_mode: string; live_trading_enabled: boolean; live_execution_available: boolean; emergency_stop_active: boolean; emergency_stop_reason: string | null; emergency_stop_source: string | null; emergency_stop_at: string | null };
 export type TelegramStatus = { configured: boolean; webhook_configured: boolean; inbound_enabled: boolean; detail: string };
 export type BrokerControls = { upstox_paper_enabled: boolean; firstock_feed_enabled: boolean };
@@ -725,6 +726,7 @@ export const api = {
     request<ChargesView>("/charges/swing", { method: "PUT", body: JSON.stringify({ charges, reason }) }),
   previewCharges: (body: { intraday?: IntradayCharges; swing?: SwingCharges }) =>
     request<{ intraday: RoundTrip | null; swing: RoundTrip | null }>("/charges/preview", { method: "POST", body: JSON.stringify(body) }),
+  strategyDemotion: () => request<StrategyDemotion>("/settings/strategies/demotion"),
   setStrategyMode: (id: string, mode: StrategyMode, confirmLive: boolean, reason: string | null) =>
     request<PaperStrategy[]>(`/settings/strategies/${encodeURIComponent(id)}/mode`, { method: "PUT", body: JSON.stringify({ mode, confirm_live: confirmLive, reason }) }),
   swingHistory: () => request<SwingPosition[]>("/swing/history"),

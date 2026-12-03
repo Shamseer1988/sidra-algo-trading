@@ -3,7 +3,7 @@
 import { FileText, Pencil, Radio, ShieldAlert, Trash2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 
-import { api, type PaperStrategy, type StrategyMode, type SwingStrategy } from "../../components/api";
+import { api, type PaperStrategy, type StrategyDemotion, type StrategyMode, type SwingStrategy } from "../../components/api";
 import { Modal } from "../../components/modal";
 import { StrategyEditor } from "./strategy-editor";
 
@@ -54,6 +54,13 @@ export function StrategyControlCenter({
   onDetails?: (id: string) => void;
 }) {
   const [swing, setSwing] = useState<SwingStrategy[]>([]);
+  const [demotion, setDemotion] = useState<StrategyDemotion | null>(null);
+  useEffect(() => {
+    void api
+      .strategyDemotion()
+      .then(setDemotion)
+      .catch(() => setDemotion(null));
+  }, [strategies]);
   const [pending, setPending] = useState<Pending | null>(null);
   const [editing, setEditing] = useState<PaperStrategy | null>(null);
   const [deleting, setDeleting] = useState<PaperStrategy | null>(null);
@@ -131,7 +138,7 @@ export function StrategyControlCenter({
                 key={item.id}
                 id={`intraday-${item.id}`}
                 name={item.name}
-                detail={`v${item.version}`}
+                detail={demotionNote(item, demotion)}
                 desk="Intraday"
                 mode={modeOf(item)}
                 isAdmin={isAdmin}
@@ -250,6 +257,15 @@ export function StrategyControlCenter({
       )}
     </article>
   );
+}
+
+/** The demotion rule's last word on a live strategy, under its name. */
+function demotionNote(item: PaperStrategy, demotion: StrategyDemotion | null): string {
+  const base = `v${item.version}`;
+  const last = demotion?.last[item.strategy_type];
+  if (!item.live_orders || !demotion) return base;
+  if (!last) return `${base} · live record from ${demotion.since[item.strategy_type] ?? demotion.rule.rule_start}; checked after the close`;
+  return `${base} · live ${last.trades} trade(s), ${last.total_r >= 0 ? "+" : ""}${last.total_r.toFixed(2)}R. Moves to paper at ${demotion.rule.fuse_r}R in the first ${demotion.rule.fuse_trades}, or mean+2SE < 0 from ${demotion.rule.test_from}.`;
 }
 
 function ModeRow({

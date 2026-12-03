@@ -762,6 +762,28 @@ def _make_results_calendar_job(settings: Settings):
     return _job
 
 
+def _make_demotion_job(settings: Settings, calendar: TradingCalendar):
+    """After the close: move a live strategy to paper if its live record fails the demotion rule."""
+
+    async def _job() -> None:
+        from app.db.session import SessionLocal
+        from app.services import demotion_rule
+
+        today = datetime.now(UTC).astimezone(MARKET_TIMEZONE).date()
+        if calendar.session_for(today) is None:
+            return
+        try:
+            async with SessionLocal() as session:
+                results = await demotion_rule.run(session, today)
+        except Exception as exc:  # noqa: BLE001 - failing to demote leaves the other gates in force
+            logger.exception("scheduler.demotion_failed", error=str(exc))
+            return
+        logger.info("scheduler.demotion_checked", results=results)
+        await demotion_rule.announce(settings, results)
+
+    return _job
+
+
 def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
     """Create and configure the APScheduler instance.
 
@@ -881,6 +903,17 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         name="Live exit sweep (every minute, 09:00-15:59 IST)",
         replace_existing=True,
         misfire_grace_time=30,
+        max_instances=1,
+    )
+
+    # After the 15:00 flat and the last fills, before the evening jobs.
+    scheduler.add_job(
+        _make_demotion_job(settings, calendar),
+        trigger=CronTrigger(day_of_week="mon-fri", hour=15, minute=45, timezone="Asia/Kolkata"),
+        id="strategy_demotion",
+        name="Strategy demotion rule (15:45 IST)",
+        replace_existing=True,
+        misfire_grace_time=7200,
         max_instances=1,
     )
 
