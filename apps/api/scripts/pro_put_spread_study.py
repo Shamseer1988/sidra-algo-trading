@@ -15,6 +15,7 @@ reported for information.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import gzip
 import json
@@ -45,10 +46,8 @@ def load_day(path: Path) -> dict:
     rows = {}
     with gzip.open(path, "rt", newline="") as fh:
         for r in csv.DictReader(fh):
-            try:
+            with contextlib.suppress(ValueError):
                 rows[(r["expiry"], float(r["strike"]), r["type"])] = (float(r["close"]), float(r["volume"] or 0))
-            except ValueError:
-                pass
     return rows
 
 

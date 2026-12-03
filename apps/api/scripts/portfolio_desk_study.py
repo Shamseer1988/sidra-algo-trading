@@ -11,11 +11,11 @@ from __future__ import annotations
 
 import argparse
 import bisect
-from array import array
 import json
 import math
 import os
 import sys
+from array import array
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
