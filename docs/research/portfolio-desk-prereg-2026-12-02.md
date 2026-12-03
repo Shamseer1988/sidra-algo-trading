@@ -181,3 +181,19 @@ and asked for V2 to be checked the same way, because its selection drawdown
   the V1 run and the E1/turn-of-month holdout runs; V2's own result there was
   not. Seventeen months still cannot prove an edge.
 - Whatever the result, the window is then spent for V2 as well.
+
+## Validation result V2 (3 Dec 2026, run once, script as 290a61c): CONSISTENT by the rule, but weak
+
+| | V2 MOMLV20 | V1 MOM20 (2 Dec) | NIFTY 50 |
+|---|---|---|---|
+| Time-weighted return | +2.8% | +21.5% | +1.3% |
+| XIRR after tax (SIP) | 1.6% | 14.7% | 6.8% |
+| Max drawdown | -12.9% | -11.3% | -14.3% |
+
+- By the pre-registered rule (time-weighted return above NIFTY) V2 is CONSISTENT,
+  by 1.5 points.
+- Its SIP return after tax (1.6%) is well below NIFTY's (6.8%); money added
+  in later months did badly (Mar 2026 -12.9%, Sep 2026 -5.7%).
+- It did not protect better than V1 in this window (-12.9% against -11.3%).
+- Reading: the effect has not reversed, but the window gives V2 no support
+  over V1. The window is now spent for V2 too.
