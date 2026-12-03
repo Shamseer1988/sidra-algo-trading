@@ -553,8 +553,9 @@ async def test_an_approved_swing_entry_reaches_the_risk_engine_as_swing_and_is_r
 
     Treated as intraday, an approved swing entry would be judged by the intraday
     limits and then closed by the intraday exits at the square-off. The swing
-    desk has no live limits yet, so the risk engine refuses it -- and that
-    refusal is only reachable if the desk made it through from the signal.
+    desk admits only a line of an approved portfolio plan, so the risk engine
+    refuses it -- and that refusal is only reachable if the desk made it
+    through from the signal.
     """
     patch_green(monkeypatch)
     client = FakeClient()
@@ -568,6 +569,6 @@ async def test_an_approved_swing_entry_reaches_the_risk_engine_as_swing_and_is_r
         await session.commit()
         result = await decide(session, client, approval.reference_id, "approve")
         assert result.status == BLOCKED
-        assert "swing desk has no live risk limits" in result.detail
+        assert "No approved portfolio plan" in result.detail
         assert client.placements == []
         await clean(session)

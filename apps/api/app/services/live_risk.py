@@ -48,7 +48,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -206,6 +206,11 @@ async def _daily_limit_check(
         positions = await adapter.normalised_positions()
     except Exception as exc:
         return LiveRiskCheck("daily_limit", False, f"Broker positions could not be read: {exc}")
+
+    # The intraday desk's day only: a portfolio rebalance's day P&L on its own
+    # shares is not what the intraday loss limit was set for.
+    elsewhere = await other_desk_tokens(session, session_date)
+    positions = [item for item in positions if not any(item.identifies(token, None) for token in elsewhere)]
 
     unreadable = [item.symbol for item in positions if item.day_pnl is None]
     if unreadable:
@@ -417,7 +422,10 @@ async def other_desk_tokens(session: AsyncSession, session_date: date, desk: str
             LiveOrderSubmission.created_at >= start,
             LiveOrderSubmission.created_at < end,
             LiveOrderSubmission.status.in_(LIVE_COMMITTED_STATUSES),
-            LiveOrderSubmission.planned_risk.is_not(None),
+            # Entries, not exits or stops -- and every portfolio-desk order, which
+            # carries no planned risk because it has no stop: its sells are
+            # the desk's own holdings and belong to it as much as its buys.
+            or_(LiveOrderSubmission.planned_risk.is_not(None), LiveOrderSubmission.desk == SWING_DESK),
         )
     )
     mine: set[str] = set()
@@ -718,13 +726,15 @@ async def authorize_live_order(
         desk = None
         checks.append(LiveRiskCheck("desk", False, str(exc)))
     if desk == SWING_DESK:
-        checks.append(
-            LiveRiskCheck(
-                "desk",
-                False,
-                "The swing desk has no live risk limits yet, so no swing order can be sent live.",
-            )
-        )
+        # The swing desk's only live orders are the portfolio desk's, and only
+        # a line of today's approved plan, at the moment it is being sent.
+        from app.services.portfolio_live import plan_line_check
+
+        try:
+            admitted, why = await plan_line_check(session, order)
+        except Exception as exc:  # noqa: BLE001 - this engine refuses, it does not raise
+            admitted, why = False, f"The portfolio plan could not be read: {exc}"
+        checks.append(LiveRiskCheck("portfolio_plan", admitted, why))
 
     readiness = await inspect_live_readiness(session, settings)
     checks.append(
@@ -768,8 +778,11 @@ async def authorize_live_order(
         for key in ("daily_limit", "price_band", "drawdown_breaker", "live_allocation", "live_positions"):
             checks.append(LiveRiskCheck(key, False, _CONTROLS_UNREADABLE))
     else:
-        checks.append(await _daily_limit_check(session, adapter, controls, record=record_halt))
-        checks.append(await _price_band_check(controls, order))
+        if desk == INTRADAY_DESK:
+            # The intraday desk's own day and share-price band. A portfolio
+            # order is bounded by its approved plan, its cash and its breaker.
+            checks.append(await _daily_limit_check(session, adapter, controls, record=record_halt))
+            checks.append(await _price_band_check(controls, order))
         # The live account's own limits, from the live account. These three were
         # enforced only by the paper risk engine, so the real money was bounded
         # by a simulation: the two agree while nothing diverges and are
@@ -784,6 +797,16 @@ async def authorize_live_order(
             checks.append(await _drawdown_breaker_check(session, controls))
             checks.append(await _live_allocation_check(session, controls, candidate_risk))
             checks.append(await _live_position_check(session, adapter, controls, order, description))
+            # Never one broker position for two desks: the broker nets them, and
+            # neither desk's exits could then close its own part safely.
+            if order.instrument_token in await other_desk_tokens(session, current_session_date()):
+                checks.append(
+                    LiveRiskCheck(
+                        "desk_overlap",
+                        False,
+                        "The portfolio desk traded this share today; no intraday entry in it until tomorrow.",
+                    )
+                )
 
     failures = [check for check in checks if not check.passed]
     return LiveRiskDecision(

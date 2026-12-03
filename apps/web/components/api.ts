@@ -502,6 +502,10 @@ export type DayType = { available: boolean; advisory: boolean; day_type: string 
 export type MarketRegime = { enabled: boolean; available: boolean; regime: string | null; score: number | null; allow_long: boolean | null; allow_short: boolean | null; size_multiplier: number | null; reason: string | null; components: Record<string, number>; vix: Record<string, unknown> | null; breadth: Record<string, unknown> | null; session_date: string | null; computed_at: string | null };
 export type StrategyDefinition = { identifier: string; name: string; prerequisites: string[] };
 export type StrategyMetric = { strategy_id: string; strategy_name: string; strategy_version: number; evaluations: number; accepted: number; rejected: number; watching: number; acceptance_rate: number; sessions: number; first_session: string | null; last_session: string | null };
+export type PortfolioLiveSettings = { enabled: boolean; variant: string; capital: number; limit_band_percent: number };
+export type PortfolioLiveLine = { n: number; side: "BUY" | "SELL"; token: string; symbol: string; quantity: number; ref_price: string; limit_price: string; reason: string; status: string; filled: number; average_price: string | null; detail: string };
+export type PortfolioLivePlan = { id: string; created_on: string; month: string; variant: string; status: string; lines: PortfolioLiveLine[]; warnings: string[]; refused: string | null; value?: string; peak_value?: string; drawdown?: string; buys_halted?: boolean; cash?: string; signal_date?: string };
+export type PortfolioLive = { settings: PortfolioLiveSettings; book: { started_on: string; contributed: string; cash: string; peak_value: string; lots: { token: string; symbol: string; quantity: number; buy_date: string; price: string }[] } | null; plan: PortfolioLivePlan | null; today: string; disclaimer: string };
 export type SafetyStatus = { paper_tracking_enabled: boolean; application_mode: string; live_trading_enabled: boolean; live_execution_available: boolean; emergency_stop_active: boolean; emergency_stop_reason: string | null; emergency_stop_source: string | null; emergency_stop_at: string | null };
 export type DrawdownBreaker = { level: "OK" | "REDUCED" | "HALTED" | "WEEK_HALTED" | string; blocks_entries: boolean; risk_multiplier: string; detail: string; capital: string; baseline_date: string; cumulative_net: string; peak_net: string; drawdown_rs: string; week_net: string; reduce_at_rs: string; halt_at_rs: string; week_halt_at_rs: string; last_reset_reason: string | null; last_reset_at: string | null };
 export type TelegramStatus = { configured: boolean; webhook_configured: boolean; inbound_enabled: boolean; detail: string };
@@ -675,6 +679,13 @@ export const api = {
   portfolioOverview: () => request<PortfolioOverview>("/portfolio"),
   portfolioRuns: (book: string) => request<PortfolioRun[]>(`/portfolio/runs/${encodeURIComponent(book)}`),
   portfolioPreview: () => request<PortfolioPreview>("/portfolio/preview"),
+  portfolioLive: () => request<PortfolioLive>("/portfolio/live"),
+  savePortfolioLiveSettings: (value: PortfolioLiveSettings & { reason: string }) =>
+    request<PortfolioLiveSettings>("/portfolio/live/settings", { method: "PUT", body: JSON.stringify(value) }),
+  approvePortfolioPlan: (planId: string) =>
+    request<PortfolioLivePlan>("/portfolio/live/approve", { method: "POST", body: JSON.stringify({ plan_id: planId }) }),
+  rejectPortfolioPlan: (planId: string, reason: string) =>
+    request<PortfolioLivePlan>("/portfolio/live/reject", { method: "POST", body: JSON.stringify({ plan_id: planId, reason }) }),
   portfolioSettings: () => request<PortfolioSettings>("/portfolio/settings"),
   savePortfolioSettings: (value: PortfolioSettings & { reason: string | null }) =>
     request<PortfolioSettings>("/portfolio/settings", { method: "PUT", body: JSON.stringify(value) }),

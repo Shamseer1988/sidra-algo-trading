@@ -915,12 +915,16 @@ async def test_an_order_with_no_desk_is_judged_as_intraday(monkeypatch: pytest.M
     assert {"live_allocation", "live_positions"} <= {item.key for item in decision.checks}
 
 
-async def test_a_swing_order_is_refused_until_the_swing_desk_has_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_swing_order_without_an_approved_portfolio_plan_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def no_plan(_session):  # noqa: ANN001
+        return None
+
+    monkeypatch.setattr("app.services.portfolio_live.current_plan", no_plan)
     decision = await authorize(monkeypatch, desk="SWING")
     assert decision.authorized is False
-    assert "swing desk has no live risk limits" in check(decision, "desk").detail
+    assert "No approved portfolio plan" in check(decision, "portfolio_plan").detail
     # Not judged against the intraday desk's numbers either.
-    assert not {"live_allocation", "live_positions"} & {item.key for item in decision.checks}
+    assert not {"live_allocation", "live_positions", "daily_limit", "price_band"} & {item.key for item in decision.checks}
 
 
 async def test_a_misspelt_desk_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -251,6 +251,11 @@ class UpstoxReportClient:
         data = await self._request("GET", f"{UPSTOX_API_BASE_URL}/v2/portfolio/short-term-positions")
         return data if isinstance(data, list) else []
 
+    async def holdings(self) -> list[dict[str, Any]]:
+        """Delivery holdings. Read-only: the portfolio desk checks its shares are really there."""
+        data = await self._request("GET", f"{UPSTOX_API_BASE_URL}/v2/portfolio/long-term-holdings")
+        return data if isinstance(data, list) else []
+
     async def order_margin(
         self,
         *,
