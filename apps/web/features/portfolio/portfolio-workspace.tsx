@@ -11,6 +11,7 @@ import {
   type PortfolioRun,
   type PortfolioSettings,
 } from "../../components/api";
+import { PortfolioLivePanel } from "./portfolio-live";
 
 /**
  * The monthly portfolio desk, on paper.
@@ -318,7 +319,9 @@ export function PortfolioWorkspace({ tab, isAdmin = false, onMessage }: { tab: s
   return (
     <section className="mt-6 space-y-5" data-testid="portfolio-workspace">
       <Banner overview={overview} onRefresh={() => void load()} />
-      {tab === "preview" ? (
+      {tab === "live" ? (
+        <PortfolioLivePanel isAdmin={isAdmin} onMessage={onMessage} />
+      ) : tab === "preview" ? (
         <PreviewPanel onMessage={onMessage} />
       ) : !overview ? (
         <p className="text-sm text-slate-500">Loading the portfolio desk…</p>

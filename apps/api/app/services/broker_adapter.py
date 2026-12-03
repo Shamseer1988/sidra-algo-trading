@@ -526,6 +526,22 @@ class UpstoxAdapter:
     async def positions(self) -> list[dict[str, Any]]:
         return await self._client.positions()
 
+    async def normalised_holdings(self) -> dict[str, int]:
+        """Delivery shares held per instrument token, settled plus T1. Read-only.
+
+        Only the portfolio desk asks, and only to refuse: a desk that believes it
+        owns more of a share than the account holds must not plan to sell it.
+        """
+        out: dict[str, int] = {}
+        for raw in await self._client.holdings():
+            if not isinstance(raw, dict) or not raw.get("instrument_token"):
+                continue
+            quantity = _decimal_or_none(raw.get("quantity")) or Decimal("0")
+            t1 = _decimal_or_none(raw.get("t1_quantity")) or Decimal("0")
+            token = str(raw["instrument_token"])
+            out[token] = out.get(token, 0) + int(quantity + t1)
+        return out
+
     async def order_margin(self, order: BrokerOrder, description: BrokerOrderDescription) -> MarginQuote:
         """Two calls, because Upstox answers the two halves separately.
 

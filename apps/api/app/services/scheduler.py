@@ -762,6 +762,27 @@ def _make_results_calendar_job(settings: Settings):
     return _job
 
 
+def _make_portfolio_live_job(settings: Settings, calendar: TradingCalendar):
+    """The live portfolio desk: plan at 9:00, send after Approve from 9:30, cancel at 3:00 PM.
+
+    Every two minutes. Inert on a paper runtime and while the desk is off; each
+    run does only what is due (``app.services.portfolio_live.tick``).
+    """
+
+    async def _job() -> None:
+        from app.services.portfolio_live import tick
+
+        try:
+            step = await tick(settings, calendar)
+        except Exception as exc:  # noqa: BLE001 - a failed run is retried in two minutes
+            logger.exception("scheduler.portfolio_live_failed", error=str(exc))
+            return
+        if step not in {"runtime", "closed", "disabled", "idle"}:
+            logger.info("scheduler.portfolio_live", step=step)
+
+    return _job
+
+
 def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
     """Create and configure the APScheduler instance.
 
@@ -881,6 +902,18 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         name="Live exit sweep (every minute, 09:00-15:59 IST)",
         replace_existing=True,
         misfire_grace_time=30,
+        max_instances=1,
+    )
+
+    # The live portfolio desk. Inert unless the runtime is live and the desk is
+    # switched on; nothing is ever sent without the operator's Approve.
+    scheduler.add_job(
+        _make_portfolio_live_job(settings, calendar),
+        trigger=CronTrigger(day_of_week="mon-fri", hour="9-15", minute="*/2", timezone="Asia/Kolkata"),
+        id="portfolio_live",
+        name="Live portfolio desk (every 2 min, 09:00-15:59 IST)",
+        replace_existing=True,
+        misfire_grace_time=60,
         max_instances=1,
     )
 
