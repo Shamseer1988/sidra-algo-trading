@@ -502,6 +502,7 @@ export type DayType = { available: boolean; advisory: boolean; day_type: string 
 export type MarketRegime = { enabled: boolean; available: boolean; regime: string | null; score: number | null; allow_long: boolean | null; allow_short: boolean | null; size_multiplier: number | null; reason: string | null; components: Record<string, number>; vix: Record<string, unknown> | null; breadth: Record<string, unknown> | null; session_date: string | null; computed_at: string | null };
 export type StrategyDefinition = { identifier: string; name: string; prerequisites: string[] };
 export type StrategyMetric = { strategy_id: string; strategy_name: string; strategy_version: number; evaluations: number; accepted: number; rejected: number; watching: number; acceptance_rate: number; sessions: number; first_session: string | null; last_session: string | null };
+export type StrategyDemotion = { rule: { fuse_trades: number; fuse_r: number; test_from: number; expected_r: number; rule_start: string }; since: Record<string, string>; last: Record<string, { trades: number; total_r: number; mean_r: number | null; upper_r: number | null; reason: string; demote: boolean; since: string; checked_on: string }> };
 export type PortfolioLiveSettings = { enabled: boolean; variant: string; capital: number; limit_band_percent: number };
 export type PortfolioLiveLine = { n: number; side: "BUY" | "SELL"; token: string; symbol: string; quantity: number; ref_price: string; limit_price: string; reason: string; status: string; filled: number; average_price: string | null; detail: string };
 export type PortfolioLivePlan = { id: string; created_on: string; month: string; variant: string; status: string; lines: PortfolioLiveLine[]; warnings: string[]; refused: string | null; value?: string; peak_value?: string; drawdown?: string; buys_halted?: boolean; cash?: string; signal_date?: string };
@@ -739,6 +740,7 @@ export const api = {
     request<ChargesView>("/charges/swing", { method: "PUT", body: JSON.stringify({ charges, reason }) }),
   previewCharges: (body: { intraday?: IntradayCharges; swing?: SwingCharges }) =>
     request<{ intraday: RoundTrip | null; swing: RoundTrip | null }>("/charges/preview", { method: "POST", body: JSON.stringify(body) }),
+  strategyDemotion: () => request<StrategyDemotion>("/settings/strategies/demotion"),
   setStrategyMode: (id: string, mode: StrategyMode, confirmLive: boolean, reason: string | null) =>
     request<PaperStrategy[]>(`/settings/strategies/${encodeURIComponent(id)}/mode`, { method: "PUT", body: JSON.stringify({ mode, confirm_live: confirmLive, reason }) }),
   swingHistory: () => request<SwingPosition[]>("/swing/history"),

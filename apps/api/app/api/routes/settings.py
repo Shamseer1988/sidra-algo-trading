@@ -927,6 +927,12 @@ async def set_strategy_mode(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No strategy with that id.")
     before = strategy_mode(current)
     updated = current.model_copy(update={"enabled": mode != "OFF", "live_orders": mode == "LIVE"})
+    if mode == "LIVE" and before != "LIVE":
+        # Made live by hand: the demotion rule judges it from today.
+        from app.services import demotion_rule
+        from app.services.trade_counter import current_session_date
+
+        await demotion_rule.restart_count(session, current.strategy_type, current_session_date())
     strategies = [updated if item.id == strategy_id else item for item in previous.values()]
     return await _persist_strategies(
         session,
@@ -937,6 +943,25 @@ async def set_strategy_mode(
         {"strategy_id": strategy_id, "from": before, "to": mode, "reason": request.reason},
     )
 
+
+
+@router.get("/strategies/demotion")
+async def strategy_demotion_status(_: CurrentUser, session: DbSession) -> dict:
+    """The demotion rule's last verdict on each live strategy, and the rule itself."""
+    from app.services import demotion_rule as dr
+
+    value = await dr.state(session)
+    return {
+        "rule": {
+            "fuse_trades": dr.FUSE_TRADES,
+            "fuse_r": dr.FUSE_R,
+            "test_from": dr.TEST_FROM,
+            "expected_r": dr.EXPECTED_R,
+            "rule_start": dr.RULE_START.isoformat(),
+        },
+        "since": value.get("since", {}),
+        "last": value.get("last", {}),
+    }
 
 # The feed-quality block writes its own evaluation row so that a candle nobody
 # scored still leaves a record of why. It is not a strategy: its status is the
