@@ -7,6 +7,7 @@ import { api, type PaperRiskSummary, type SafetyStatus } from "../../components/
 import { formatPrice } from "../../lib/formatting";
 import { TradingCard } from "../controls/trading-card";
 import { LiveExecutionControls } from "../controls/live-controls";
+import { DrawdownBreakerCard } from "./drawdown-breaker-card";
 
 const emptyRisk: PaperRiskSummary = {
   session_date: "",
@@ -85,6 +86,8 @@ export function RiskCenter({
         the FIRST thing on the screen.
       */}
       <TradingCard isAdmin={isAdmin} onMessage={onMessage} />
+
+      <DrawdownBreakerCard isAdmin={isAdmin} onMessage={onMessage} />
 
       {/*
         Not collapsed. The first version of this put the panel inside a
