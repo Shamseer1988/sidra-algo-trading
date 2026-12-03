@@ -167,3 +167,17 @@ Costs over the window were ₹23,671 and tax ₹40,843.
 - The validation data is now spent for V1.
 - V2 (PROMISING, not validated) may be paper traded alongside V1, labelled as
   such, at Shamseer's choice.
+
+## Amendment V2 (3 Dec 2026, before the run): a second validation run, for V2 MOMLV20
+
+Shamseer plans to put the portfolio desk live on 1 January 2027 with ₹5 lakh
+and asked for V2 to be checked the same way, because its selection drawdown
+(-21.9%) is much smaller than V1's (-37.1%).
+
+- Same rule, unchanged: V2 is CONSISTENT if its time-weighted return beats
+  NIFTY over 2025-07-01 .. 2026-11-26. Run once, with the same script and data
+  as the V1 run (commit 290a61c), nothing tuned.
+- This is a weaker check than V1's. The window's prices were already seen in
+  the V1 run and the E1/turn-of-month holdout runs; V2's own result there was
+  not. Seventeen months still cannot prove an edge.
+- Whatever the result, the window is then spent for V2 as well.
