@@ -208,6 +208,7 @@ async def test_status_and_reset_against_the_database():
     from app.api.routes import safety
     from app.db.models import ApplicationSetting, AuditLog
     from app.db.session import SessionLocal
+    from app.services.trade_counter import current_session_date
 
     async with SessionLocal() as session:
         await session.execute(delete(ApplicationSetting).where(ApplicationSetting.key == db.SETTING_KEY))
@@ -222,7 +223,8 @@ async def test_status_and_reset_against_the_database():
             SimpleNamespace(id=None),
         )
         assert out.last_reset_reason == "capital raised to 1 lakh for 2027"
-        assert out.baseline_date != db.BREAKER_START.isoformat()
+        # The reset counts from today, which on 4 Dec 2026 is BREAKER_START itself.
+        assert out.baseline_date == current_session_date().isoformat()
         logged = await session.scalar(
             select(AuditLog).where(AuditLog.event_type == "drawdown_breaker.reset").order_by(AuditLog.created_at.desc())
         )
