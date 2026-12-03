@@ -506,6 +506,22 @@ async def live_controls(session: AsyncSession) -> Any | None:
         return None
 
 
+async def _drawdown_breaker_check(session: AsyncSession, controls: Any) -> LiveRiskCheck:
+    """The intraday desk's drawdown breaker (``drawdown_breaker``): halted refuses.
+
+    A record that cannot be read refuses too. The breaker exists for the weeks
+    nobody is watching closely, and "could not tell" is not evidence they are
+    going well.
+    """
+    from app.services import drawdown_breaker
+
+    try:
+        state = await drawdown_breaker.current_state(session, controls)
+    except Exception as exc:  # noqa: BLE001 - this engine refuses, it does not raise
+        return LiveRiskCheck("drawdown_breaker", False, f"The live drawdown record could not be read: {exc}")
+    return LiveRiskCheck("drawdown_breaker", not state.blocks_entries, state.detail, state.snapshot())
+
+
 async def _live_allocation_check(session: AsyncSession, controls: Any, candidate_risk: Decimal | None) -> LiveRiskCheck:
     """Whether the day's live risk budget has room for this order.
 
@@ -759,7 +775,7 @@ async def authorize_live_order(
     # engine whose contract is to say no.
     controls = await live_controls(session)
     if controls is None:
-        for key in ("daily_limit", "price_band", "live_allocation", "live_positions"):
+        for key in ("daily_limit", "price_band", "drawdown_breaker", "live_allocation", "live_positions"):
             checks.append(LiveRiskCheck(key, False, _CONTROLS_UNREADABLE))
     else:
         if desk == INTRADAY_DESK:
@@ -778,6 +794,7 @@ async def authorize_live_order(
                 LiveRiskCheck("desk", False, "Intraday trading is switched off in Settings; no new intraday entries.")
             )
         if desk == INTRADAY_DESK:
+            checks.append(await _drawdown_breaker_check(session, controls))
             checks.append(await _live_allocation_check(session, controls, candidate_risk))
             checks.append(await _live_position_check(session, adapter, controls, order, description))
             # Never one broker position for two desks: the broker nets them, and

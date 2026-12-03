@@ -3612,6 +3612,8 @@ test.describe("Subscriptions", () => {
       benchmark: "NSE_INDEX|Nifty 50",
       reason: "add ports, drop TCS",
       confirm: true,
+      // No live list was ever set here, so the screen sends null: the server keeps the previous list.
+      live_instruments: null,
     });
   });
 
