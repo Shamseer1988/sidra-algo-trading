@@ -1,0 +1,46 @@
+  scanned 100/901 shares
+  scanned 200/901 shares
+  scanned 300/901 shares
+  scanned 400/901 shares
+  scanned 500/901 shares
+  scanned 600/901 shares
+  scanned 700/901 shares
+  scanned 800/901 shares
+  scanned 900/901 shares
+INTRADAY RECOVERY STUDY: SELECTION 2022-04-01 .. 2025-06-30
+sessions 805, universe share-days 381590, with candles 350114, missing 31476 (8.2%)
+CI level 98.33% (month-block bootstrap, 4000 draws)
+
+== T1030: FAIL
+  signals 8590, signal days 486, skipped (stop > 5% or gap) 1357
+  trades 885  mean net -0.115R  CI [-0.155, -0.076]  gross -0.057R  cost 0.059R
+  win 34.5%  stopped 6.7%  median stop 4.06%  ranks 201-500 73%
+  rupees at Rs 500 risk: total -49,708  per trade -56
+  control: 17634 trades, net -0.372R, gross -0.091R
+  lead net +0.256R [+0.207, +0.302]  lead gross +0.034R [-0.015, +0.079]
+  sub-periods -0.127, -0.134, -0.082  at 1.5x costs -0.145R
+  years 2022: 242 @ -0.117, 2023: 288 @ -0.138, 2024: 230 @ -0.083, 2025: 125 @ -0.121
+  checks 1_trades=ok, 2_mean_ci=FAIL, 3_lead_ci=ok, 4_subperiods=FAIL, 5_costs_1_5x=FAIL
+
+== T1100: FAIL
+  signals 10273, signal days 405, skipped (stop > 5% or gap) 1576
+  trades 708  mean net -0.109R  CI [-0.156, -0.060]  gross -0.051R  cost 0.058R
+  win 36.6%  stopped 5.6%  median stop 4.12%  ranks 201-500 73%
+  rupees at Rs 500 risk: total -37,003  per trade -52
+  control: 14091 trades, net -0.342R, gross -0.083R
+  lead net +0.233R [+0.172, +0.297]  lead gross +0.032R [-0.027, +0.094]
+  sub-periods -0.135, -0.096, -0.077  at 1.5x costs -0.138R
+  years 2022: 197 @ -0.120, 2023: 236 @ -0.128, 2024: 173 @ -0.097, 2025: 102 @ -0.065
+  checks 1_trades=ok, 2_mean_ci=FAIL, 3_lead_ci=ok, 4_subperiods=FAIL, 5_costs_1_5x=FAIL
+
+== T1130: FAIL
+  signals 11184, signal days 365, skipped (stop > 5% or gap) 1697
+  trades 606  mean net -0.080R  CI [-0.120, -0.039]  gross -0.022R  cost 0.058R
+  win 35.5%  stopped 2.3%  median stop 4.14%  ranks 201-500 75%
+  rupees at Rs 500 risk: total -23,261  per trade -38
+  control: 12038 trades, net -0.331R, gross -0.071R
+  lead net +0.251R [+0.183, +0.328]  lead gross +0.049R [-0.016, +0.125]
+  sub-periods -0.082, -0.076, -0.079  at 1.5x costs -0.109R
+  years 2022: 174 @ -0.104, 2023: 211 @ -0.075, 2024: 134 @ -0.080, 2025: 87 @ -0.044
+  checks 1_trades=ok, 2_mean_ci=FAIL, 3_lead_ci=ok, 4_subperiods=FAIL, 5_costs_1_5x=FAIL
+
