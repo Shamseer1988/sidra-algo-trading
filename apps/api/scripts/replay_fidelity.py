@@ -23,6 +23,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from run_sweep import CANDLE_COLUMNS, _ranked_only, completed  # noqa: E402
+from sqlalchemy import select  # noqa: E402
+
 from app.api.routes.settings import DEFAULT_TRADING_CONTROLS, TRADING_KEY, TradingControls  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.db.models import ApplicationSetting, MarketCandle, PaperSignal  # noqa: E402
@@ -33,8 +36,6 @@ from app.services.paper_execution import DEFAULT_PAPER_EXECUTION_CONTROLS, Paper
 from app.services.strategy_registry import DEFAULT_STRATEGIES, STRATEGIES_KEY, StrategyConfiguration  # noqa: E402
 from app.services.trading_calendar import MARKET_TIMEZONE as IST  # noqa: E402
 from app.services.trading_symbols import resolve_script_names  # noqa: E402
-from run_sweep import CANDLE_COLUMNS, _ranked_only, completed  # noqa: E402
-from sqlalchemy import select  # noqa: E402
 
 RULE = "=" * 96
 
