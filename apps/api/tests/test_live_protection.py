@@ -489,12 +489,25 @@ def _service_sources() -> dict[str, str]:
     return {str(path.relative_to(root)): path.read_text() for path in root.rglob("*.py")}
 
 
+# Submitters that deliberately place no stop, each with the decision behind it.
+# Named one by one so a new path cannot slip in unprotected by accident.
+NO_STOP_BY_DESIGN = {
+    # The monthly portfolio desk holds DELIVERY shares for a month with no stop
+    # orders: approved by Shamseer on 3 Dec 2026. Its limits are the approved
+    # plan, its cash, 10% per order and its own drawdown breaker.
+    "services/portfolio_live.py",
+}
+
+
 def test_every_path_that_submits_an_entry_also_protects_it() -> None:
     sources = _service_sources()
     definition = "async def submit_live_order("
     submitters = {
         name: text for name, text in sources.items() if "submit_live_order(" in text and definition not in text
     }
+    for name in NO_STOP_BY_DESIGN:
+        assert name in submitters, f"{name} is exempt from protection but no longer submits; remove the exemption"
+        submitters.pop(name)
     assert submitters, "nothing submits a live order; the entry path is unreachable again"
     for name, text in submitters.items():
         assert "protect_after_fill" in text, (

@@ -94,3 +94,101 @@ async def save_portfolio_settings(
     )
     await session.commit()
     return after
+
+
+# ---------------------------------------------------------------- live desk (real orders, after Approve)
+
+
+class LiveSettingsRequest(BaseModel):
+    enabled: bool
+    variant: str
+    capital: float
+    limit_band_percent: float = 0.5
+    reason: str
+
+
+class PlanDecision(BaseModel):
+    plan_id: str
+    reason: str | None = None
+
+
+@router.get("/live")
+async def portfolio_live(session: DbSession, _: CurrentUser) -> dict:
+    """The live desk: its settings, its book, and today's plan with every line's state."""
+    from app.services import portfolio_live as pl
+
+    return {
+        "settings": (await pl.live_settings(session)).model_dump(),
+        "book": await pl.book(session),
+        "plan": await pl.current_plan(session),
+        "today": _today().isoformat(),
+        "disclaimer": "Real money. The mechanical output of the chosen rule, not investment advice. "
+        "Nothing is sent until an administrator approves the plan.",
+    }
+
+
+@router.put("/live/settings")
+async def save_portfolio_live_settings(
+    request: LiveSettingsRequest,
+    session: DbSession,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """A live trading setting: administrators only, with a reason, revisioned and audited."""
+    from app.services import portfolio_live as pl
+
+    if len(request.reason.strip()) < 10:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Give a reason of at least 10 characters.")
+    try:
+        new = pl.PortfolioLiveSettings(
+            enabled=request.enabled,
+            variant=request.variant,
+            capital=request.capital,
+            limit_band_percent=request.limit_band_percent,
+        )
+    except ValidationError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, exc.errors()[0]["msg"]) from exc
+    before = (await pl.live_settings(session)).model_dump()
+    after = new.model_dump()
+    row = await session.get(ApplicationSetting, pl.SETTINGS_KEY)
+    if row is None:
+        session.add(ApplicationSetting(key=pl.SETTINGS_KEY, value=after, updated_by_user_id=user.id))
+    else:
+        row.value, row.updated_by_user_id = after, user.id
+    await record_revision(session, pl.SETTINGS_KEY, after, summarise(before, after), changed_by_user_id=user.id)
+    session.add(
+        AuditLog(
+            user_id=user.id,
+            event_type="settings.portfolio_live_changed",
+            metadata_json={"from": before, "to": after, "reason": request.reason},
+        )
+    )
+    await session.commit()
+    return after
+
+
+@router.post("/live/approve")
+async def approve_portfolio_plan(
+    request: PlanDecision, session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> dict:
+    """Approve exactly the plan on screen (by id). Orders go from 9:30 AM, sells first."""
+    from app.services import portfolio_live as pl
+
+    try:
+        return await pl.approve(session, request.plan_id, user.id, _today())
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+
+@router.post("/live/reject")
+async def reject_portfolio_plan(
+    request: PlanDecision, session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> dict:
+    """Skip this month's rebalance. Nothing is sent; the next plan is next month's."""
+    from app.services import portfolio_live as pl
+
+    if not request.reason or len(request.reason.strip()) < 10:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Give a reason of at least 10 characters.")
+    try:
+        return await pl.reject(session, request.plan_id, user.id, request.reason)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc

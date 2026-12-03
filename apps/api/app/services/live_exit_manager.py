@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -250,7 +250,9 @@ async def _signal_for(session: AsyncSession, position, start, end) -> PaperSigna
             LiveOrderSubmission.created_at >= start,
             LiveOrderSubmission.created_at < end,
             LiveOrderSubmission.status.in_(LIVE_PLACED_STATUSES),
-            LiveOrderSubmission.paper_signal_id.isnot(None),
+            # Intraday entries have a signal; portfolio-desk orders have none,
+            # and must still be seen so the position is left to that desk.
+            or_(LiveOrderSubmission.paper_signal_id.isnot(None), LiveOrderSubmission.desk != INTRADAY_DESK),
         )
         .order_by(LiveOrderSubmission.created_at.desc())
     )
