@@ -12,6 +12,7 @@ import {
   type ResearchHypothesis,
   type ResearchJob,
   type ResearchStat,
+  type ResearchStudy,
   type ResearchWorkerStatus,
 } from "../../components/api";
 import { formatIstTimestamp, statusTone, titleCase } from "../../lib/formatting";
@@ -63,6 +64,7 @@ const r = (value: number | null | undefined, digits = 3) => (value === null || v
 const pct = (part: number, whole: number) => (whole ? `${((part / whole) * 100).toFixed(1)}%` : "—");
 
 export function ResearchLab({ tab, isAdmin, onMessage }: Props) {
+  if (tab === "studies") return <Studies onMessage={onMessage} />;
   if (tab === "datasets") return <Datasets onMessage={onMessage} />;
   if (tab === "jobs") return <Jobs isAdmin={isAdmin} onMessage={onMessage} />;
   if (tab === "experiments") return <Experiments isAdmin={isAdmin} onMessage={onMessage} />;
@@ -82,6 +84,122 @@ function Header({ eyebrow, title, copy, onRefresh, loading }: { eyebrow: string;
         Refresh
       </button>
     </div>
+  );
+}
+
+// --- studies ---------------------------------------------------------------------------
+
+const VERDICT_STYLE: Record<ResearchStudy["verdict"], string> = {
+  PASS: "status-good",
+  CONSISTENT: "status-watch",
+  PROMISING: "status-watch",
+  FAIL: "status-bad",
+  INCONCLUSIVE: "",
+  FINDING: "",
+  OPEN: "",
+};
+const VERDICT_WORDS: Record<ResearchStudy["verdict"], string> = {
+  PASS: "Passed",
+  CONSISTENT: "Consistent, paper only",
+  PROMISING: "Promising, holdout not run",
+  FAIL: "Failed",
+  INCONCLUSIVE: "Inconclusive",
+  FINDING: "Measurement",
+  OPEN: "Open",
+};
+const HOLDOUT_WORDS: Record<ResearchStudy["holdout"], string> = {
+  none: "No holdout in the design",
+  sealed: "Holdout sealed (usable once)",
+  spent: "Holdout spent",
+};
+const DESK_WORDS: Record<ResearchStudy["desk"], string> = { intraday: "Intraday", swing: "Swing", portfolio: "Portfolio", fo: "F&O" };
+
+/**
+ * Every research question asked so far, script or Lab experiment, newest first.
+ *
+ * The point is the question before a new idea: has this already been tested,
+ * what did it find, and is its holdout still unopened? Read-only.
+ */
+function Studies({ onMessage }: { onMessage: (message: string) => void }) {
+  const load = useCallback(() => api.researchStudies(), []);
+  const { data, loading, refresh } = useLoad(load, onMessage);
+  const [query, setQuery] = useState("");
+  const [verdict, setVerdict] = useState<string>("all");
+  const [desk, setDesk] = useState<string>("all");
+  const [open, setOpen] = useState<string | null>(null);
+  const studies = useMemo(() => data ?? [], [data]);
+  const shown = useMemo(() => {
+    const words = query.trim().toLowerCase();
+    return studies.filter(
+      (study) =>
+        (verdict === "all" || study.verdict === verdict) &&
+        (desk === "all" || study.desk === desk) &&
+        (!words || `${study.title} ${study.question} ${study.result} ${study.lesson}`.toLowerCase().includes(words)),
+    );
+  }, [studies, query, verdict, desk]);
+  const count = (v: ResearchStudy["verdict"]) => studies.filter((study) => study.verdict === v).length;
+  return (
+    <section>
+      <Header eyebrow="Has this been tested already?" title="Studies" copy="Every research question so far — scripts run on the research VM and the Lab's own experiments — with what it found and whether its holdout is spent. Check here before testing a new idea." onRefresh={refresh} loading={loading} />
+      <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat label="Studies" value={String(studies.length)} detail={`${studies.filter((s) => s.source === "app").length} from Lab experiments`} />
+        <Stat label="Passed" value={String(count("PASS"))} detail="Passed the pre-registered rule, holdout included" />
+        <Stat label="Consistent, paper only" value={String(count("CONSISTENT") + count("PROMISING"))} detail="Not contradicted out of sample, but not proven" />
+        <Stat label="Failed" value={String(count("FAIL"))} detail="Do not re-test these on the same data" />
+      </div>
+      <div className="mt-6 flex flex-wrap items-end gap-3">
+        <label className="field-label">
+          Search
+          <input className="field-input mt-1" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ORB, gap, momentum…" data-testid="studies-search" />
+        </label>
+        <label className="field-label">
+          Verdict
+          <select className="field-input mt-1" value={verdict} onChange={(event) => setVerdict(event.target.value)}>
+            <option value="all">All</option>
+            {Object.entries(VERDICT_WORDS).map(([key, label]) => (
+              <option key={key} value={key}>{label}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field-label">
+          Desk
+          <select className="field-input mt-1" value={desk} onChange={(event) => setDesk(event.target.value)}>
+            <option value="all">All</option>
+            {Object.entries(DESK_WORDS).map(([key, label]) => (
+              <option key={key} value={key}>{label}</option>
+            ))}
+          </select>
+        </label>
+        <span className="pb-2 text-xs text-slate-500">{shown.length} of {studies.length}</span>
+      </div>
+      <div className="mt-4 space-y-3" data-testid="studies-list">
+        {!loading && shown.length === 0 && <p className="text-sm text-slate-400">No study matches.</p>}
+        {shown.map((study) => (
+          <article key={study.id} className="panel p-4" data-testid={`study-${study.id}`}>
+            <button className="flex w-full flex-wrap items-center gap-3 text-left" onClick={() => setOpen(open === study.id ? null : study.id)} aria-expanded={open === study.id}>
+              <span className={`status-pill ${VERDICT_STYLE[study.verdict]}`}>{VERDICT_WORDS[study.verdict]}</span>
+              <span className="flex-1 font-semibold text-white">{study.title}</span>
+              <span className="text-xs text-slate-400">{DESK_WORDS[study.desk]} · {study.decided_on} · {study.source === "app" ? "Lab experiment" : "Script"}</span>
+            </button>
+            <p className="mt-2 text-sm text-slate-300">{study.result}</p>
+            {open === study.id && (
+              <dl className="mt-3 grid gap-2 text-sm text-slate-300 sm:grid-cols-[10rem_1fr]">
+                <dt className="text-slate-500">Question</dt><dd>{study.question}</dd>
+                <dt className="text-slate-500">Data</dt><dd>{study.data}</dd>
+                <dt className="text-slate-500">Holdout</dt><dd>{HOLDOUT_WORDS[study.holdout]}</dd>
+                {study.lesson && (<><dt className="text-slate-500">Lesson</dt><dd>{study.lesson}</dd></>)}
+                {study.docs.length > 0 && (
+                  <>
+                    <dt className="text-slate-500">Documents</dt>
+                    <dd className="space-y-1">{study.docs.map((doc) => <div key={doc.path}>{doc.label}: <code className="text-xs">{doc.path}</code></div>)}</dd>
+                  </>
+                )}
+              </dl>
+            )}
+          </article>
+        ))}
+      </div>
+    </section>
   );
 }
 

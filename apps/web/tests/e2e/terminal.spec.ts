@@ -3810,6 +3810,37 @@ test.describe("Research Lab", () => {
   });
 });
 
+test.describe("Research Lab studies", () => {
+  test("lists every study with its verdict, filters by verdict, and opens the detail", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockResearch(page, []);
+    const study = (id: string, title: string, verdict: string, holdout: string, source = "script") => ({
+      id, title, decided_on: "2026-12-04", desk: "intraday", question: `Does ${title} work after costs?`, data: "Top-500 5-minute",
+      result: `${title} result text.`, verdict, holdout, lesson: `${title} lesson.`, docs: [{ label: "Results", path: `docs/research/${id}.md` }], source,
+    });
+    await page.route("**/api/v1/research/studies", (route: Route) =>
+      route.fulfill({ json: [
+        study("gap-fade-2026-12-04", "Gap-up fade", "FAIL", "sealed"),
+        study("results-day-orb-2026-12-01", "Results-day ORB", "CONSISTENT", "spent"),
+        study("lab-exp-1", "rs-pullback-watchlist33-v1", "OPEN", "sealed", "app"),
+      ] }),
+    );
+    await page.goto("/");
+    await page.getByRole("button", { name: "Research Lab", exact: true }).click();
+    await page.getByRole("tab", { name: "Studies", exact: true }).click();
+    await expect(page.getByTestId("studies-list").getByRole("article")).toHaveCount(3);
+    await expect(page.getByTestId("study-lab-exp-1")).toContainText("Lab experiment");
+    await page.getByLabel("Verdict").selectOption("FAIL");
+    await expect(page.getByTestId("studies-list").getByRole("article")).toHaveCount(1);
+    await page.getByRole("button", { name: /Gap-up fade/ }).click();
+    await expect(page.getByTestId("study-gap-fade-2026-12-04")).toContainText("Holdout sealed (usable once)");
+    await expect(page.getByTestId("study-gap-fade-2026-12-04")).toContainText("docs/research/gap-fade-2026-12-04.md");
+    await page.getByLabel("Verdict").selectOption("all");
+    await page.getByTestId("studies-search").fill("results-day");
+    await expect(page.getByTestId("studies-list").getByRole("article")).toHaveCount(1);
+  });
+});
+
 // --- Day type (advisory) --------------------------------------------------------
 
 test("Market page shows today's advisory day type and why", async ({ page }) => {
