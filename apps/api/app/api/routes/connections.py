@@ -212,9 +212,7 @@ async def _firstock_view(settings) -> FirstockView:  # noqa: ANN001
     saved = await credential_store.load_saved(settings, credential_store.FIRSTOCK_APP)
     effective = credential_store.apply(settings, credential_store.FIRSTOCK_APP, saved)
     return FirstockView(
-        fields=[
-            FieldView(**row) for row in credential_store.describe(settings, credential_store.FIRSTOCK_APP, saved)
-        ],
+        fields=[FieldView(**row) for row in credential_store.describe(settings, credential_store.FIRSTOCK_APP, saved)],
         login_ready=effective.firstock_is_configured,
     )
 
@@ -226,7 +224,9 @@ async def _roles(upstox_label: str) -> list[BrokerRole]:
         live = (await selected_live_broker(session) or "NONE").upper()
     live_name = f"Upstox ({upstox_label})" if live == "UPSTOX" else live.title()
     return [
-        BrokerRole(job="Market data (scanner feed)", broker=f"Upstox ({upstox_label})", note="Candles and live quotes."),
+        BrokerRole(
+            job="Market data (scanner feed)", broker=f"Upstox ({upstox_label})", note="Candles and live quotes."
+        ),
         BrokerRole(
             job="Intraday live orders",
             broker=live_name,

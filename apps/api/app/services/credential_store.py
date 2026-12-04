@@ -93,8 +93,12 @@ UPSTOX_APP_2 = "UPSTOX_APP_2"
 SHARED_WITH_ENV = frozenset({"redirect_uri"})
 FYERS_APP = "FYERS_APP"
 FYERS_FIELDS: tuple[FieldSpec, ...] = (
-    FieldSpec("app_id", "fyers_app_id", "App ID", "identifier", "From the Fyers API dashboard > your app, e.g. XB12345-100."),
-    FieldSpec("secret_id", "fyers_secret_id", "Secret ID", "secret", "From the same app. Never shown again once saved."),
+    FieldSpec(
+        "app_id", "fyers_app_id", "App ID", "identifier", "From the Fyers API dashboard > your app, e.g. XB12345-100."
+    ),
+    FieldSpec(
+        "secret_id", "fyers_secret_id", "Secret ID", "secret", "From the same app. Never shown again once saved."
+    ),
     FieldSpec(
         "redirect_uri",
         "fyers_redirect_uri",
