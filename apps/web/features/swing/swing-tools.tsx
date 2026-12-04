@@ -16,9 +16,11 @@ import {
 /**
  * Swing > Backtest and Swing > Data: the jobs that used to be scripts.
  *
- * Heavy jobs (fetching daily candles, a backtest) run on the research VM, not
- * the NAS. They can be queued at any time; on a trading day the VM starts them
- * only after 3:40 PM, and the screen says so. One job at a time; the screen checks
+ * A backtest runs on the research VM: it can be queued at any time, and on a
+ * trading day the VM starts it only after 3:40 PM; the screen says so. Fetching
+ * daily candles runs on the NAS (it writes the table the live scanner reads,
+ * which the research VM may only read) and is locked 9:00 AM - 3:35 PM on
+ * weekdays. One job at a time; the screen checks
  * on it every few seconds until it is done.
  */
 
@@ -72,6 +74,15 @@ function MarketHoursNote({ jobs }: { jobs: SwingJobs | null }) {
   if (!jobs?.market_hours) return null;
   return (
     <p className="mt-3 text-xs text-amber-300" data-testid="market-hours-note">
+      Market hours: this waits until after 3:35 PM IST, so it never slows the intraday scanner.
+    </p>
+  );
+}
+
+function ResearchWindowNote({ jobs }: { jobs: SwingJobs | null }) {
+  if (!jobs || jobs.research_window_open !== false) return null;
+  return (
+    <p className="mt-3 text-xs text-amber-300" data-testid="research-window-note">
       Market hours: you can queue it now. It runs on the research VM after 3:40 PM IST, so it never slows the intraday scanner.
     </p>
   );
@@ -159,7 +170,7 @@ export function SwingBacktestPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
             </button>
           )}
         </div>
-        <MarketHoursNote jobs={jobs} />
+        <ResearchWindowNote jobs={jobs} />
         <JobLine jobs={jobs} kind="backtest" />
       </article>
 
@@ -269,7 +280,7 @@ export function SwingDataPanel({ isAdmin, onMessage }: { isAdmin: boolean; onMes
   async function fetchCandles() {
     try {
       setJobs(await api.startSwingBackfill(2));
-      onMessage("Candle fetch queued on the research VM. It takes several minutes once it starts.");
+      onMessage("Fetching daily candles on the NAS. This takes several minutes.");
     } catch (error) {
       onMessage(error instanceof Error ? error.message : "Could not start the fetch");
     }
@@ -324,7 +335,7 @@ export function SwingDataPanel({ isAdmin, onMessage }: { isAdmin: boolean; onMes
             {loading ? "Checking…" : "Check data"}
           </button>
           {isAdmin && (
-            <button className="primary-button" disabled={running} onClick={() => void fetchCandles()}>
+            <button className="primary-button" disabled={running || jobs?.market_hours} onClick={() => void fetchCandles()}>
               Fetch daily candles (2 years)
             </button>
           )}

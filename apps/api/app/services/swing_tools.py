@@ -5,31 +5,30 @@ Three things that were scripts:
 * **Coverage** (``scripts/swing_data_coverage.py``): how complete the daily
   history is, and which overnight drops look like an unrecorded split.
   Read-only, answered by the API at once.
-* **Fetch daily candles** (``scripts/swing_backfill.py``): heavy -- about 200
-  shares from Upstox's public historical-candle endpoint, which needs no login.
+* **Fetch daily candles** (``scripts/swing_backfill.py``): about 200 shares
+  from Upstox's historical-candle endpoint. Runs **on the NAS**, in the API, as
+  a background task, and is refused on a weekday between 09:00 and 15:35 IST.
+  It writes ``market_candles`` -- the table the live scanner reads -- and the
+  research VM's database role may only read that table, by design
+  (``infra/sql/research_role.sql``). The work is network-bound and light.
 * **Backtest** (``scripts/run_swing_backtest.py``): the same ``run_backtest``
-  with the charges from Settings > Charges. The result is kept, the last
-  ``KEEP_RUNS`` of them, so it can be read later.
+  with the charges from Settings > Charges. CPU- and memory-heavy, so it runs
+  **on the research VM** as a ``research_jobs`` row of type ``swing_backtest``,
+  and like every research job starts only outside 9:00 AM - 3:40 PM IST on a
+  trading day. It may be queued at any time. Its result is stored on the job's
+  own row (``research_jobs.result``), which the research role may write;
+  ``application_settings`` it may not.
 
-**The two heavy jobs run on the research VM, never in the API.** Pressing the
-button writes a ``research_jobs`` row (types ``swing_backfill`` and
-``swing_backtest``); the research worker claims it and, like every research
-job, starts it only outside 9:00 AM - 3:40 PM IST on a trading day. They used
-to run as background tasks inside the NAS API process -- the process that also
-squares live positions off -- which is what the research worker exists to stop.
-A job may be queued at any time; it waits for the window.
-
-One swing job at a time: a second is refused while one is queued or running.
-The job's state is the research job's state, so the Swing screen and Research
-Lab > Jobs show the same thing, and a cancel there stops it here.
+One swing job at a time: a fetch is refused while a backtest is queued or
+running, and a backtest while a fetch runs, so a backtest never reads a
+half-fetched history.
 
 Nothing here can place, change or cancel an order. Fetching writes only daily
-candles, never over a day already stored, and sends no credentials; a backtest
-writes only its result.
+candles, never over a day already stored; a backtest writes only its result.
 """
 
 from collections import Counter
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -46,13 +45,12 @@ from app.services.market_calculations import MARKET_TIMEZONE
 
 logger = structlog.get_logger("swing.tools")
 
-RUNS_KEY = "swing_backtest_runs"
+JOBS_KEY = "swing_jobs"  # the fetch's state (the backtest's is its research job)
+RUNS_KEY = "swing_backtest_runs"  # legacy: runs made before backtests moved to the research VM
 KEEP_RUNS = 10
+STALE_AFTER = timedelta(hours=2)
 MIN_SESSIONS = 250  # 200 sessions of warm-up for the 200-day average, and some to test
-BACKFILL_JOB = "swing_backfill"
 BACKTEST_JOB = "swing_backtest"
-# The screen's name for a job -> its research job type.
-JOB_TYPES = {"backfill": BACKFILL_JOB, "backtest": BACKTEST_JOB}
 # The research job's status, in the words the Swing screen uses.
 SCREEN_STATUS = {
     research_jobs.QUEUED: "queued",
@@ -65,6 +63,15 @@ SCREEN_STATUS = {
 
 class SwingToolError(RuntimeError):
     pass
+
+
+def market_hours(now: datetime | None = None) -> bool:
+    """A weekday between 09:00 and 15:35 IST: the candle fetch waits for the close."""
+    current = (now or datetime.now(MARKET_TIMEZONE)).astimezone(MARKET_TIMEZONE)
+    return current.weekday() < 5 and time(9, 0) <= current.time() <= time(15, 35)
+
+
+MARKET_HOURS_REFUSAL = "Market hours: this waits until after 3:35 PM IST, so it never slows the intraday scanner."
 
 
 def research_gate(settings: Settings, now: datetime | None = None) -> research_jobs.Gate:
@@ -90,6 +97,12 @@ async def _put(session: AsyncSession, key: str, value: Any) -> None:
         row.value = value
 
 
+def _fetch_running(job: dict | None, now: datetime) -> bool:
+    if not job or job.get("status") != "running":
+        return False
+    return now - datetime.fromisoformat(job["started_at"]) < STALE_AFTER
+
+
 def _detail(job: ResearchJob, gate_open: bool) -> str:
     if job.status == research_jobs.QUEUED:
         if gate_open:
@@ -108,19 +121,27 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
+async def _latest_backtest(session: AsyncSession) -> ResearchJob | None:
+    return await session.scalar(
+        select(ResearchJob)
+        .where(ResearchJob.job_type == BACKTEST_JOB)
+        .order_by(ResearchJob.created_at.desc())
+        .limit(1)
+    )
+
+
 async def jobs(session: AsyncSession, *, gate_open: bool = True) -> dict[str, dict]:
-    """Each kind's latest job, read from the research job queue."""
+    """The latest fetch (from its setting) and the latest backtest (from the research queue)."""
     view: dict[str, dict] = {}
-    for kind, job_type in JOB_TYPES.items():
-        job = await session.scalar(
-            select(ResearchJob)
-            .where(ResearchJob.job_type == job_type)
-            .order_by(ResearchJob.created_at.desc())
-            .limit(1)
-        )
-        if job is None:
-            continue
-        view[kind] = {
+    now = datetime.now(UTC)
+    fetch = dict(await _get(session, JOBS_KEY, {})).get("backfill")
+    if fetch:
+        if fetch.get("status") == "running" and not _fetch_running(fetch, now):
+            fetch = {**fetch, "status": "failed", "detail": "Stopped without finishing (the server restarted)."}
+        view["backfill"] = fetch
+    job = await _latest_backtest(session)
+    if job is not None:
+        view["backtest"] = {
             "id": str(job.id),
             "status": SCREEN_STATUS.get(job.status, "failed"),
             "started_at": _iso(job.started_at or job.created_at),
@@ -131,22 +152,55 @@ async def jobs(session: AsyncSession, *, gate_open: bool = True) -> dict[str, di
     return view
 
 
-async def enqueue(session: AsyncSession, kind: str, user_id: UUID | None, params: dict) -> ResearchJob:
-    """Queue ``kind`` for the research worker, or refuse while a swing job is queued or running."""
-    if kind not in JOB_TYPES:
-        raise SwingToolError(f"Unknown job: {kind}")
-    busy = await session.scalar(
-        select(ResearchJob)
-        .where(
-            ResearchJob.job_type.in_(tuple(JOB_TYPES.values())),
-            ResearchJob.status.in_((research_jobs.QUEUED, research_jobs.RUNNING)),
-        )
-        .limit(1)
-    )
-    if busy is not None:
-        name = next(key for key, value in JOB_TYPES.items() if value == busy.job_type)
-        raise SwingToolError(f"A {name} is already queued or running. Wait for it to finish.")
-    return await research_jobs.enqueue(session, JOB_TYPES[kind], params, user_id=user_id)
+async def _backtest_busy(session: AsyncSession) -> bool:
+    job = await _latest_backtest(session)
+    return job is not None and job.status in (research_jobs.QUEUED, research_jobs.RUNNING)
+
+
+async def enqueue_backtest(session: AsyncSession, user_id: UUID | None, params: dict) -> ResearchJob:
+    """Queue a backtest for the research VM, unless a swing job is already queued or running."""
+    if await _backtest_busy(session):
+        raise SwingToolError("A backtest is already queued or running. Wait for it to finish.")
+    fetch = dict(await _get(session, JOBS_KEY, {})).get("backfill")
+    if _fetch_running(fetch, datetime.now(UTC)):
+        raise SwingToolError("Daily candles are being fetched. Run the backtest when the fetch has finished.")
+    return await research_jobs.enqueue(session, BACKTEST_JOB, params, user_id=user_id)
+
+
+async def claim_fetch(user_id: Any, params: dict) -> dict:
+    """Mark the fetch as running, or refuse: market hours, or a swing job already queued or running."""
+    if market_hours():
+        raise SwingToolError(MARKET_HOURS_REFUSAL)
+    now = datetime.now(UTC)
+    async with SessionLocal() as session:
+        if await _backtest_busy(session):
+            raise SwingToolError("A backtest is queued or running. Fetch when it has finished.")
+        stored = dict(await _get(session, JOBS_KEY, {}))
+        if _fetch_running(stored.get("backfill"), now):
+            raise SwingToolError("A fetch is already running. Wait for it to finish.")
+        job = {
+            "id": uuid4().hex,
+            "status": "running",
+            "started_at": now.isoformat(),
+            "finished_at": None,
+            "detail": "Fetching on the NAS.",
+            "params": params,
+            "user_id": str(user_id) if user_id else None,
+        }
+        stored["backfill"] = job
+        await _put(session, JOBS_KEY, stored)
+        await session.commit()
+    return job
+
+
+async def finish_fetch(status: str, detail: str) -> None:
+    async with SessionLocal() as session:
+        stored = dict(await _get(session, JOBS_KEY, {}))
+        job = dict(stored.get("backfill") or {})
+        job.update(status=status, detail=detail[:500], finished_at=datetime.now(UTC).isoformat())
+        stored["backfill"] = job
+        await _put(session, JOBS_KEY, stored)
+        await session.commit()
 
 
 # --- coverage (read-only) ----------------------------------------------------------
@@ -213,34 +267,35 @@ async def coverage_report(settings: Settings, years: int = 2) -> dict:
     }
 
 
-# --- fetch daily candles -------------------------------------------------------------
+# --- fetch daily candles (on the NAS) --------------------------------------------------
 
 
-async def backfill_job(session: AsyncSession, payload: dict, settings: Settings, user_id: UUID | None) -> dict:
-    """Research handler ``swing_backfill``: fetch NIFTY 200's daily candles. Runs on the research VM.
-
-    Upstox's historical-candle endpoint is public, so this sends no token: the
-    research worker holds no broker credentials and must never need any.
-    """
-    from app.services.research_runs import ResearchInputError
+async def run_fetch(settings: Settings, years: int) -> None:
+    """The background half of a fetch, in the NAS API. ``claim_fetch`` must have succeeded."""
     from app.services.swing_data import backfill_daily_range
     from app.services.swing_universe import nifty200
+    from app.services.upstox_oauth import load_access_token
 
-    years = int(payload.get("years", 2))
-    to_date = datetime.now(MARKET_TIMEZONE).date() - timedelta(days=1)
-    from_date = to_date - timedelta(days=365 * max(years, 1))
-    tokens = [settings.upstox_nifty_benchmark_key] + [member.instrument_token for member in nifty200()]
-    report = await backfill_daily_range(tokens, from_date, to_date, access_token=None)
-    failed = len(report.failures)
-    detail = f"{report.total_stored:,} new daily candles stored for {len(tokens)} instruments, {from_date} to {to_date}."
-    if failed:
-        detail += f" {failed} instrument(s) had a failed window; fetch again to fill only what is missing."
-        if report.total_stored == 0:
-            raise ResearchInputError(detail)
-    return {"detail": detail, "stored": report.total_stored, "failed_windows": failed}
+    try:
+        token = await load_access_token(settings)
+        to_date = datetime.now(MARKET_TIMEZONE).date() - timedelta(days=1)
+        from_date = to_date - timedelta(days=365 * max(years, 1))
+        tokens = [settings.upstox_nifty_benchmark_key] + [member.instrument_token for member in nifty200()]
+        # The historical-candle endpoint is public; the token is sent when there is one.
+        report = await backfill_daily_range(tokens, from_date, to_date, access_token=token or None)
+        failed = len(report.failures)
+        detail = (
+            f"{report.total_stored:,} new daily candles stored for {len(tokens)} instruments, {from_date} to {to_date}."
+        )
+        if failed:
+            detail += f" {failed} instrument(s) had a failed window; fetch again to fill only what is missing."
+        await finish_fetch("failed" if failed and report.total_stored == 0 else "done", detail)
+    except Exception as exc:  # noqa: BLE001 - recorded for the screen, never raised into the API
+        logger.exception("swing.backfill_failed")
+        await finish_fetch("failed", f"{type(exc).__name__}: {exc}")
 
 
-# --- backtest ------------------------------------------------------------------------
+# --- backtest (on the research VM) -----------------------------------------------------
 
 
 def _metrics_dict(m) -> dict:  # noqa: ANN001
@@ -337,14 +392,13 @@ async def backtest_job(session: AsyncSession, payload: dict, settings: Settings,
         years=years,
         shares_with_data=sum(1 for bars in universe.values() if bars),
     )
-    runs = list(await _get(session, RUNS_KEY, []))
-    runs.insert(0, _jsonable(summary))
-    await _put(session, RUNS_KEY, runs[:KEEP_RUNS])
-    await session.flush()
+    # The result goes on this job's own row (research_jobs.result), committed with
+    # its SUCCEEDED status. The research role may not write application_settings.
     out = summary["out_of_sample"]
     return {
         "detail": f"Out-of-sample: {out['trades']} trades, Rs {out['per_trade']:,.0f} a trade after charges.",
         "run_id": summary["id"],
+        "run": _jsonable(summary),
     }
 
 
@@ -361,5 +415,16 @@ def _jsonable(value: Any) -> Any:
 
 
 async def backtest_runs() -> list[dict]:
+    """The last ``KEEP_RUNS`` backtests, newest first: finished research jobs, then any legacy runs."""
     async with SessionLocal() as session:
-        return list(await _get(session, RUNS_KEY, []))
+        rows = (
+            await session.scalars(
+                select(ResearchJob)
+                .where(ResearchJob.job_type == BACKTEST_JOB, ResearchJob.status == research_jobs.SUCCEEDED)
+                .order_by(ResearchJob.finished_at.desc())
+                .limit(KEEP_RUNS)
+            )
+        ).all()
+        runs = [row.result["run"] for row in rows if isinstance(row.result, dict) and row.result.get("run")]
+        legacy = list(await _get(session, RUNS_KEY, []))
+    return (runs + legacy)[:KEEP_RUNS]

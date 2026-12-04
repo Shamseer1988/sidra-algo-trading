@@ -456,8 +456,8 @@ def _register_experiment_handlers() -> None:
 
     from app.services import swing_tools
 
-    # The Swing screen's heavy jobs: run here, on the research VM, never in the API.
-    HANDLERS[swing_tools.BACKFILL_JOB] = swing_tools.backfill_job
+    # The Swing backtest runs here, on the research VM, never in the API. (The candle
+    # fetch writes market_candles, which this role may not, so it stays on the NAS.)
     HANDLERS[swing_tools.BACKTEST_JOB] = swing_tools.backtest_job
 
 
