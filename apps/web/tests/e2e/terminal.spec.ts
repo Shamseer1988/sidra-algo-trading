@@ -3186,6 +3186,34 @@ test.describe("Connections", () => {
     await expect(fyers.getByLabel("Login PIN")).toHaveAttribute("type", "password");
   });
 
+  test("a broker's account is shown read-only: funds, positions, holdings, today's orders", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockConnections(page);
+    await page.route("**/api/v1/connections/firstock/account", async (route: Route) => {
+      await route.fulfill({
+        json: {
+          broker: "FIRSTOCK",
+          fetched_at: "2026-12-04T15:00:00Z",
+          funds_available: 51234.75,
+          positions: [],
+          holdings: [{ symbol: "ITC-EQ", quantity: 20, average_price: 410, last_price: 415.5, pnl: 110, product: null }],
+          orders: [{ symbol: "SBIN-EQ", side: "S", quantity: 5, filled: 5, status: "COMPLETE", order_type: "MKT", price: 800, trigger: null, placed_at: null, order_id: "123" }],
+          warnings: ["Firstock limits: example warning"],
+        },
+      });
+    });
+    await page.goto("/");
+    await go(page, "Settings", "Connections");
+    await page.getByTestId("broker-firstock").click();
+    await page.getByTestId("firstock-account-button").click();
+    const account = page.getByTestId("broker-account");
+    await expect(account).toContainText("Nothing was changed");
+    await expect(account).toContainText("51,234.75");
+    await expect(page.getByTestId("account-holdings")).toContainText("ITC-EQ");
+    await expect(page.getByTestId("account-orders")).toContainText("COMPLETE");
+    await expect(account).toContainText("example warning");
+  });
+
   test("a switch that is not allowed now says why and offers no button", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await mockConnections(page, {

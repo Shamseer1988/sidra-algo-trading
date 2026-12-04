@@ -3,7 +3,7 @@
 import { ArrowLeftRight, CheckCircle2, KeyRound, LogIn, Save, ShieldCheck, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { api, type ConnectionCheck, type ConnectionsView, type CredentialField } from "../../components/api";
+import { api, type BrokerAccount, type ConnectionCheck, type ConnectionsView, type CredentialField } from "../../components/api";
 import { Hint } from "../../components/hint";
 import { BrokerGuide } from "./broker-guides";
 import { Modal } from "../../components/modal";
@@ -478,6 +478,7 @@ function SingleBrokerCard({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [check, setCheck] = useState<ConnectionCheck | null>(null);
+  const [account, setAccount] = useState<BrokerAccount | null>(null);
   const name = broker === "fyers" ? "Fyers" : "Firstock";
   const fields = view[broker].fields;
   const changes = Object.fromEntries(
@@ -509,6 +510,7 @@ function SingleBrokerCard({
       onMessage(`${name} saved.`);
     });
   const runCheck = () => run(async () => setCheck(await api.checkBrokerConnection(broker)));
+  const readAccount = () => run(async () => setAccount(await api.brokerAccount(broker)));
   const login = () =>
     run(async () => {
       const { authorization_url } = await api.startFyersLogin();
@@ -582,6 +584,7 @@ function SingleBrokerCard({
           {check.detail}
         </p>
       )}
+      {account && <AccountView account={account} />}
 
       {isAdmin && (
         <div className="mt-5 flex flex-col gap-3 border-t border-slate-800 pt-4 lg:flex-row lg:items-end">
@@ -593,6 +596,9 @@ function SingleBrokerCard({
             <button className="secondary-button" disabled={busy} onClick={() => void runCheck()}>
               <ShieldCheck className="h-4 w-4" />
               Check connection
+            </button>
+            <button className="secondary-button" disabled={busy} data-testid={`${broker}-account-button`} onClick={() => void readAccount()}>
+              Show account (read-only)
             </button>
             {broker === "fyers" && (
               <>
@@ -612,6 +618,74 @@ function SingleBrokerCard({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function AccountView({ account }: { account: BrokerAccount }) {
+  const number = (value: number | null) => (value === null ? "—" : value.toLocaleString("en-IN", { maximumFractionDigits: 2 }));
+  const rows = (title: string, items: BrokerAccount["positions"], testId: string) => (
+    <div className="mt-3" data-testid={testId}>
+      <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{title} ({items.length})</p>
+      {items.length === 0 ? (
+        <p className="text-xs text-slate-500">None.</p>
+      ) : (
+        <table className="mt-1 w-full text-left text-xs">
+          <thead className="text-slate-500">
+            <tr><th className="pr-3">Symbol</th><th className="pr-3">Qty</th><th className="pr-3">Avg</th><th className="pr-3">LTP</th><th>P&amp;L</th></tr>
+          </thead>
+          <tbody>
+            {items.map((item, index) => (
+              <tr key={`${item.symbol}-${index}`} className="border-t border-slate-800 text-slate-200">
+                <td className="pr-3">{item.symbol}</td>
+                <td className="pr-3">{number(item.quantity)}</td>
+                <td className="pr-3">{number(item.average_price)}</td>
+                <td className="pr-3">{number(item.last_price)}</td>
+                <td>{number(item.pnl)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+  return (
+    <div className="mt-4 rounded-md border border-slate-800 p-3 text-sm" data-testid="broker-account">
+      <p className="text-xs text-slate-400">
+        Read from the broker at {formatIstTimestamp(account.fetched_at)}. Nothing was changed.
+      </p>
+      <p className="mt-1 font-semibold text-white">Funds available: ₹{number(account.funds_available)}</p>
+      {account.warnings.length > 0 && (
+        <ul className="mt-2 list-disc pl-5 text-xs text-amber-200">
+          {account.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+        </ul>
+      )}
+      {rows("Positions", account.positions, "account-positions")}
+      {rows("Holdings", account.holdings, "account-holdings")}
+      <div className="mt-3" data-testid="account-orders">
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Today&apos;s orders ({account.orders.length})</p>
+        {account.orders.length === 0 ? (
+          <p className="text-xs text-slate-500">None.</p>
+        ) : (
+          <table className="mt-1 w-full text-left text-xs">
+            <thead className="text-slate-500">
+              <tr><th className="pr-3">Symbol</th><th className="pr-3">Side</th><th className="pr-3">Qty</th><th className="pr-3">Filled</th><th className="pr-3">Price</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+              {account.orders.map((order, index) => (
+                <tr key={`${order.order_id ?? order.symbol}-${index}`} className="border-t border-slate-800 text-slate-200">
+                  <td className="pr-3">{order.symbol}</td>
+                  <td className="pr-3">{order.side ?? "—"}</td>
+                  <td className="pr-3">{number(order.quantity)}</td>
+                  <td className="pr-3">{number(order.filled)}</td>
+                  <td className="pr-3">{number(order.price)}</td>
+                  <td>{order.status ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
     </div>
   );
 }

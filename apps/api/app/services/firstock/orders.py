@@ -211,6 +211,11 @@ class FirstockReportClient:
         data = await self._post("positionBook", self._auth_payload())
         return data if isinstance(data, list) else []
 
+    async def holdings(self) -> list[dict[str, Any]]:
+        """Delivery holdings in the demat account. Read-only."""
+        data = await self._post("holdings", self._auth_payload())
+        return data if isinstance(data, list) else []
+
     async def limits(self) -> dict[str, Any]:
         """Account-level RMS/margin state."""
         data = await self._post("limit", self._auth_payload())

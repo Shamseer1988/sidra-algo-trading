@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
 
 from app.api.deps import AppSettings, CurrentUser, require_roles
@@ -508,3 +508,29 @@ async def check_firstock(settings: AppSettings, user: User = Depends(require_rol
     await _audit(user, "connections.firstock_checked", {"ok": True})
     suffix = session.user_id[-3:] if session.user_id else "?"
     return CheckResult(ok=True, detail=f"Logged in to Firstock as ••••{suffix}.", checked_at=now)
+
+
+# --- Phase 2: read-only account views ------------------------------------------------------
+
+
+@router.get("/{broker}/account")
+async def broker_account(
+    broker: Annotated[str, Path(pattern=r"^(fyers|firstock)$")],
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict[str, Any]:
+    """Funds, positions, holdings and today's orders, read from the broker. Changes nothing."""
+    from app.services import broker_reports
+
+    provider = credential_store.FYERS_APP if broker == "fyers" else credential_store.FIRSTOCK_APP
+    effective = credential_store.apply(settings, provider, await credential_store.load_saved(settings, provider))
+    try:
+        snapshot = (
+            await broker_reports.fyers_snapshot(effective)
+            if broker == "fyers"
+            else await broker_reports.firstock_snapshot(effective)
+        )
+    except (broker_reports.BrokerReportError, fyers_auth.FyersAuthError) as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    await _audit(user, f"connections.{broker}_account_read", {"warnings": len(snapshot.warnings)})
+    return snapshot.as_dict()
