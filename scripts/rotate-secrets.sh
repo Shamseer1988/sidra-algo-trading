@@ -158,6 +158,9 @@ if ! env_write; then
   rollback
   die ".env could not be rewritten"
 fi
+# A file created on a Synology share takes the folder ACL (rwxrwxrwx), whatever
+# mode it was opened with: set 600 again after the swap.
+chmod 600 .env
 unset NEW_PG NEW_JWT
 say ".env updated ($WHAT)"
 
