@@ -312,11 +312,14 @@ async def test_the_selector_separates_connected_from_selected(monkeypatch: pytes
     """
     monkeypatch.setattr(module, "selected_live_broker", _returns("UPSTOX"))
     monkeypatch.setattr("app.services.upstox_oauth.load_access_token", _returns("token"))
+    monkeypatch.setattr("app.services.fyers_auth.load_access_token", _returns("fyers-token"))
+    monkeypatch.setattr("app.services.live_execution_gateway.screen_settings", _as_is)
     result = await module.choices(object(), SimpleNamespace(firstock_is_configured=False))
     assert result["selected"] == "UPSTOX"
     assert [(item["key"], item["connected"]) for item in result["brokers"]] == [
         ("UPSTOX", True),
         ("FIRSTOCK", False),
+        ("FYERS", True),
     ]
 
 
@@ -324,9 +327,16 @@ async def test_an_unconnected_broker_is_listed_with_its_reason(monkeypatch: pyte
     """Left out, an operator expecting two brokers cannot tell why there is one."""
     monkeypatch.setattr(module, "selected_live_broker", _returns("NONE"))
     monkeypatch.setattr("app.services.upstox_oauth.load_access_token", _returns(None))
+    monkeypatch.setattr("app.services.fyers_auth.load_access_token", _returns(None))
+    monkeypatch.setattr("app.services.live_execution_gateway.screen_settings", _as_is)
     result = await module.choices(object(), SimpleNamespace(firstock_is_configured=False))
-    assert len(result["brokers"]) == 2
+    assert len(result["brokers"]) == 3
     assert all(item["detail"] for item in result["brokers"])
+    assert not any(item["connected"] for item in result["brokers"])
+
+
+async def _as_is(settings: object, _broker: str) -> object:
+    return settings
 
 
 async def test_the_selector_renders_even_with_no_trading_controls(monkeypatch: pytest.MonkeyPatch) -> None:

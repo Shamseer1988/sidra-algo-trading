@@ -66,7 +66,7 @@ def test_a_choice_control_carries_its_options() -> None:
     """A free-text box for a value the server will refuse wastes an afternoon."""
     described = SPECS_BY_KEY["live_broker"].describe(TradingControls.model_fields, "NONE", None)
     assert described["kind"] == "choice"
-    assert described["choices"] == ["NONE", "UPSTOX", "FIRSTOCK"]
+    assert described["choices"] == ["NONE", "UPSTOX", "FIRSTOCK", "FYERS"]
 
 
 def test_a_boolean_control_is_described_as_one() -> None:
