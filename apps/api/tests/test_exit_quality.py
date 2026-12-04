@@ -236,3 +236,16 @@ def test_the_gross_averages_split_the_two_sides():
 def test_nothing_to_average_is_absent_rather_than_zero():
     assert quality.average_reach([]) is None
     assert quality.average_gross_r(shapes_for("396"), wins=True) is None
+
+
+def test_r_is_measured_against_the_planned_stop_not_a_moved_one():
+    """4 Dec 2026 TATASTEEL: the exit manager moved the stop to the entry; the report said +111.67R.
+
+    Entry 400 with a planned stop of 396 is a 4.00 risk; the stop later moved to 399.99 (break-even
+    and a paisa). An exit at 404 is +1R against what was risked, not +400R against the moved stop.
+    """
+    moved = replace(trade(stop="399.99"), planned_stop=Decimal("396"))
+    measured = quality.shape(moved, square_off=time(15, 0))
+    assert measured.gross_r == Decimal("1.00") and measured.planned_rr == Decimal("2.00")
+    # without a planned stop on the record the current stop is all there is, as before
+    assert quality.shape(trade(), square_off=time(15, 0)).gross_r == Decimal("1.00")
