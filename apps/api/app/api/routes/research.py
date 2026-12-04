@@ -23,7 +23,7 @@ from app.db.models import (
     User,
     UserRole,
 )
-from app.services import research_experiments, research_jobs
+from app.services import research_experiments, research_jobs, research_studies
 from app.services.research_worker_status import WORKER_HEARTBEAT_KEY, parse_heartbeat
 from app.services.trading_calendar import TradingCalendar
 
@@ -421,3 +421,17 @@ async def score_holdout(
     await session.commit()
     await session.refresh(row)
     return _experiment(row)
+
+
+# --- the study registry -----------------------------------------------------------------
+
+
+@router.get("/studies", response_model=list[research_studies.Study])
+async def list_studies(_: CurrentUser, session: DbSession) -> list[research_studies.Study]:
+    """Every study: the registry shipped with the code, and the Lab's own experiments. Newest first.
+
+    Read-only. Answers "has this already been tested, and is its holdout spent?"
+    """
+    rows = (await session.scalars(select(ResearchExperiment))).all()
+    studies = list(research_studies.registry()) + [research_studies.from_experiment(row) for row in rows]
+    return sorted(studies, key=lambda study: (study.decided_on, study.id), reverse=True)

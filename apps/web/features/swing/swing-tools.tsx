@@ -16,9 +16,9 @@ import {
 /**
  * Swing > Backtest and Swing > Data: the jobs that used to be scripts.
  *
- * Heavy jobs (fetching daily candles, a backtest) wait for the close: the
- * server refuses them on a weekday between 9:00 AM and 3:35 PM, and the button
- * says so before anyone presses it. One job runs at a time; the screen checks
+ * Heavy jobs (fetching daily candles, a backtest) run on the research VM, not
+ * the NAS. They can be queued at any time; on a trading day the VM starts them
+ * only after 3:40 PM, and the screen says so. One job at a time; the screen checks
  * on it every few seconds until it is done.
  */
 
@@ -43,7 +43,7 @@ function useJobs(onMessage: (message: string) => void) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
-  const running = Object.values(jobs?.jobs ?? {}).some((job) => job.status === "running");
+  const running = Object.values(jobs?.jobs ?? {}).some((job) => job.status === "running" || job.status === "queued");
   useEffect(() => {
     if (!running) return;
     const timer = window.setInterval(() => void refresh(), 5000);
@@ -56,14 +56,14 @@ function JobLine({ jobs, kind }: { jobs: SwingJobs | null; kind: "backfill" | "b
   const job = jobs?.jobs[kind];
   if (!job) return null;
   const style =
-    job.status === "running"
+    job.status === "running" || job.status === "queued"
       ? "border-sky-500/30 bg-sky-950/20 text-sky-100"
       : job.status === "done"
         ? "border-emerald-500/30 bg-emerald-950/20 text-emerald-200"
         : "border-rose-500/30 bg-rose-950/25 text-rose-100";
   return (
     <p className={`mt-4 rounded-md border p-3 text-sm ${style}`} data-testid={`job-${kind}`}>
-      <b>{job.status === "running" ? "Running…" : job.status === "done" ? "Done." : "Failed."}</b> {job.detail}
+      <b>{job.status === "queued" ? "Queued." : job.status === "running" ? "Running…" : job.status === "done" ? "Done." : "Failed."}</b> {job.detail}
     </p>
   );
 }
@@ -72,7 +72,7 @@ function MarketHoursNote({ jobs }: { jobs: SwingJobs | null }) {
   if (!jobs?.market_hours) return null;
   return (
     <p className="mt-3 text-xs text-amber-300" data-testid="market-hours-note">
-      Market hours: this waits until after 3:35 PM IST, so it never slows the intraday scanner.
+      Market hours: you can queue it now. It runs on the research VM after 3:40 PM IST, so it never slows the intraday scanner.
     </p>
   );
 }
@@ -105,7 +105,7 @@ export function SwingBacktestPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
   async function start() {
     try {
       setJobs(await api.startSwingBacktest(years, chosen));
-      onMessage("Backtest started. It takes a minute or two.");
+      onMessage("Backtest queued on the research VM. It takes a minute or two once it starts.");
     } catch (error) {
       onMessage(error instanceof Error ? error.message : "Could not start the backtest");
     }
@@ -153,7 +153,7 @@ export function SwingBacktestPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
             ))}
           </fieldset>
           {isAdmin && (
-            <button className="primary-button" disabled={running || jobs?.market_hours || !chosen.length} onClick={() => void start()}>
+            <button className="primary-button" disabled={running || !chosen.length} onClick={() => void start()}>
               <Play className="h-4 w-4" />
               Run backtest
             </button>
@@ -269,7 +269,7 @@ export function SwingDataPanel({ isAdmin, onMessage }: { isAdmin: boolean; onMes
   async function fetchCandles() {
     try {
       setJobs(await api.startSwingBackfill(2));
-      onMessage("Fetching daily candles. This takes several minutes.");
+      onMessage("Candle fetch queued on the research VM. It takes several minutes once it starts.");
     } catch (error) {
       onMessage(error instanceof Error ? error.message : "Could not start the fetch");
     }
@@ -324,7 +324,7 @@ export function SwingDataPanel({ isAdmin, onMessage }: { isAdmin: boolean; onMes
             {loading ? "Checking…" : "Check data"}
           </button>
           {isAdmin && (
-            <button className="primary-button" disabled={running || jobs?.market_hours} onClick={() => void fetchCandles()}>
+            <button className="primary-button" disabled={running} onClick={() => void fetchCandles()}>
               Fetch daily candles (2 years)
             </button>
           )}

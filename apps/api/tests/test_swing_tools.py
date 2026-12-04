@@ -1,118 +1,145 @@
 """U4: the swing desk's data, backtest and corporate-event tools, run from the screens.
 
-The claims that matter: heavy jobs are refused during market hours; only one
-runs at a time, and one abandoned by a restart does not block forever; a
-backtest from the screen uses the Settings > Charges card and keeps its result;
-a recorded split or demerger adjusts prices and a bad one is refused.
+The claims that matter: the two heavy jobs are queued for the research VM and
+never run in the API; only one is queued or running at a time; they may be
+queued during market hours and the screen says when they will run; the candle
+fetch sends no broker credentials; a backtest uses the Settings > Charges card
+and keeps its result; a recorded split or demerger adjusts prices and a bad one
+is refused.
 """
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-from fastapi import BackgroundTasks, HTTPException
-from sqlalchemy import delete
+from fastapi import HTTPException
+from sqlalchemy import delete, select
 
 from app.api.routes import swing_tools as routes
 from app.core.config import get_settings
-from app.db.models import ApplicationSetting, CorporateEvent
+from app.db.models import ApplicationSetting, CorporateEvent, ResearchJob
 from app.db.session import SessionLocal
-from app.services import swing_tools
-from app.services.market_calculations import MARKET_TIMEZONE
+from app.services import research_jobs, research_runs, swing_tools
+from app.services.research_jobs import Gate
 from app.services.swing_data import adjust_for_events, confirmed_adjustments
 from app.services.swing_universe import nifty200
 
 ADMIN = SimpleNamespace(id=None)
 MEMBER = nifty200()[0]
-# The fixture below replaces swing_tools.market_hours; this is the real one.
-REAL_MARKET_HOURS = swing_tools.market_hours
+SWING_TYPES = tuple(swing_tools.JOB_TYPES.values())
+
+
+async def _clear() -> None:
+    async with SessionLocal() as session:
+        await session.execute(delete(ApplicationSetting).where(ApplicationSetting.key == swing_tools.RUNS_KEY))
+        await session.execute(delete(ResearchJob).where(ResearchJob.job_type.in_(SWING_TYPES)))
+        await session.execute(delete(CorporateEvent).where(CorporateEvent.source == "screen"))
+        await session.commit()
 
 
 @pytest.fixture(autouse=True)
 async def clean(monkeypatch):
-    monkeypatch.setattr(swing_tools, "market_hours", lambda now=None: False)
-    keys = (swing_tools.JOBS_KEY, swing_tools.RUNS_KEY)
-    async with SessionLocal() as session:
-        await session.execute(delete(ApplicationSetting).where(ApplicationSetting.key.in_(keys)))
-        await session.execute(delete(CorporateEvent).where(CorporateEvent.source == "screen"))
-        await session.commit()
+    monkeypatch.setattr(swing_tools, "research_gate", lambda settings, now=None: Gate(True, "Outside market hours."))
+    await _clear()
     yield
+    await _clear()
+
+
+async def _view() -> dict:
     async with SessionLocal() as session:
-        await session.execute(delete(ApplicationSetting).where(ApplicationSetting.key.in_(keys)))
-        await session.execute(delete(CorporateEvent).where(CorporateEvent.source == "screen"))
-        await session.commit()
+        return await swing_tools.jobs(session)
 
 
-# --- market hours and one job at a time ------------------------------------------------
+# --- queued for the research VM, one at a time ---------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("moment", "closed"),
-    [
-        (datetime(2026, 11, 23, 10, 0, tzinfo=MARKET_TIMEZONE), False),  # Monday, session
-        (datetime(2026, 11, 23, 15, 35, tzinfo=MARKET_TIMEZONE), False),
-        (datetime(2026, 11, 23, 15, 36, tzinfo=MARKET_TIMEZONE), True),
-        (datetime(2026, 11, 23, 8, 59, tzinfo=MARKET_TIMEZONE), True),
-        (datetime(2026, 11, 22, 11, 0, tzinfo=MARKET_TIMEZONE), True),  # Sunday
-    ],
-)
-def test_market_hours_are_weekdays_from_nine_to_three_thirty_five(moment, closed):
-    assert REAL_MARKET_HOURS(moment) is not closed
-
-
-async def test_a_heavy_job_is_refused_during_market_hours(monkeypatch):
-    monkeypatch.setattr(swing_tools, "market_hours", lambda now=None: True)
-    async with SessionLocal() as session:
-        with pytest.raises(HTTPException) as refused:
-            await routes.start_backfill(routes.BackfillRequest(), BackgroundTasks(), get_settings(), session, ADMIN)
-    assert refused.value.status_code == 409
-    assert "3:35 PM" in refused.value.detail
-    assert (await swing_tools.jobs()) == {}
-
-
-async def test_only_one_job_runs_at_a_time():
-    await swing_tools.claim("backfill", None, {})
-    with pytest.raises(swing_tools.SwingToolError, match="already running"):
-        await swing_tools.claim("backtest", None, {})
-    await swing_tools.finish("backfill", "done", "ok")
-    await swing_tools.claim("backtest", None, {})
-
-
-async def test_a_job_abandoned_by_a_restart_stops_blocking():
-    job = await swing_tools.claim("backtest", None, {})
-    old = (datetime.now(UTC) - swing_tools.STALE_AFTER - timedelta(minutes=1)).isoformat()
-    async with SessionLocal() as session:
-        row = await session.get(ApplicationSetting, swing_tools.JOBS_KEY)
-        row.value = {"backtest": {**job, "started_at": old}}
-        await session.commit()
-    assert (await swing_tools.jobs())["backtest"]["status"] == "failed"
-    await swing_tools.claim("backfill", None, {})
-
-
-async def test_starting_a_backtest_queues_it_in_the_background():
-    background = BackgroundTasks()
+async def test_starting_a_backtest_queues_a_research_job_and_runs_nothing_in_the_api():
     async with SessionLocal() as session:
         view = await routes.start_backtest(
-            routes.BacktestRequest(years=2, strategies=["swing-trend-pullback-v1"]),
-            background,
-            get_settings(),
-            session,
-            ADMIN,
+            routes.BacktestRequest(years=2, strategies=["swing-trend-pullback-v1"]), get_settings(), session, ADMIN
         )
-    assert view.jobs["backtest"]["status"] == "running"
-    assert len(background.tasks) == 1 and background.tasks[0].func is swing_tools.run_backtest_job
+    assert view.jobs["backtest"]["status"] == "queued"
+    async with SessionLocal() as session:
+        job = await session.scalar(select(ResearchJob).where(ResearchJob.job_type == swing_tools.BACKTEST_JOB))
+    assert job.status == research_jobs.QUEUED
+    assert job.payload == {"years": 2, "strategies": ["swing-trend-pullback-v1"]}
+
+
+def test_the_research_worker_knows_both_swing_jobs():
+    assert research_runs.HANDLERS[swing_tools.BACKFILL_JOB] is swing_tools.backfill_job
+    assert research_runs.HANDLERS[swing_tools.BACKTEST_JOB] is swing_tools.backtest_job
+
+
+async def test_only_one_swing_job_is_queued_or_running_at_a_time():
+    async with SessionLocal() as session:
+        await routes.start_backfill(routes.BackfillRequest(), get_settings(), session, ADMIN)
+    async with SessionLocal() as session:
+        with pytest.raises(HTTPException) as refused:
+            await routes.start_backtest(routes.BacktestRequest(), get_settings(), session, ADMIN)
+    assert refused.value.status_code == 409 and "already queued or running" in refused.value.detail
+    async with SessionLocal() as session:
+        job = await session.scalar(select(ResearchJob).where(ResearchJob.job_type == swing_tools.BACKFILL_JOB))
+        await research_jobs.finish(session, job.id, research_jobs.SUCCEEDED, actor="test", result={"detail": "ok"})
+        await session.commit()
+    async with SessionLocal() as session:
+        view = await routes.start_backtest(routes.BacktestRequest(), get_settings(), session, ADMIN)
+    assert view.jobs["backfill"]["status"] == "done" and view.jobs["backfill"]["detail"] == "ok"
+    assert view.jobs["backtest"]["status"] == "queued"
+
+
+async def test_during_market_hours_a_job_is_queued_and_the_screen_says_when_it_runs(monkeypatch):
+    monkeypatch.setattr(swing_tools, "research_gate", lambda settings, now=None: Gate(False, "Market hours."))
+    async with SessionLocal() as session:
+        view = await routes.start_backfill(routes.BackfillRequest(), get_settings(), session, ADMIN)
+    assert view.market_hours is True
+    assert view.jobs["backfill"]["status"] == "queued"
+    assert "after 3:40 PM" in view.jobs["backfill"]["detail"]
+
+
+async def test_a_failed_or_cancelled_job_shows_as_failed_with_its_reason():
+    async with SessionLocal() as session:
+        job = await swing_tools.enqueue(session, "backtest", None, {})
+        await session.commit()
+        await research_jobs.finish(session, job.id, research_jobs.FAILED, actor="test", detail="No NIFTY candles.")
+        await session.commit()
+    job = (await _view())["backtest"]
+    assert job["status"] == "failed" and job["detail"] == "No NIFTY candles."
 
 
 async def test_an_unknown_strategy_is_refused():
     async with SessionLocal() as session:
         with pytest.raises(HTTPException):
-            await routes.start_backtest(
-                routes.BacktestRequest(strategies=["nope"]), BackgroundTasks(), get_settings(), session, ADMIN
-            )
+            await routes.start_backtest(routes.BacktestRequest(strategies=["nope"]), get_settings(), session, ADMIN)
 
 
-# --- the backtest job --------------------------------------------------------------------
+# --- the jobs, as the research worker runs them --------------------------------------------
+
+
+async def test_the_candle_fetch_sends_no_broker_token(monkeypatch):
+    seen = {}
+
+    async def fake_range(tokens, from_date, to_date, *, access_token):  # noqa: ANN001
+        seen["token"] = access_token
+        seen["count"] = len(list(tokens))
+        return SimpleNamespace(failures=[], total_stored=5)
+
+    monkeypatch.setattr("app.services.swing_data.backfill_daily_range", fake_range)
+    async with SessionLocal() as session:
+        result = await swing_tools.backfill_job(session, {"years": 1}, get_settings(), None)
+    assert seen["token"] is None
+    assert seen["count"] == len(nifty200()) + 1
+    assert result["stored"] == 5 and "5 new daily candles" in result["detail"]
+
+
+async def test_a_fetch_that_stored_nothing_and_failed_fails_the_job(monkeypatch):
+    async def fake_range(tokens, from_date, to_date, *, access_token):  # noqa: ANN001
+        return SimpleNamespace(failures=["x"], total_stored=0)
+
+    monkeypatch.setattr("app.services.swing_data.backfill_daily_range", fake_range)
+    async with SessionLocal() as session:
+        with pytest.raises(research_runs.ResearchInputError, match="failed window"):
+            await swing_tools.backfill_job(session, {"years": 1}, get_settings(), None)
 
 
 async def test_a_backtest_without_enough_history_fails_with_the_reason(monkeypatch):
@@ -120,10 +147,11 @@ async def test_a_backtest_without_enough_history_fails_with_the_reason(monkeypat
         return []
 
     monkeypatch.setattr("app.services.swing_data.load_adjusted_daily", nothing)
-    await swing_tools.claim("backtest", None, {})
-    await swing_tools.run_backtest_job(get_settings(), 2, ["swing-trend-pullback-v1"])
-    job = (await swing_tools.jobs())["backtest"]
-    assert job["status"] == "failed" and "fetch daily candles" in job["detail"]
+    async with SessionLocal() as session:
+        with pytest.raises(research_runs.ResearchInputError, match="fetch daily candles"):
+            await swing_tools.backtest_job(
+                session, {"years": 2, "strategies": ["swing-trend-pullback-v1"]}, get_settings(), None
+            )
 
 
 async def test_a_finished_backtest_is_kept_with_the_charges_it_used(monkeypatch):
@@ -142,11 +170,14 @@ async def test_a_finished_backtest_is_kept_with_the_charges_it_used(monkeypatch)
 
     monkeypatch.setattr("app.services.swing_data.load_adjusted_daily", history)
     monkeypatch.setattr(swing_backtest, "run_backtest", fake_run)
-    await swing_tools.claim("backtest", None, {})
-    await swing_tools.run_backtest_job(get_settings(), 2, ["swing-trend-pullback-v1"])
-    assert (await swing_tools.jobs())["backtest"]["status"] == "done"
+    async with SessionLocal() as session:
+        result = await swing_tools.backtest_job(
+            session, {"years": 2, "strategies": ["swing-trend-pullback-v1"]}, get_settings(), None
+        )
+        await session.commit()
+    assert "Out-of-sample: 0 trades" in result["detail"]
     runs = await swing_tools.backtest_runs()
-    assert len(runs) == 1
+    assert len(runs) == 1 and runs[0]["id"] == result["run_id"]
     assert runs[0]["charges"]["brokerage_per_order"] == 20
     assert runs[0]["out_of_sample"]["trades"] == 0
     assert runs[0]["skipped"] == {"regime": 3}
