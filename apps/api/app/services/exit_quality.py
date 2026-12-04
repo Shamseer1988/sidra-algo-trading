@@ -102,7 +102,9 @@ def _signed_move(side: str, entry: Decimal, price: Decimal) -> Decimal:
 def shape(record: TradeRecord, *, square_off: time | None) -> ExitShape:
     """One trade's exit, measured in R against its own plan."""
     entry, exit_price = record.entry_price, record.exit_price
-    risk_per_unit = None if entry is None else abs(entry - record.stop_price)
+    # R against the stop the trade was sized from, not one the exit manager moved later.
+    stop = record.stop_price if record.planned_stop is None else record.planned_stop
+    risk_per_unit = None if entry is None else abs(entry - stop)
     reward_per_unit = None if entry is None else abs(record.target_price - entry)
     closed = None if record.closed_at is None else record.closed_at.astimezone(MARKET_TIMEZONE).time()
 

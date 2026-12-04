@@ -137,6 +137,11 @@ class TradeRecord:
     # against, and reporting zero would claim the fills matched a model that
     # did not exist.
     has_model: bool = True
+    # The stop the trade was sized from (the signal's). ``stop_price`` is the position's stop
+    # NOW, which the live exit manager moves (to break-even, for one); R measured against a
+    # moved stop is meaningless -- on 4 Dec 2026 TATASTEEL showed +111.67R for a +1.05R trade.
+    # None where unknown; readers then fall back to ``stop_price``.
+    planned_stop: Decimal | None = None
 
     @property
     def slippage(self) -> Decimal | None:
@@ -700,6 +705,7 @@ async def _live_only_records(
                 modelled_gross_pnl=Decimal("0"),
                 broker=brokers.get(signal.id),
                 has_model=False,
+                planned_stop=_money(signal.stop_price),
             )
         )
     return records
@@ -887,6 +893,7 @@ async def load_trades(
                 price_source=money.source,
                 modelled_gross_pnl=_money(position.realized_pnl),
                 broker=live_brokers.get(signal.id),
+                planned_stop=_money(signal.stop_price),
             )
         )
 
