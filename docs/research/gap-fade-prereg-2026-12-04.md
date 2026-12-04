@@ -108,3 +108,42 @@ year, and rupee CAGR / max drawdown on ₹1 lakh without compounding.
 No other gaps, volume multiples, windows, stops or targets will be tried on
 the selection period. If all four fail, the idea is closed. No live setting,
 NAS job or deploy is involved.
+
+## Amendment A1 (4 December 2026, before the selection run)
+
+A plumbing check on 14 shares (counts only) showed more gap-downs than
+gap-ups. Cause: for about 11% of universe share-days (108 of 1,128 shares)
+the Upstox candles are adjusted for a later split or bonus while the
+bhavcopy's previous close is not, so open / prev_close manufactures gaps.
+
+Change: `prev_close` is the previous session's last 5-minute close from the
+same candle file, so every price in the rule shares one basis. A share-day
+whose immediately previous session has no candles is skipped (counted).
+The universe and its ranks still come from the bhavcopies. Nothing else
+changes.
+
+The same mismatch affected the Intraday Recovery study's `change` condition
+and band filter (its entries, stops and exits came from candles). Its
+verdict is recorded with this caveat; it is not re-run here.
+
+## Amendment A2 (4 December 2026, before the selection run)
+
+Shamseer then sent the Gap-Up Fade basket's own page (Live board, 4 Dec
+14:23). Its stated rule: "Gap up 1%+, red first 5-min candle, first-candle
+volume 5x+ normal. Short below the first-candle low, stop at its high,
+target 2R, square off 15:15." Universe: top 500. Page claims: CAGR +65.8%
+(backtest), +22.2% since Jan 2023, max DD −13.3%, win 57% on 4,144 trades,
+profit factor 1.45. (Its one setup that day, PARAS, gap +6.85%, rel. vol
+27.4x, entry 09:25, stop hit 09:50: −1R.)
+
+Changes, to match their stated rule, for all four variants:
+- heavy volume: first-bar volume ≥ **5x** the 20-session mean (was 2x);
+- time exit at the open of the **15:15** bar (was 15:00).
+
+Unchanged: 1% gap, red candle, first-bar low/high entry and stop, targets,
+entry until 10:30 (their page states no cut-off), costs, control, checks.
+
+Disclosure: the 14-share plumbing check (A1) printed, by mistake, two
+truncated lines of one variant's per-year figures on those 14 shares under
+the old 2x/15:00 rule. Nothing was tuned on them; the rule above is
+Trade Talks' own, not chosen from data.
