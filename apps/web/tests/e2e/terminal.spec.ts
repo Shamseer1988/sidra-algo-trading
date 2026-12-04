@@ -3243,19 +3243,21 @@ test.describe("Swing trading settings", () => {
     });
   });
 
-  test("a connection is a card; brokers not built yet say so and do nothing", async ({ page }) => {
+  test("a connection is a card; each broker opens its own window, and order-less brokers say so", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await mockConnections(page);
     await page.goto("/");
     await go(page, "Settings", "Connections");
-    await expect(page.getByTestId("broker-fyers")).toBeDisabled();
-    await expect(page.getByTestId("broker-firstock")).toContainText("Coming soon");
+    await expect(page.getByTestId("broker-fyers")).toContainText("orders not yet");
+    await expect(page.getByTestId("broker-firstock")).toContainText("orders not yet");
     await expect(page.getByTestId("connection-upstox")).toHaveCount(0);
     await shot(page, "connections-cards");
     await page.getByTestId("broker-upstox").click();
     await expect(page.getByTestId("upstox-modal")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("upstox-modal")).toHaveCount(0);
+    await page.getByTestId("broker-firstock").click();
+    await expect(page.getByTestId("firstock-modal")).toContainText("Orders through Firstock: not enabled yet");
   });
 });
 
