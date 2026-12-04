@@ -167,3 +167,33 @@ Costs over the window were ₹23,671 and tax ₹40,843.
 - The validation data is now spent for V1.
 - V2 (PROMISING, not validated) may be paper traded alongside V1, labelled as
   such, at Shamseer's choice.
+
+## Amendment V2 (3 Dec 2026, before the run): a second validation run, for V2 MOMLV20
+
+Shamseer plans to put the portfolio desk live on 1 January 2027 with ₹5 lakh
+and asked for V2 to be checked the same way, because its selection drawdown
+(-21.9%) is much smaller than V1's (-37.1%).
+
+- Same rule, unchanged: V2 is CONSISTENT if its time-weighted return beats
+  NIFTY over 2025-07-01 .. 2026-11-26. Run once, with the same script and data
+  as the V1 run (commit 290a61c), nothing tuned.
+- This is a weaker check than V1's. The window's prices were already seen in
+  the V1 run and the E1/turn-of-month holdout runs; V2's own result there was
+  not. Seventeen months still cannot prove an edge.
+- Whatever the result, the window is then spent for V2 as well.
+
+## Validation result V2 (3 Dec 2026, run once, script as 290a61c): CONSISTENT by the rule, but weak
+
+| | V2 MOMLV20 | V1 MOM20 (2 Dec) | NIFTY 50 |
+|---|---|---|---|
+| Time-weighted return | +2.8% | +21.5% | +1.3% |
+| XIRR after tax (SIP) | 1.6% | 14.7% | 6.8% |
+| Max drawdown | -12.9% | -11.3% | -14.3% |
+
+- By the pre-registered rule (time-weighted return above NIFTY) V2 is CONSISTENT,
+  by 1.5 points.
+- Its SIP return after tax (1.6%) is well below NIFTY's (6.8%); money added
+  in later months did badly (Mar 2026 -12.9%, Sep 2026 -5.7%).
+- It did not protect better than V1 in this window (-12.9% against -11.3%).
+- Reading: the effect has not reversed, but the window gives V2 no support
+  over V1. The window is now spent for V2 too.

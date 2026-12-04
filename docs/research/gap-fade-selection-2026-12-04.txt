@@ -1,0 +1,54 @@
+GAP FADE STUDY: SELECTION 2022-04-01 .. 2025-06-30
+sessions 805, universe share-days 374572, with candles 340730, missing 33842 (9.0%)
+first bars: {'basis_differs_from_bhavcopy': 38829, 'gap_down': 19430, 'gap_up': 38732, 'no_first_bar': 1441, 'no_prev_candle_close': 1263, 'no_signal': 56783, 'price_band': 7269, 'short_history': 13, 'signal': 1379}
+CI level 98.75% (month-block bootstrap, 4000 draws)
+
+== A_FADE_2R: FAIL
+  signals 987, signal days 454, not triggered by 12:15 188
+  trades 781  mean net +0.064R  CI [-0.010, +0.134]  gross +0.170R  cost 0.106R
+  win 54.4%  exits {'TIME': 513, 'STOP': 201, 'TARGET': 67}  median stop 2.36%  ranks 201-500 67%
+  rupees at Rs 750 risk: total 37,070  per trade +47
+  on Rs 1 lakh, not compounded: CAGR +10.2%  max DD -9.6%  trades/year 241
+  control: 15562 trades, net -0.023R, gross +0.148R
+  lead net +0.087R [-0.003, +0.171]  lead gross +0.022R [-0.067, +0.105]
+  sub-periods +0.063, +0.109, +0.011  at 1.5x costs +0.011R
+  years 2022: 169 @ +0.128, 2023: 249 @ +0.004, 2024: 235 @ +0.152, 2025: 128 @ -0.063
+  checks 1_trades=ok, 2_mean_ci=FAIL, 3_lead_ci=FAIL, 4_subperiods=ok, 5_costs_1_5x=ok
+
+== B_FADE_1_5R: FAIL
+  signals 987, signal days 454, not triggered by 12:15 188
+  trades 781  mean net +0.052R  CI [-0.021, +0.117]  gross +0.159R  cost 0.106R
+  win 54.8%  exits {'TIME': 461, 'STOP': 199, 'TARGET': 121}  median stop 2.36%  ranks 201-500 67%
+  rupees at Rs 750 risk: total 30,375  per trade +39
+  on Rs 1 lakh, not compounded: CAGR +8.5%  max DD -8.6%  trades/year 241
+  control: 15568 trades, net -0.031R, gross +0.140R
+  lead net +0.083R [-0.010, +0.169]  lead gross +0.019R [-0.074, +0.104]
+  sub-periods +0.059, +0.084, +0.006  at 1.5x costs -0.001R
+  years 2022: 169 @ +0.117, 2023: 249 @ +0.003, 2024: 235 @ +0.131, 2025: 128 @ -0.081
+  checks 1_trades=ok, 2_mean_ci=FAIL, 3_lead_ci=FAIL, 4_subperiods=ok, 5_costs_1_5x=FAIL
+
+== C_DOWN_2R: FAIL
+  signals 392, signal days 207, not triggered by 12:15 146
+  trades 243  mean net -0.008R  CI [-0.170, +0.162]  gross +0.076R  cost 0.084R
+  win 46.9%  exits {'TIME': 167, 'STOP': 61, 'TARGET': 15}  median stop 2.71%  ranks 201-500 61%
+  rupees at Rs 750 risk: total -1,255  per trade -5
+  on Rs 1 lakh, not compounded: CAGR -0.4%  max DD -14.1%  trades/year 75
+  control: 4271 trades, net -0.066R, gross +0.083R
+  lead net +0.058R [-0.173, +0.278]  lead gross -0.007R [-0.239, +0.213]
+  sub-periods +0.113, +0.140, -0.210  at 1.5x costs -0.050R
+  years 2022: 53 @ +0.005, 2023: 64 @ +0.193, 2024: 79 @ +0.010, 2025: 47 @ -0.326
+  checks 1_trades=FAIL, 2_mean_ci=FAIL, 3_lead_ci=FAIL, 4_subperiods=ok, 5_costs_1_5x=FAIL
+
+== D_COMBO_2R: FAIL
+  signals 1379, signal days 548, not triggered by 12:15 327
+  trades 1016  mean net +0.048R  CI [-0.020, +0.114]  gross +0.149R  cost 0.101R
+  win 52.8%  exits {'TIME': 674, 'STOP': 260, 'TARGET': 82}  median stop 2.41%  ranks 201-500 66%
+  rupees at Rs 750 risk: total 36,616  per trade +36
+  on Rs 1 lakh, not compounded: CAGR +10.1%  max DD -15.3%  trades/year 313
+  control: 20301 trades, net -0.035R, gross +0.134R
+  lead net +0.083R [-0.006, +0.167]  lead gross +0.016R [-0.072, +0.099]
+  sub-periods +0.077, +0.117, -0.054  at 1.5x costs -0.002R
+  years 2022: 216 @ +0.103, 2023: 313 @ +0.042, 2024: 312 @ +0.119, 2025: 175 @ -0.134
+  checks 1_trades=ok, 2_mean_ci=FAIL, 3_lead_ci=FAIL, 4_subperiods=ok, 5_costs_1_5x=FAIL
+
+EXIT=0

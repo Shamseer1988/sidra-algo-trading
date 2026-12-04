@@ -269,11 +269,12 @@
     "result": "Their basket +0.064R [-0.010, +0.134]; gross +0.170R, costs 0.106R; a control of any gap-up short made gross +0.148R, so the filter adds little. 2025 negative.",
     "verdict": "FAIL",
     "holdout": "sealed",
-    "lesson": "Best intraday result so far, but the effect is generic gap-up shorting and the CI touches zero.",
+    "lesson": "Best intraday result so far, but the effect is generic gap-up shorting and the CI touches zero. Forward paper since 4 Dec 2026: the same rule runs on the research VM each weekday at 6:30 PM (public data, no orders, ~/gapfwd). Decision fixed in advance: after 100 forward trades, a real-time build only if mean net R - 2 SE > 0, else close it. Note: its pre-registered price-band filter skips setups near a circuit that Trade Talks takes (PARAS, 4 Dec).",
     "docs": [
       {"label": "Pre-registration", "path": "docs/research/gap-fade-prereg-2026-12-04.md"},
       {"label": "Results", "path": "docs/research/gap-fade-results-2026-12-04.md"},
-      {"label": "Script", "path": "apps/api/scripts/gap_fade_study.py"}
+      {"label": "Script", "path": "apps/api/scripts/gap_fade_study.py"},
+      {"label": "Forward paper desk", "path": "apps/api/scripts/gap_fade_forward.py"}
     ]
   }
 ]
