@@ -100,40 +100,37 @@ def test_gap_open_below_the_trigger_fills_at_the_open_and_time_exit():
     assert s.entry == 100.9 and s.reason == "TIME" and s.exit == 100.0
 
 
-def test_wide_stop_is_skipped():
+def test_wide_stop_is_traded_with_a_small_quantity():
     s = gf.simulate_short(day_bars(first=(110.0, 112.0, 101.0, 101.2, 5000.0), path=falling(99.0)), 2.0)
-    assert s.reason == "WIDE"
+    assert s.reason in {"STOP", "TARGET", "TIME"} and s.stop - s.entry == 11.0
+    assert int(gf.RISK_RS / 11.0) == 68  # 68 shares, about Rs 6,900 notional
 
 
 def test_short_pricing_and_notional_cap():
     t = gf.price_short(gf.Short(1, 100.0, 101.0, 98.0, "TARGET"), 50, date(2023, 1, 2), "A", "X")
-    assert abs(t.gross_r - 2.0) < 1e-9 and t.cost_r > 0 and t.pnl_rs < 1000
+    assert abs(t.gross_r - 2.0) < 1e-9 and t.cost_r > 0 and t.pnl_rs < 1500  # 750 shares, 2R = Rs 1,500 before costs
     tiny = gf.price_short(gf.Short(1, 1000.0, 1000.5, 999.0, "TARGET"), 50, date(2023, 1, 2), "A", "X")
-    # Rs 500 / 0.5 = 1000 shares would be Rs 10 lakh notional; capped at 500
-    assert abs(tiny.pnl_rs + tiny.cost_rs - 500 * 1.0) < 1e-6
+    # Rs 750 / 0.5 = 1500 shares would be Rs 15 lakh notional; capped at Rs 1 lakh = 100 shares
+    assert abs(tiny.pnl_rs + tiny.cost_rs - 100 * 1.0) < 1e-6
 
 
-def obs(d, key, signal, entry_bar=2, vol=6.0, direction="up", reason="TIME"):
+def obs(d, key, signal, entry_bar=2, vol=6.0, direction="up", reason="TIME", triggered=True):
     first = gf.First(0.02 if direction == "up" else -0.02, direction, signal, vol if signal else 1.0, False)
-    short = gf.Short(entry_bar, 100.0, 101.0, 99.5, reason)
+    short = gf.Short(entry_bar, 100.0, 101.0, 99.5, reason) if triggered else None
     parts = ("A_FADE_2R", "B_FADE_1_5R") if direction == "up" else ("C_DOWN_2R",)
     return gf.Obs(d, key, 10, first, {p: short for p in parts})
 
 
-def test_pick_first_triggered_first_and_wide_does_not_use_a_slot():
+def test_pick_top_five_by_relative_volume_and_untriggered_uses_a_slot():
     d = date(2023, 3, 1)
-    day = [
-        obs(d, "LATE", True, entry_bar=9),
-        obs(d, "EARLY", True, entry_bar=1),
-        obs(d, "WIDE", True, entry_bar=1, vol=9.0, reason="WIDE"),
-        obs(d, "MID", True, entry_bar=4),
-        obs(d, "MID2", True, entry_bar=4, vol=7.0),
-    ] + [obs(d, f"C{k}", False) for k in range(10)]
+    day = [obs(d, f"S{k}", True, entry_bar=10 - k, vol=6.0 + k) for k in range(6)]  # S5 strongest
+    day[4] = obs(d, "S4", True, vol=10.0, triggered=False)  # second strongest never breaks its low
+    day += [obs(d, f"C{k}", False) for k in range(10)] + [obs(d, "CX", False, triggered=False)]
     rule, control, counts = gf.pick(day, variants=("A_FADE_2R",))
-    assert [t.key for t in rule["A_FADE_2R"]] == ["EARLY", "MID2", "MID"]
-    assert counts["A_FADE_2R"]["skipped_wide"] == 1
-    assert len(control["A_FADE_2R"]) == 3 * gf.CONTROL_DRAWS
-    assert all(t.key.startswith("C") for t in control["A_FADE_2R"])
+    assert [t.key for t in rule["A_FADE_2R"]] == ["S5", "S3", "S2", "S1"]  # S0 is sixth, never placed
+    assert counts["A_FADE_2R"]["not_triggered"] == 1 and counts["A_FADE_2R"]["signals"] == 6
+    assert len(control["A_FADE_2R"]) == 4 * gf.CONTROL_DRAWS
+    assert all(t.key.startswith("C") and t.key != "CX" for t in control["A_FADE_2R"])
 
 
 def test_combo_pools_up_and_down():
@@ -169,4 +166,24 @@ def test_previous_close_comes_from_the_same_candle_file():
 
 def test_trade_talks_rules_volume_5x_and_square_off_15_15():
     assert gf.VOL_MULT == 5.0 and gf.EXIT_BAR == rs.bar_index(15, 15)
+    assert gf.TOP_N == 5 and gf.LAST_ENTRY_BAR == rs.bar_index(12, 10) and gf.RISK_RS == 750.0
     assert not gf.first_bar(day_bars(first=(102.0, 102.5, 101.0, 101.2, 4900.0)), 100.0, HISTORY).signal
+
+
+def test_universe_is_top_500_by_20_day_mean_value(tmp_path):
+    import gzip
+
+    folder = tmp_path / "day"
+    folder.mkdir()
+    days = [date(2022, 1, 3) + __import__("datetime").timedelta(days=k) for k in range(25)]
+    for n, d in enumerate(days):
+        with gzip.open(folder / f"{d.isoformat()}.csv.gz", "wt") as f:
+            f.write("symbol,series,isin,open,high,low,close,prevclose,value\n")
+            f.write(f"STEADY,EQ,INS,100,100,100,100,99,{5e8}\n")
+            # one huge day lifts the 20-day MEAN above STEADY (a median would ignore it)
+            f.write(f"SPIKE,EQ,INP,100,100,100,100,99,{1e11 if n == 21 else 1e8}\n")
+    files = rs.bhav_files(str(folder), None, days[-1])
+    universe, _symbols = gf.build_universe(files, days[20], days[-1])
+    assert universe.days[0] == days[20] and "INS" in universe.members[days[20]]
+    assert universe.members[days[21]]["INS"][0] == 1  # the spike is not counted until the day after
+    assert universe.members[days[22]]["INP"][0] == 1

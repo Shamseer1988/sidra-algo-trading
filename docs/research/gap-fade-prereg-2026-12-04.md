@@ -147,3 +147,28 @@ Disclosure: the 14-share plumbing check (A1) printed, by mistake, two
 truncated lines of one variant's per-year figures on those 14 shares under
 the old 2x/15:00 rule. Nothing was tuned on them; the rule above is
 Trade Talks' own, not chosen from data.
+
+## Amendment A3 (4 December 2026, before the selection run)
+
+Shamseer sent the basket's Rules tab. Their full rule, now used for all
+four variants (targets as in the variant table):
+
+1. Universe: top 500 NSE stocks by **20-day traded value** (mean of the
+   previous 20 sessions, measured to the day before), price ₹50+.
+2. At 09:20: gap up 1%+, red first 5-min candle, first-candle volume 5x+ its
+   usual first-candle volume (as A2).
+3. **Pick the 5 strongest by relative volume**; place a sell-stop just below
+   the first candle low, **valid till 12:15**. A picked share that never
+   breaks its low still uses its slot (the 6th is never placed).
+4. Stop: first candle high. Target: 2R. Square off 15:15 (as A2).
+
+Sizing: **₹750 risk a trade** (0.75% of ₹1 lakh), quantity = 750 / (stop −
+entry) rounded down, and **at most ₹1 lakh notional in one position**. No
+maximum stop distance (the 5% skip is removed; a wide stop just means a
+small quantity). Equity figures are on ₹1 lakh, not compounded.
+
+Their own claims on this page: CAGR +65.8% (backtest), +22.2% since Jan
+2023, max DD −13.3%, win 57%, 4,144 trades, profit factor 1.45.
+
+Unchanged: the gap-down variant and combo use the same mechanics; costs,
+control, Bonferroni level and pass checks as above.

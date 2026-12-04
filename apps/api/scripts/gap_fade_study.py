@@ -18,13 +18,15 @@ The validation phase runs once, only for variants that passed selection:
 from __future__ import annotations
 
 import argparse
+import csv
+import gzip
 import json
 import math
 import os
 import random
 import statistics
 import sys
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -46,11 +48,10 @@ BOOT = rs.BOOT
 
 GAP_MIN = 0.01
 VOL_MULT, VOL_HISTORY = 5.0, 20  # amendment A2: "first-candle volume 5x+ normal"
-LAST_ENTRY_BAR = rs.end_bar((10, 30))  # the bar 10:25-10:30
+LAST_ENTRY_BAR = rs.end_bar((12, 15))  # A3: the sell-stop is valid till 12:15
 EXIT_BAR = rs.bar_index(15, 15)  # amendment A2: "square off 15:15"
-MAX_STOP = 0.05
-TOP_N, CONTROL_DRAWS = 3, 20
-RISK_RS, MAX_NOTIONAL = 500.0, 500_000.0
+TOP_N, CONTROL_DRAWS = 5, 20  # A3: the 5 strongest by relative volume
+RISK_RS, MAX_NOTIONAL = 750.0, 100_000.0  # A3: Rs 750 risk, Rs 1 lakh a position
 CAPITAL = 100_000.0
 MIN_TRADES = 300
 
@@ -117,9 +118,10 @@ class Short:
 def simulate_short(bars: rs.Bars, target_r: float) -> Short | None:
     """Sell the break of the first bar's low; stop at its high; target entry - k*R; out at 15:15.
 
-    Returns None when the low is never broken by 10:30 (no trade), a Short with reason WIDE when the
-    stop is more than 5% above the entry (skipped), else the Short. Pessimistic: a bar that reaches both the
-    stop and the target is a stop, and in the entry bar a high at or above the stop is a stop.
+    Returns None when the low is never broken by 12:15 (the sell-stop expires), else the Short. No
+    maximum stop distance (amendment A3: their rule has none; a wide stop just means a small quantity).
+    Pessimistic: a bar that reaches both the stop and the target is a stop, and in the entry bar a
+    high at or above the stop is a stop.
     """
     o, h, lo, c, _v = bars
     trigger, stop = lo[0], h[0]
@@ -130,8 +132,8 @@ def simulate_short(bars: rs.Bars, target_r: float) -> Short | None:
         return None
     entry = min(trigger, o[k0]) if o[k0] is not None else trigger
     risk = stop - entry
-    if risk <= 0 or risk / entry > MAX_STOP:
-        return Short(k0, entry, stop, entry, "WIDE")
+    if risk <= 0:
+        return None
     target = entry - target_r * risk
     if h[k0] is not None and h[k0] >= stop:
         return Short(k0, entry, stop, stop, "STOP")
@@ -171,6 +173,44 @@ def price_short(s: Short, rank: int, day: date, variant: str, key: str) -> rs.Tr
     )
 
 
+# ---------------------------------------------------------------- universe (amendment A3)
+
+UNIVERSE_DAYS = 20
+
+
+def build_universe(files: list[tuple[date, str]], start: date, end: date) -> tuple[rs.Universe, dict[str, str]]:
+    """Top 500 by MEAN traded value over the previous 20 sessions, close the day before >= Rs 50.
+
+    Their rule 1: "top 500 NSE stocks by 20-day traded value, price Rs 50+". Survivorship-free,
+    measured to the day before; otherwise as recovery_study.build_universe.
+    """
+    hist: dict[str, deque] = defaultdict(lambda: deque(maxlen=UNIVERSE_DAYS))
+    last_close: dict[str, float] = {}
+    symbol_isin: dict[str, str] = {}
+    members: dict[date, dict[str, tuple[int, float]]] = {}
+    days = []
+    for d, path in files:
+        rows = [r for r in csv.DictReader(gzip.open(path, "rt")) if r["series"] == "EQ"]
+        if start <= d <= end:
+            ranked = sorted(
+                (
+                    (sum(h) / len(h), isin)
+                    for isin, h in hist.items()
+                    if len(h) >= UNIVERSE_DAYS and last_close.get(isin, 0) >= rs.MIN_PRICE
+                ),
+                reverse=True,
+            )[: rs.UNIVERSE_SIZE]
+            today = {r["isin"]: float(r["prevclose"] or 0) for r in rows}
+            members[d] = {isin: (n, today[isin]) for n, (_, isin) in enumerate(ranked, 1) if today.get(isin, 0) > 0}
+            days.append(d)
+        for r in rows:
+            isin = r["isin"]
+            symbol_isin[r["symbol"]] = isin
+            hist[isin].append(float(r["value"] or 0))
+            last_close[isin] = float(r["close"] or 0)
+    return rs.Universe(days, members), symbol_isin
+
+
 # ---------------------------------------------------------------- one share, all days (runs in a worker)
 
 _JOB: dict = {}
@@ -182,7 +222,7 @@ class Obs:
     key: str
     rank: int
     first: First
-    fills: dict  # variant -> Short (reason WIDE when skipped) or None
+    fills: dict  # variant -> Short, or None when the sell-stop never triggered
 
 
 def last_close(bars: rs.Bars) -> float | None:
@@ -243,22 +283,15 @@ def scan_share(key: str) -> tuple[list[Obs], list[date], dict[str, int]]:
 # ---------------------------------------------------------------- the rule and the control, across days
 
 
-def _candidates(day_obs: list[Obs], variant: str, signal: bool) -> list[tuple[Obs, Short]]:
+def _candidates(day_obs: list[Obs], variant: str, signal: bool) -> list[tuple[Obs, Short | None]]:
+    """(observation, its fill for this variant); the fill is None when the sell-stop never triggered."""
     parts = COMBO_PARTS if variant == COMBO else (variant,)
-    out = []
-    for o in day_obs:
-        if o.first.signal != signal:
-            continue
-        for part in parts:
-            if part in o.fills and o.fills[part] is not None:
-                out.append((o, o.fills[part]))
-    return out
+    return [(o, o.fills[p]) for o in day_obs if o.first.signal == signal for p in parts if p in o.fills]
 
 
 def pick(obs: list[Obs], variants=ALL_VARIANTS, seed: int = 20261204):
-    """Up to 3 trades a day per variant, first triggered first; then the random control draws.
-
-    A triggered signal whose stop is more than 5% away is skipped and does not use a slot.
+    """At 09:20 the 5 strongest signals by relative volume get a sell-stop (amendment A3); those
+    that trigger by 12:15 are the trades. Then the random control draws from triggered non-signals.
     """
     rng = random.Random(seed)
     by_day: dict[date, list[Obs]] = defaultdict(list)
@@ -272,13 +305,11 @@ def pick(obs: list[Obs], variants=ALL_VARIANTS, seed: int = 20261204):
             day_obs = sorted(by_day[d], key=lambda o: o.key)
             signals = _candidates(day_obs, variant, True)
             counts[variant]["signals"] += len(signals)
-            signals.sort(key=lambda of: (of[1].entry_bar, -(of[0].first.vol_ratio or 0.0), of[0].key))
+            signals.sort(key=lambda of: (-(of[0].first.vol_ratio or 0.0), of[0].key))
             taken = 0
-            for o, fill in signals:
-                if taken >= TOP_N:
-                    break
-                if fill.reason == "WIDE":
-                    counts[variant]["skipped_wide"] += 1
+            for o, fill in signals[:TOP_N]:
+                if fill is None:
+                    counts[variant]["not_triggered"] += 1
                     continue
                 trade = price_short(fill, o.rank, d, variant, o.key)
                 if trade is None:
@@ -289,7 +320,7 @@ def pick(obs: list[Obs], variants=ALL_VARIANTS, seed: int = 20261204):
             if not taken:
                 continue
             counts[variant]["signal_days"] += 1
-            pool = [(o, f) for o, f in _candidates(day_obs, variant, False) if f.reason != "WIDE"]
+            pool = [(o, f) for o, f in _candidates(day_obs, variant, False) if f is not None]
             for _ in range(CONTROL_DRAWS):
                 for o, fill in rng.sample(pool, min(taken, len(pool))):
                     trade = price_short(fill, o.rank, d, variant, o.key)
@@ -379,7 +410,7 @@ def run(args) -> dict:
         start, end = SEL_START, SEL_END
 
     files = rs.bhav_files(args.cm_day, args.cm_val if args.phase == "validation" else None, end)
-    universe, symbol_isin = rs.build_universe(files, start, end)
+    universe, symbol_isin = build_universe(files, start, end)
     wide = json.load(open(args.universe_json)) if args.universe_json else {"isin": {}}
     paths = rs.candle_files(args.candles, symbol_isin, wide.get("isin", {}))
 
@@ -459,12 +490,12 @@ def report(out: dict) -> str:
         lines += [
             f"== {v}: {s['verdict']}",
             f"  signals {c.get('signals', 0)}, signal days {c.get('signal_days', 0)}, "
-            f"skipped (stop > 5%) {c.get('skipped_wide', 0)}",
+            f"not triggered by 12:15 {c.get('not_triggered', 0)}",
             f"  trades {s['trades']}  mean net {fmt(s['mean_net_r'])}R  CI [{fmt(s['ci'][0])}, {fmt(s['ci'][1])}]  "
             f"gross {fmt(s['mean_gross_r'])}R  cost {fmt(s['mean_cost_r'], '.3f')}R",
             f"  win {fmt(s['win_rate'], '.1%')}  exits {s['exits']}  median stop {fmt(s['median_stop_pct'], '.2f')}%  "
             f"ranks 201-500 {fmt(s['rank_201_500_share'], '.0%')}",
-            f"  rupees at Rs 500 risk: total {fmt(s['rupees_total'], ',.0f')}  per trade {fmt(s['rupees_per_trade'], '+,.0f')}",
+            f"  rupees at Rs 750 risk: total {fmt(s['rupees_total'], ',.0f')}  per trade {fmt(s['rupees_per_trade'], '+,.0f')}",
             f"  on Rs 1 lakh, not compounded: CAGR {fmt(e['cagr'], '+.1%')}  max DD {fmt(e['max_drawdown'], '.1%')}  "
             f"trades/year {e['trades_per_year']:.0f}",
             f"  control: {s['control_trades']} trades, net {fmt(s['control_mean_net_r'])}R, gross {fmt(s['control_mean_gross_r'])}R",
