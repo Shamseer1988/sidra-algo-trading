@@ -2989,22 +2989,46 @@ test.describe("Charges", () => {
 const cred = (name: string, label: string, kind: string, configured: boolean, source: string | null, shown: string | null, value: boolean | null = null) =>
   ({ name, label, kind, help: `${label} help`, configured, source, shown, value });
 
+const UPSTOX_1 = {
+  fields: [
+    cred("api_key", "API key", "identifier", true, "server file", "••••123"),
+    cred("api_secret", "API secret", "secret", true, "server file", "Set"),
+    cred("redirect_uri", "Redirect URL", "text", true, "server file", "https://host/cb"),
+    cred("mobile_number", "Mobile number", "identifier", false, null, null),
+    cred("pin", "Login PIN", "secret", false, null, null),
+    cred("totp_secret", "TOTP secret", "secret", false, null, null),
+    cred("auto_auth_enabled", "Morning auto-login", "boolean", false, null, null, false),
+  ],
+  login_ready: true,
+  auto_login_ready: false,
+  token_valid_until: null,
+  account: "1",
+  label: "Account 1",
+  active: true,
+};
+
+const UPSTOX_2 = {
+  fields: [
+    cred("api_key", "API key", "identifier", true, "screen", "••••222"),
+    cred("api_secret", "API secret", "secret", true, "screen", "Set"),
+    cred("redirect_uri", "Redirect URL", "text", true, "server file", "https://host/cb"),
+    cred("mobile_number", "Mobile number", "identifier", false, null, null),
+    cred("pin", "Login PIN", "secret", false, null, null),
+    cred("totp_secret", "TOTP secret", "secret", false, null, null),
+    cred("auto_auth_enabled", "Morning auto-login", "boolean", false, null, null, false),
+  ],
+  login_ready: true,
+  auto_login_ready: false,
+  token_valid_until: null,
+  account: "2",
+  label: "Account 2",
+  active: false,
+};
+
 const CONNECTIONS = {
   encryption_ready: true,
-  upstox: {
-    fields: [
-      cred("api_key", "API key", "identifier", true, "server file", "••••123"),
-      cred("api_secret", "API secret", "secret", true, "server file", "Set"),
-      cred("redirect_uri", "Redirect URL", "text", true, "server file", "https://host/cb"),
-      cred("mobile_number", "Mobile number", "identifier", false, null, null),
-      cred("pin", "Login PIN", "secret", false, null, null),
-      cred("totp_secret", "TOTP secret", "secret", false, null, null),
-      cred("auto_auth_enabled", "Morning auto-login", "boolean", false, null, null, false),
-    ],
-    login_ready: true,
-    auto_login_ready: false,
-    token_valid_until: null,
-  },
+  upstox: UPSTOX_1,
+  upstox_accounts: { active: "1", switch_blocked: null as string | null, accounts: [UPSTOX_1, UPSTOX_2], switches: [] as { account: string; at: string; reason: string }[] },
   telegram: {
     fields: [cred("bot_token", "Bot token", "secret", true, "server file", "Set"), cred("chat_id", "Chat ID", "identifier", true, "server file", "••••789")],
     ready: true,
@@ -3016,13 +3040,28 @@ async function mockConnections(page: Page, view = CONNECTIONS) {
   await page.route("**/api/v1/connections", async (route: Route) => {
     await route.fulfill({ json: view });
   });
-  await page.route("**/api/v1/connections/upstox", async (route: Route) => {
+  await page.route(/\/api\/v1\/connections\/upstox(\?.*)?$/, async (route: Route) => {
     calls.push({ url: route.request().url(), body: route.request().postDataJSON() as Record<string, unknown> });
-    await route.fulfill({ json: { ...view, upstox: { ...view.upstox, auto_login_ready: true } } });
+    const first = { ...view.upstox, auto_login_ready: true };
+    await route.fulfill({
+      json: { ...view, upstox: first, upstox_accounts: { ...view.upstox_accounts, accounts: [first, view.upstox_accounts.accounts[1]] } },
+    });
   });
   await page.route("**/api/v1/connections/upstox/check", async (route: Route) => {
     calls.push({ url: route.request().url(), body: null });
-    await route.fulfill({ json: { ok: true, detail: "Connected to Upstox account ••••4K2 (exchanges: NSE).", checked_at: "2026-11-21T03:00:00Z" } });
+    await route.fulfill({ json: { ok: true, detail: "Account 1 (active) is connected to Upstox client ••••4K2 (exchanges: NSE).", checked_at: "2026-11-21T03:00:00Z" } });
+  });
+  await page.route("**/api/v1/connections/upstox/active", async (route: Route) => {
+    calls.push({ url: route.request().url(), body: route.request().postDataJSON() as Record<string, unknown> });
+    const first = { ...view.upstox_accounts.accounts[0], active: false };
+    const second = { ...view.upstox_accounts.accounts[1], active: true };
+    await route.fulfill({
+      json: {
+        ...view,
+        upstox: second,
+        upstox_accounts: { ...view.upstox_accounts, active: "2", accounts: [first, second], switches: [{ account: "2", at: "2026-12-05T12:30:00Z", reason: "NRI rules" }] },
+      },
+    });
   });
   return calls;
 }
@@ -3049,16 +3088,16 @@ test.describe("Connections", () => {
     await go(page, "Settings", "Connections");
     await page.getByTestId("broker-upstox").click();
     const upstox = page.getByTestId("connection-upstox");
-    await expect(upstox.getByRole("button", { name: "Save Upstox" })).toBeDisabled();
+    await expect(upstox.getByRole("button", { name: "Save Account 1" })).toBeDisabled();
     await upstox.getByLabel("Mobile number").fill("9876543210");
     await upstox.getByLabel("Login PIN").fill("246810");
     await upstox.getByLabel("Morning auto-login").check();
-    await upstox.getByRole("button", { name: "Save Upstox" }).click();
+    await upstox.getByRole("button", { name: "Save Account 1" }).click();
     await expect(upstox).toContainText("Morning auto-login ready");
     expect(calls[0].body).toEqual({ values: { mobile_number: "9876543210", pin: "246810", auto_auth_enabled: true }, clear: [], reason: null });
     await expect(upstox.getByLabel("Login PIN")).toHaveValue("");
     await upstox.getByRole("button", { name: "Check connection" }).click();
-    await expect(page.getByTestId("upstox-check")).toContainText("Connected to Upstox account");
+    await expect(page.getByTestId("upstox-check")).toContainText("Account 1 (active) is connected");
   });
 
   test("without a server key the boxes are locked and the reason is given", async ({ page }) => {
@@ -3069,6 +3108,41 @@ test.describe("Connections", () => {
     await expect(page.getByTestId("no-server-key")).toBeVisible();
     await page.getByTestId("broker-upstox").click();
     await expect(page.getByTestId("connection-upstox").getByLabel("Login PIN")).toBeDisabled();
+  });
+
+  test("account 2 saves to its own slot, and switching needs a reason and a confirmation", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const calls = await mockConnections(page);
+    await page.goto("/");
+    await go(page, "Settings", "Connections");
+    await page.getByTestId("broker-upstox").click();
+    const upstox = page.getByTestId("connection-upstox");
+    await page.getByTestId("upstox-account-2").click();
+    await expect(upstox.getByRole("button", { name: "Log in to Upstox" })).toBeDisabled();
+    await upstox.getByLabel("Mobile number").fill("9123456780");
+    await upstox.getByRole("button", { name: "Save Account 2" }).click();
+    expect(calls[0].url).toContain("account=2");
+    const panel = page.getByTestId("upstox-switch");
+    await expect(panel.getByRole("button", { name: "Make Account 2 active" })).toBeDisabled();
+    await panel.getByLabel("Why are you switching? (required)").fill("NRI rules");
+    await panel.getByRole("button", { name: "Make Account 2 active" }).click();
+    await page.getByTestId("upstox-switch-confirm").click();
+    expect(calls.at(-1)?.body).toEqual({ account: "2", reason: "NRI rules" });
+    await expect(page.getByTestId("upstox-account-2")).toContainText("Active");
+    await expect(page.getByTestId("upstox-switch-history")).toContainText("Account 2 made active (NRI rules)");
+  });
+
+  test("a switch that is not allowed now says why and offers no button", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockConnections(page, {
+      ...CONNECTIONS,
+      upstox_accounts: { ...CONNECTIONS.upstox_accounts, switch_blocked: "Switching is closed from 8:15 AM to 3:40 PM IST on a trading day." },
+    });
+    await page.goto("/");
+    await go(page, "Settings", "Connections");
+    await page.getByTestId("broker-upstox").click();
+    await expect(page.getByTestId("upstox-switch-blocked")).toContainText("8:15 AM");
+    await expect(page.getByTestId("upstox-switch").getByRole("button", { name: "Make Account 2 active" })).toHaveCount(0);
   });
 });
 

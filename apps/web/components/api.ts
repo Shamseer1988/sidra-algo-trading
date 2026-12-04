@@ -467,9 +467,11 @@ export type IntradayCharges = { slippage_bps: number; participation_percent: num
 export type SwingCharges = { brokerage_per_order: number; stt_percent: number; exchange_transaction_percent: number; sebi_percent: number; stamp_duty_buy_percent: number; gst_percent: number; dp_charge_per_sale: number };
 export type RoundTrip = { trade_value: number; buy: number; sell: number; total: number; lines: Record<string, number> };
 export type CredentialField = { name: string; label: string; kind: "secret" | "identifier" | "text" | "boolean"; help: string; configured: boolean; source: "screen" | "server file" | null; shown: string | null; value: boolean | null };
+export type UpstoxAccountView = { fields: CredentialField[]; login_ready: boolean; auto_login_ready: boolean; token_valid_until: string | null; account: "1" | "2"; label: string; active: boolean };
 export type ConnectionsView = {
   encryption_ready: boolean;
-  upstox: { fields: CredentialField[]; login_ready: boolean; auto_login_ready: boolean; token_valid_until: string | null };
+  upstox: UpstoxAccountView;
+  upstox_accounts: { active: "1" | "2"; switch_blocked: string | null; accounts: UpstoxAccountView[]; switches: { account: "1" | "2"; at: string; reason: string }[] };
   telegram: { fields: CredentialField[]; ready: boolean };
 };
 export type DiagnosticReport = { name: string; title: string; help: string; options: string[]; when: string };
@@ -728,8 +730,10 @@ export const api = {
     request<CorporateEvent>("/swing/corporate-events", { method: "POST", body: JSON.stringify(body) }),
   deleteCorporateEvent: (id: string) => request<void>(`/swing/corporate-events/${encodeURIComponent(id)}`, { method: "DELETE" }),
   connections: () => request<ConnectionsView>("/connections"),
-  saveUpstoxConnection: (values: Record<string, string | boolean>, clear: string[], reason: string | null) =>
-    request<ConnectionsView>("/connections/upstox", { method: "PUT", body: JSON.stringify({ values, clear, reason }) }),
+  saveUpstoxConnection: (values: Record<string, string | boolean>, clear: string[], reason: string | null, account: "1" | "2" = "1") =>
+    request<ConnectionsView>(`/connections/upstox?account=${account}`, { method: "PUT", body: JSON.stringify({ values, clear, reason }) }),
+  switchUpstoxAccount: (account: "1" | "2", reason: string) =>
+    request<ConnectionsView>("/connections/upstox/active", { method: "POST", body: JSON.stringify({ account, reason }) }),
   saveTelegramConnection: (body: { bot_token: string; chat_id: string; reason: string | null }) =>
     request<ConnectionsView>("/connections/telegram", { method: "PUT", body: JSON.stringify(body) }),
   checkUpstoxConnection: () => request<ConnectionCheck>("/connections/upstox/check", { method: "POST" }),

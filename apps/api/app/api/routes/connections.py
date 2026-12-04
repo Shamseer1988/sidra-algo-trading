@@ -6,18 +6,17 @@ characters. Saves record the names of the fields that changed, never values.
 """
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from app.api.deps import AppSettings, CurrentUser, require_roles
 from app.db.models import AuditLog, BrokerCredential, User, UserRole
 from app.db.session import SessionLocal
-from app.services import credential_store
+from app.services import credential_store, upstox_accounts
 from app.services.telegram_config import load_telegram_config, save_telegram_config
-from app.services.upstox_oauth import PROVIDER as UPSTOX_TOKEN_PROVIDER
 from app.services.upstox_oauth import UpstoxOAuthError, load_access_token
 
 router = APIRouter(prefix="/connections", tags=["Connections"])
@@ -41,6 +40,23 @@ class UpstoxView(BaseModel):
     login_ready: bool
     auto_login_ready: bool
     token_valid_until: datetime | None
+    account: str = upstox_accounts.PRIMARY
+    label: str = upstox_accounts.LABELS[upstox_accounts.PRIMARY]
+    active: bool = True
+
+
+class SwitchView(BaseModel):
+    account: str
+    at: datetime
+    reason: str
+
+
+class UpstoxAccountsView(BaseModel):
+    active: str
+    # Why a switch would be refused right now, or None when it would be allowed.
+    switch_blocked: str | None
+    accounts: list[UpstoxView]
+    switches: list[SwitchView]
 
 
 class TelegramView(BaseModel):
@@ -50,7 +66,9 @@ class TelegramView(BaseModel):
 
 class ConnectionsView(BaseModel):
     encryption_ready: bool
+    # The active account, so a reader that knows one account keeps working.
     upstox: UpstoxView
+    upstox_accounts: UpstoxAccountsView
     telegram: TelegramView
 
 
@@ -58,6 +76,11 @@ class UpstoxSave(BaseModel):
     values: dict[str, str | bool] = Field(default_factory=dict)
     clear: list[str] = Field(default_factory=list)
     reason: str | None = Field(default=None, max_length=300)
+
+
+class AccountSwitch(BaseModel):
+    account: str = Field(pattern=r"^[12]$")
+    reason: str = Field(min_length=3, max_length=300)
 
 
 class TelegramSave(BaseModel):
@@ -106,23 +129,40 @@ def _telegram_fields(settings, saved: dict[str, str]) -> list[FieldView]:  # noq
     return rows
 
 
-async def _view(settings) -> ConnectionsView:  # noqa: ANN001
-    saved = await credential_store.load_saved(settings, credential_store.UPSTOX_APP)
-    effective = credential_store.apply(settings, credential_store.UPSTOX_APP, saved)
+async def _account_view(settings, account: str, active: str) -> UpstoxView:  # noqa: ANN001
+    provider = upstox_accounts.CREDENTIAL_ROWS[account]
+    saved = await credential_store.load_saved(settings, provider)
+    effective = credential_store.apply(settings, provider, saved)
     async with SessionLocal() as session:
-        token_row = await session.get(BrokerCredential, UPSTOX_TOKEN_PROVIDER)
+        token_row = await session.get(BrokerCredential, upstox_accounts.TOKEN_ROWS[account])
     valid_until = token_row.expires_at if token_row and token_row.expires_at > datetime.now(UTC) else None
+    return UpstoxView(
+        fields=[FieldView(**row) for row in credential_store.describe(settings, provider, saved)],
+        login_ready=effective.upstox_oauth_is_configured,
+        auto_login_ready=effective.upstox_auto_auth_is_configured,
+        token_valid_until=valid_until,
+        account=account,
+        label=upstox_accounts.LABELS[account],
+        active=account == active,
+    )
+
+
+async def _view(settings) -> ConnectionsView:  # noqa: ANN001
+    state = await upstox_accounts.load_state()
+    accounts = [await _account_view(settings, account, state.active) for account in upstox_accounts.ACCOUNTS]
+    async with SessionLocal() as session:
+        blocked = await upstox_accounts.switch_refusal(session, settings)
+    switches = [
+        SwitchView(account=entry["account"], at=datetime.fromisoformat(entry["at"]), reason=entry.get("reason") or "")
+        for entry in reversed(state.history[-10:])
+    ]
     telegram_saved = await load_telegram_config(settings)
     telegram_fields = _telegram_fields(settings, telegram_saved)
     return ConnectionsView(
         encryption_ready=credential_store.server_fernet(settings) is not None,
-        upstox=UpstoxView(
-            fields=[
-                FieldView(**row) for row in credential_store.describe(settings, credential_store.UPSTOX_APP, saved)
-            ],
-            login_ready=effective.upstox_oauth_is_configured,
-            auto_login_ready=effective.upstox_auto_auth_is_configured,
-            token_valid_until=valid_until,
+        upstox=next(view for view in accounts if view.active),
+        upstox_accounts=UpstoxAccountsView(
+            active=state.active, switch_blocked=blocked, accounts=accounts, switches=switches
         ),
         telegram=TelegramView(fields=telegram_fields, ready=all(field.configured for field in telegram_fields)),
     )
@@ -141,15 +181,44 @@ async def connections(settings: AppSettings, _: CurrentUser) -> ConnectionsView:
 
 @router.put("/upstox", response_model=ConnectionsView)
 async def save_upstox(
-    request: UpstoxSave, settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))
+    request: UpstoxSave,
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+    account: Annotated[str, Query(pattern=r"^[12]$")] = upstox_accounts.PRIMARY,
 ) -> ConnectionsView:
+    """Save one account's credentials. Saving never changes which account is active."""
     try:
         changed = await credential_store.save(
-            settings, credential_store.UPSTOX_APP, request.values, request.clear, user.id
+            settings, upstox_accounts.CREDENTIAL_ROWS[account], request.values, request.clear, user.id
         )
     except credential_store.CredentialError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
-    await _audit(user, "connections.upstox_updated", {"changed": changed, "reason": request.reason})
+    await _audit(
+        user, "connections.upstox_updated", {"account": account, "changed": changed, "reason": request.reason}
+    )
+    return await _view(settings)
+
+
+@router.post("/upstox/active", response_model=ConnectionsView)
+async def switch_upstox_account(
+    request: AccountSwitch, settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> ConnectionsView:
+    """Make the other Upstox account the one that logs in and trades.
+
+    Refused inside the trading window, while live submission is armed, and while
+    any live trade or order is open (``upstox_accounts.switch_refusal``). The new
+    account has no token until it logs in, so nothing can be sent until then.
+    """
+    previous = await upstox_accounts.active_account()
+    try:
+        await upstox_accounts.switch_to(settings, request.account, user_id=user.id, reason=request.reason)
+    except upstox_accounts.UpstoxAccountError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    await _audit(
+        user,
+        "connections.upstox_account_switched",
+        {"from": previous, "to": request.account, "reason": request.reason},
+    )
     return await _view(settings)
 
 
@@ -211,9 +280,13 @@ async def check_upstox(settings: AppSettings, user: User = Depends(require_roles
         data = {}
     user_id = str(data.get("user_id") or "")
     exchanges = ", ".join(data.get("exchanges") or []) or "unknown"
-    await _audit(user, "connections.upstox_checked", {"ok": True})
+    active = await upstox_accounts.active_account()
+    await _audit(user, "connections.upstox_checked", {"ok": True, "account": active})
     return CheckResult(
         ok=True,
-        detail=f"Connected to Upstox account ••••{user_id[-3:] if user_id else '?'} (exchanges: {exchanges}).",
+        detail=(
+            f"{upstox_accounts.LABELS[active]} (active) is connected to Upstox client "
+            f"••••{user_id[-3:] if user_id else '?'} (exchanges: {exchanges})."
+        ),
         checked_at=now,
     )

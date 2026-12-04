@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, KeyRound, LogIn, Save, ShieldCheck, XCircle } from "lucide-react";
+import { ArrowLeftRight, CheckCircle2, KeyRound, LogIn, Save, ShieldCheck, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { api, type ConnectionCheck, type ConnectionsView, type CredentialField } from "../../components/api";
@@ -50,7 +50,7 @@ export function ConnectionsForm({ isAdmin, onMessage }: { isAdmin: boolean; onMe
             testId="broker-upstox"
             name="Upstox"
             monogram="UP"
-            tagline="Live orders and market data"
+            tagline={`Live orders and market data · ${view.upstox.label} active`}
             onOpen={() => setOpen("upstox")}
             actionLabel="Configure Upstox"
             status={
@@ -162,11 +162,16 @@ function UpstoxCard({
   onSaved: (view: ConnectionsView) => void;
   onMessage: (message: string) => void;
 }) {
+  const accounts = view.upstox_accounts;
+  const [selected, setSelected] = useState<"1" | "2">(accounts.active);
   const [draft, setDraft] = useState<Record<string, string | boolean>>({});
+  const [clear, setClear] = useState<string[]>([]);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [check, setCheck] = useState<ConnectionCheck | null>(null);
-  const upstox = view.upstox;
+  const [switchReason, setSwitchReason] = useState("");
+  const [confirmSwitch, setConfirmSwitch] = useState(false);
+  const upstox = accounts.accounts.find((item) => item.account === selected) ?? view.upstox;
   const changes = Object.fromEntries(
     Object.entries(draft).filter(([name, value]) => {
       const field = upstox.fields.find((item) => item.name === name);
@@ -174,16 +179,46 @@ function UpstoxCard({
     }),
   );
   const disabled = !isAdmin || !view.encryption_ready;
+  const dirty = Object.keys(changes).length > 0 || clear.length > 0;
+  const other = accounts.accounts.find((item) => !item.active);
+
+  function choose(account: "1" | "2") {
+    setSelected(account);
+    setDraft({});
+    setClear([]);
+    setCheck(null);
+  }
 
   async function save() {
     setBusy(true);
     try {
-      onSaved(await api.saveUpstoxConnection(changes, [], reason.trim() || null));
+      onSaved(await api.saveUpstoxConnection(changes, clear, reason.trim() || null, selected));
       setDraft({});
+      setClear([]);
       setReason("");
-      onMessage("Upstox connection saved.");
+      onMessage(`${upstox.label} saved.`);
     } catch (error) {
       onMessage(error instanceof Error ? error.message : "Could not save the Upstox connection");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function switchAccount() {
+    if (!other) return;
+    setBusy(true);
+    try {
+      const next = await api.switchUpstoxAccount(other.account, switchReason.trim());
+      onSaved(next);
+      setSelected(other.account);
+      setDraft({});
+      setClear([]);
+      setSwitchReason("");
+      setConfirmSwitch(false);
+      setCheck(null);
+      onMessage(`${other.label} is now active. Log in to Upstox with it, then check the connection.`);
+    } catch (error) {
+      onMessage(error instanceof Error ? error.message : "Could not switch accounts");
     } finally {
       setBusy(false);
     }
@@ -211,33 +246,66 @@ function UpstoxCard({
 
   return (
     <div data-testid="connection-upstox">
-      <div className="flex flex-col gap-3 border-b border-slate-800 pb-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap gap-2 text-xs">
-          <StatusChip ok={upstox.login_ready} yes="App details complete" no="App details incomplete" />
-          <StatusChip ok={upstox.auto_login_ready} yes="Morning auto-login ready" no="Morning auto-login not set" />
-          <StatusChip
-            ok={Boolean(upstox.token_valid_until)}
-            yes={`Logged in until ${upstox.token_valid_until ? formatIstTimestamp(upstox.token_valid_until) : ""}`}
-            no="Not logged in today"
-          />
-        </div>
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-4" role="tablist" aria-label="Upstox accounts">
+        {accounts.accounts.map((item) => (
+          <button
+            key={item.account}
+            role="tab"
+            aria-selected={item.account === selected}
+            data-testid={`upstox-account-${item.account}`}
+            className={item.account === selected ? "primary-button" : "secondary-button"}
+            onClick={() => choose(item.account)}
+          >
+            {item.label}
+            {item.active && <span className="status-pill status-good ml-2">Active</span>}
+          </button>
+        ))}
+        <span className="ml-auto text-xs text-slate-400">
+          Only the active account logs in and places orders. The other is kept, untouched.
+        </span>
+      </div>
+
+      <div className="mt-4 flex flex-wrap gap-2 text-xs">
+        <StatusChip ok={upstox.login_ready} yes="App details complete" no="App details incomplete" />
+        <StatusChip ok={upstox.auto_login_ready} yes="Morning auto-login ready" no="Morning auto-login not set" />
+        <StatusChip
+          ok={Boolean(upstox.token_valid_until)}
+          yes={`Logged in until ${upstox.token_valid_until ? formatIstTimestamp(upstox.token_valid_until) : ""}`}
+          no="Not logged in today"
+        />
       </div>
 
       <ol className="mt-4 list-decimal space-y-1 pl-5 text-xs leading-5 text-slate-400">
-        <li>In Upstox Developer Apps, create an app. Copy its API key and secret, and set its redirect URL to the one below.</li>
-        <li>For the 8:30 AM auto-login, add your mobile number, PIN and TOTP secret, and turn Morning auto-login on.</li>
-        <li>Save, then press <strong>Log in to Upstox</strong> once, and <strong>Check connection</strong>.</li>
+        <li>In Upstox Developer Apps (logged in as this account&apos;s owner), create an app. Copy its API key and secret, and set its redirect URL to the one below.</li>
+        <li>For the 8:30 AM auto-login, add this account&apos;s mobile number, PIN and TOTP secret, and turn Morning auto-login on.</li>
+        <li>Save. Make the account active, then press <strong>Log in to Upstox</strong> once, and <strong>Check connection</strong>.</li>
+        {selected === "2" && <li>Account 2 never uses the server file&apos;s values (except the redirect URL): a field left empty here is empty.</li>}
       </ol>
 
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
         {upstox.fields.map((field) => (
-          <FieldRow
-            key={field.name}
-            field={field}
-            draft={draft[field.name]}
-            disabled={disabled}
-            onChange={(value) => setDraft({ ...draft, [field.name]: value })}
-          />
+          <div key={field.name}>
+            <FieldRow
+              field={field}
+              draft={draft[field.name]}
+              disabled={disabled || clear.includes(field.name)}
+              onChange={(value) => setDraft({ ...draft, [field.name]: value })}
+            />
+            {isAdmin && field.source === "screen" && (
+              <label className="mt-1 flex items-center gap-2 text-xs text-slate-400">
+                <input
+                  type="checkbox"
+                  data-testid={`clear-${field.name}`}
+                  disabled={disabled}
+                  checked={clear.includes(field.name)}
+                  onChange={(event) =>
+                    setClear(event.target.checked ? [...clear, field.name] : clear.filter((name) => name !== field.name))
+                  }
+                />
+                {selected === "1" ? "Remove the saved value (use the server file again)" : "Remove the saved value"}
+              </label>
+            )}
+          </div>
         ))}
       </div>
 
@@ -258,19 +326,70 @@ function UpstoxCard({
             <input className="field-input mt-1" maxLength={300} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="e.g. new Upstox app" />
           </label>
           <div className="flex flex-wrap gap-2">
-            <button className="secondary-button" disabled={busy} onClick={() => void runCheck()}>
+            <button className="secondary-button" disabled={busy || !upstox.active} title={upstox.active ? undefined : "Only the active account can be checked"} onClick={() => void runCheck()}>
               <ShieldCheck className="h-4 w-4" />
               Check connection
             </button>
-            <button className="secondary-button" disabled={busy || !upstox.login_ready} onClick={() => void login()}>
+            <button
+              className="secondary-button"
+              disabled={busy || !upstox.login_ready || !upstox.active}
+              title={upstox.active ? undefined : "Make this account active before logging in"}
+              onClick={() => void login()}
+            >
               <LogIn className="h-4 w-4" />
               Log in to Upstox
             </button>
-            <button className="primary-button" disabled={busy || disabled || !Object.keys(changes).length} onClick={() => void save()}>
+            <button className="primary-button" disabled={busy || disabled || !dirty} onClick={() => void save()}>
               <Save className="h-4 w-4" />
-              Save Upstox
+              Save {upstox.label}
             </button>
           </div>
+        </div>
+      )}
+
+      {isAdmin && other && (
+        <div className="mt-5 rounded-md border border-amber-500/30 bg-amber-950/15 p-4 text-sm" data-testid="upstox-switch">
+          <p className="flex items-center gap-2 font-semibold text-amber-100">
+            <ArrowLeftRight className="h-4 w-4" />
+            Active account: {accounts.accounts.find((item) => item.active)?.label}
+          </p>
+          <p className="mt-1 text-xs leading-5 text-slate-300">
+            Switching moves live orders, market data and the 8:30 AM login to {other.label}. It is allowed only outside 8:15 AM - 3:40 PM IST
+            on a trading day, with live submission disarmed and no live trade or order open. {other.label} has no token until it logs in.
+          </p>
+          {accounts.switch_blocked ? (
+            <p className="mt-2 text-xs text-amber-200" data-testid="upstox-switch-blocked">Not now: {accounts.switch_blocked}</p>
+          ) : (
+            <div className="mt-3 flex flex-col gap-2 lg:flex-row lg:items-end">
+              <label className="field-label flex-1">
+                Why are you switching? (required)
+                <input className="field-input mt-1" maxLength={300} value={switchReason} onChange={(event) => setSwitchReason(event.target.value)} />
+              </label>
+              {confirmSwitch ? (
+                <div className="flex gap-2">
+                  <button className="primary-button" disabled={busy} data-testid="upstox-switch-confirm" onClick={() => void switchAccount()}>
+                    Yes, make {other.label} active
+                  </button>
+                  <button className="secondary-button" disabled={busy} onClick={() => setConfirmSwitch(false)}>
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button className="secondary-button" disabled={busy || switchReason.trim().length < 3} onClick={() => setConfirmSwitch(true)}>
+                  Make {other.label} active
+                </button>
+              )}
+            </div>
+          )}
+          {accounts.switches.length > 0 && (
+            <ul className="mt-3 space-y-1 text-xs text-slate-400" data-testid="upstox-switch-history">
+              {accounts.switches.slice(0, 5).map((entry) => (
+                <li key={entry.at}>
+                  {formatIstTimestamp(entry.at)}: Account {entry.account} made active{entry.reason ? ` (${entry.reason})` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
     </div>
