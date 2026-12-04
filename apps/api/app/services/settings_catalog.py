@@ -230,6 +230,19 @@ TRADING_CONTROL_SPECS: tuple[SettingSpec, ...] = (
         effect=IMMEDIATE,
     ),
     SettingSpec(
+        key="portfolio_live_broker",
+        group=ACCOUNT,
+        label="Portfolio desk broker",
+        help=(
+            "Where the portfolio (swing) desk's delivery orders go. SAME follows Live broker. "
+            "Changing either broker is refused from 8:15 AM to 3:40 PM on a trading day, while "
+            "live is armed, or while a live trade or order is open; moving to NONE is always allowed."
+        ),
+        unit=CHOICE,
+        choices=("SAME", "NONE", "UPSTOX", "FIRSTOCK", "FYERS"),
+        effect=IMMEDIATE,
+    ),
+    SettingSpec(
         key="live_entry_order_type",
         group=ACCOUNT,
         label="Live entry order type",

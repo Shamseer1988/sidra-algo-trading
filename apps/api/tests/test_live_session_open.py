@@ -86,8 +86,8 @@ def wiring(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(module, "SessionLocal", lambda: state.session)
     monkeypatch.setattr(module, "automation_user", _async(SimpleNamespace(id="user-automation")))
     monkeypatch.setattr(module, "current_activation", _async(None))
-    monkeypatch.setattr(module, "live_report_adapter", _async(object()))
-    monkeypatch.setattr(module, "reconcile_live_execution", _async(object()))
+    monkeypatch.setattr(module, "live_report_adapters", _async([object()]))
+    monkeypatch.setattr(module, "reconcile_brokers", _async(object()))
     monkeypatch.setattr(module, "persist_live_reconciliation", _async(reconciliation(safe=True)))
     monkeypatch.setattr(
         module, "inspect_live_readiness", _async(SimpleNamespace(blocking_activation=[], snapshot=dict))
@@ -151,7 +151,7 @@ async def test_a_blocked_reconciliation_never_arms(monkeypatch: pytest.MonkeyPat
 
 @pytest.mark.asyncio
 async def test_an_unreachable_broker_never_arms(monkeypatch: pytest.MonkeyPatch, wiring) -> None:
-    monkeypatch.setattr(module, "live_report_adapter", _async(RuntimeError("connection refused")))
+    monkeypatch.setattr(module, "live_report_adapters", _async(RuntimeError("connection refused")))
     result = await module.open_live_session(settings(), calendar())
     assert result.opened is False
     assert result.step == "broker"
@@ -312,7 +312,7 @@ def refresh_wiring(monkeypatch: pytest.MonkeyPatch):
     state.record = reconciliation(safe=True)
 
     monkeypatch.setattr(module, "SessionLocal", lambda: state.session)
-    monkeypatch.setattr(module, "live_report_adapter", _async(object()))
+    monkeypatch.setattr(module, "live_report_adapters", _async([object()]))
 
     async def current(_session):
         return SimpleNamespace(expires_at=datetime.now(UTC) + timedelta(hours=2)) if state.armed else None
@@ -329,7 +329,7 @@ def refresh_wiring(monkeypatch: pytest.MonkeyPatch):
 
     state.session.scalar = scalar
     monkeypatch.setattr(module, "current_activation", current)
-    monkeypatch.setattr(module, "reconcile_live_execution", reconcile)
+    monkeypatch.setattr(module, "reconcile_brokers", reconcile)
     monkeypatch.setattr(module, "persist_live_reconciliation", persist)
     return state
 
@@ -407,7 +407,7 @@ async def test_recovery_is_reported(refresh_wiring) -> None:
 
 @pytest.mark.asyncio
 async def test_an_unreachable_broker_does_not_kill_the_job(refresh_wiring, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(module, "live_report_adapter", _async(RuntimeError("timeout")))
+    monkeypatch.setattr(module, "live_report_adapters", _async(RuntimeError("timeout")))
     result = await module.refresh_reconciliation(settings(), market())
     assert result.ran is False
     assert result.step == "broker"

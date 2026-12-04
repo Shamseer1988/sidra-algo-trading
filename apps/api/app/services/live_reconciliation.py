@@ -53,7 +53,7 @@ state between intent and submission.
 """
 
 import logging
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -188,9 +188,51 @@ def _plausible_range(submissions: list[LiveOrderSubmission], position: BrokerPos
     return gross_long, gross_short
 
 
+async def reconcile_brokers(session: AsyncSession, adapters: list[BrokerAdapter]) -> LiveReconciliationReport:
+    """Reconcile every broker a desk trades through; one verdict for all of them.
+
+    With one broker this is exactly ``reconcile_live_execution``. With the desks
+    routed to two, each broker's book is checked against its own orders, and the
+    account is safe to trade only if every one of them is: an unknown order or
+    an unexplained position at either broker is exposure nothing accounts for.
+    Each finding names its broker. Findings that come from our own records
+    rather than a broker (an OMS order with no outcome) appear in every pass and
+    are kept once.
+    """
+    if len(adapters) == 1:
+        return await reconcile_live_execution(session, adapters[0])
+    reports = [
+        (adapter.name, await reconcile_live_execution(session, adapter, only_this_broker=True)) for adapter in adapters
+    ]
+    findings: list[Finding] = []
+    seen: set[tuple] = set()
+    for name, report in reports:
+        for item in report.findings:
+            local_only = item.kind == "UNKNOWN_SUBMISSION"
+            key: tuple = (item.kind, item.oms_order_id, item.detail)
+            if not local_only:
+                key = (name, *key, item.broker_order_number)
+            if key in seen:
+                continue
+            seen.add(key)
+            findings.append(item if local_only else replace(item, detail=f"[{name}] {item.detail}"))
+    blocking = any(item.severity == BLOCKING for item in findings)
+    return LiveReconciliationReport(
+        status="CLEAN" if not findings else ("BLOCKED" if blocking else "REQUIRES_REVIEW"),
+        safe_to_trade=not blocking and all(report.safe_to_trade for _, report in reports),
+        internal_orders=max(report.internal_orders for _, report in reports),
+        external_orders=sum(report.external_orders for _, report in reports),
+        unknown_orders=sum(1 for item in findings if item.kind == "UNKNOWN_SUBMISSION"),
+        checked_at=min(report.checked_at for _, report in reports),
+        findings=findings,
+    )
+
+
 async def reconcile_live_execution(
     session: AsyncSession,
     adapter: BrokerAdapter,
+    *,
+    only_this_broker: bool = False,
 ) -> LiveReconciliationReport:
     """Read broker state and decide whether it is safe to trade.
 
@@ -244,6 +286,17 @@ async def reconcile_live_execution(
             )
         ).all()
     )
+    # With the desks routed to two brokers (``only_this_broker``, set by
+    # reconcile_brokers), only this broker's orders. An order
+    # sent to the other one is not missing from this book, and counting it
+    # would widen the exposure this book's positions are checked against.
+    # A row with no broker recorded predates routing and is kept.
+    this_broker = str(getattr(adapter, "name", "") or "").strip().upper() if only_this_broker else ""
+    submissions = [
+        item
+        for item in submissions
+        if not this_broker or not (item.broker or "").strip() or item.broker.strip().upper() == this_broker
+    ]
     # The order book is already in hand and already names every order of ours,
     # so this is where the broker's fills get recorded -- no second call, and
     # nothing extra spent from the rate-limit budget that order placement draws

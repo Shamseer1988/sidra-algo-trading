@@ -54,6 +54,8 @@ EXECUTION_APPROVAL_MODES = frozenset({"DISABLED", "TELEGRAM_APPROVAL", "AUTOMATI
 # broker is selected, which is a refusal rather than a fallback: a system that
 # picked one for you is a system that could pick the wrong one.
 LIVE_BROKERS = frozenset({"NONE", "UPSTOX", "FIRSTOCK", "FYERS"})
+# SAME: the portfolio desk follows live_broker.
+PORTFOLIO_BROKERS = LIVE_BROKERS | {"SAME"}
 
 # How a live entry is priced. MARKET fills, and pays the spread plus whatever
 # moved while the approval was pending; LIMIT caps the price at the signal's
@@ -101,6 +103,7 @@ DEFAULT_TRADING_CONTROLS = {
     "intraday_leverage_multiplier": 5.0,
     "execution_approval_mode": "DISABLED",
     "live_broker": "NONE",
+    "portfolio_live_broker": "SAME",
     "live_entry_order_type": "LIMIT",
     "entry_slippage_cap_percent": 0.25,
     "entry_slippage_cap_r": 0.10,
@@ -198,6 +201,9 @@ class TradingControls(BaseModel):
     # other is one where changing your mind about a broker silently changes
     # who has to approve.
     live_broker: str = Field(default="NONE")
+    # The portfolio (swing) desk's broker. SAME follows live_broker, which is
+    # what every deployment did before desks could be routed apart.
+    portfolio_live_broker: str = Field(default="SAME")
     # Read only when a live entry is actually built. Changing it never turns
     # live submission on or off; that is the approval mode and the gates.
     live_entry_order_type: str = Field(default="LIMIT")
@@ -280,6 +286,14 @@ class TradingControls(BaseModel):
         normalized = value.strip().upper()
         if normalized not in LIVE_BROKERS:
             raise ValueError(f"live_broker must be one of {sorted(LIVE_BROKERS)}")
+        return normalized
+
+    @field_validator("portfolio_live_broker")
+    @classmethod
+    def validate_portfolio_live_broker(cls, value: str) -> str:
+        normalized = value.strip().upper()
+        if normalized not in PORTFOLIO_BROKERS:
+            raise ValueError(f"portfolio_live_broker must be one of {sorted(PORTFOLIO_BROKERS)}")
         return normalized
 
     @field_validator("live_entry_order_type")
@@ -464,6 +478,34 @@ def _as_saved(stored: dict) -> dict:
     return filled
 
 
+def desk_routes(values: dict) -> tuple[str, str]:
+    """(intraday broker, portfolio broker) that these controls send orders to."""
+    live = str(values.get("live_broker") or "NONE").upper()
+    portfolio = str(values.get("portfolio_live_broker") or "SAME").upper()
+    return live, live if portfolio == "SAME" else portfolio
+
+
+async def broker_change_refusal(session, previous: dict, payload: dict, now=None) -> str | None:  # noqa: ANN001
+    """Why a change of where a desk's orders go must wait, or None.
+
+    A desk's exits and protective stops go to that desk's broker, so moving it
+    while a position is open, an order is unresolved or live submission is armed
+    would send the exit to an account that does not hold the position. The same
+    rule as switching Upstox accounts: closed 8:15 AM to 3:40 PM on a trading
+    day. Moving a desk to NONE is always allowed: it is the stop lever.
+    """
+    moved = [
+        after for before, after in zip(desk_routes(previous), desk_routes(payload), strict=True) if before != after
+    ]
+    if not moved or all(broker == "NONE" for broker in moved):
+        return None
+    from app.core.config import get_settings
+    from app.services.upstox_accounts import switch_refusal
+
+    reason = await switch_refusal(session, get_settings(), now)
+    return f"Broker routing cannot change now. {reason}" if reason else None
+
+
 async def _persist_controls(session: DbSession, controls: TradingControls, user: User) -> TradingControls:
     """Save, version and audit one settings change. The one write path.
 
@@ -478,6 +520,9 @@ async def _persist_controls(session: DbSession, controls: TradingControls, user:
     setting = await session.get(ApplicationSetting, TRADING_KEY)
     previous = _as_saved(dict(setting.value)) if setting else dict(DEFAULT_TRADING_CONTROLS)
     payload = controls.model_dump()
+    refusal = await broker_change_refusal(session, previous, payload)
+    if refusal:
+        raise HTTPException(status.HTTP_409_CONFLICT, refusal)
     summary = summarise(previous, payload)
 
     if setting is None:
@@ -944,7 +989,6 @@ async def set_strategy_mode(
     )
 
 
-
 @router.get("/strategies/demotion")
 async def strategy_demotion_status(_: CurrentUser, session: DbSession) -> dict:
     """The demotion rule's last verdict on each live strategy, and the rule itself."""
@@ -962,6 +1006,7 @@ async def strategy_demotion_status(_: CurrentUser, session: DbSession) -> dict:
         "since": value.get("since", {}),
         "last": value.get("last", {}),
     }
+
 
 # The feed-quality block writes its own evaluation row so that a candle nobody
 # scored still leaves a record of why. It is not a strategy: its status is the

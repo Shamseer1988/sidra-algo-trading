@@ -218,25 +218,32 @@ async def _firstock_view(settings) -> FirstockView:  # noqa: ANN001
 
 
 async def _roles(upstox_label: str) -> list[BrokerRole]:
+    from app.services.desks import SWING_DESK
     from app.services.live_execution_gateway import selected_live_broker
 
     async with SessionLocal() as session:
         live = (await selected_live_broker(session) or "NONE").upper()
-    live_name = f"Upstox ({upstox_label})" if live == "UPSTOX" else live.title()
+        portfolio = (await selected_live_broker(session, SWING_DESK) or "NONE").upper()
+
+    def label(broker: str) -> str:
+        return f"Upstox ({upstox_label})" if broker == "UPSTOX" else broker.title()
+
     return [
         BrokerRole(
             job="Market data (scanner feed)", broker=f"Upstox ({upstox_label})", note="Candles and live quotes."
         ),
         BrokerRole(
             job="Intraday live orders",
-            broker=live_name,
+            broker=label(live),
             note=(
-                "The live_broker trading setting. Upstox is proven live; Fyers and Firstock adapters "
+                "The Live broker setting. Upstox is proven live; Fyers and Firstock adapters "
                 "are built but have not yet placed a real order."
             ),
         ),
         BrokerRole(
-            job="Portfolio desk live orders", broker=live_name, note="Same broker as intraday until per-desk routing."
+            job="Portfolio desk live orders",
+            broker=label(portfolio),
+            note="The Portfolio desk broker setting (SAME follows Live broker).",
         ),
         BrokerRole(job="Swing desk", broker="Paper only", note="No swing order reaches any broker."),
     ]

@@ -6,7 +6,7 @@ what gets queued, what is refused, and what the Datasets tab is told.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -22,6 +22,7 @@ from app.services import research_dataset_jobs as builds
 from app.services import research_jobs, research_runs, user_admin
 from app.services.research_data import NIFTY_50, month_ranges
 from app.services.swing_universe import nifty200
+from app.services.trading_calendar import MARKET_TIMEZONE
 
 
 def _name() -> str:
@@ -88,7 +89,9 @@ async def test_a_build_queues_a_backfill_job_with_every_nifty200_share(names):
         ({"name": "Has Spaces"}, "lower-case"),
         ({"start": "2010-01-01"}, "Start on or after"),
         ({"start": "2024-05-01", "end": "2024-04-01"}, "End must be on or after start"),
-        ({"end": date.today().isoformat()}, "session is not finished"),
+        # India's date, as the rule uses: date.today() is UTC on the servers and
+        # disagreed with it from midnight to 5:30 AM IST.
+        ({"end": datetime.now(MARKET_TIMEZONE).date().isoformat()}, "session is not finished"),
         ({"timeframe": "15minute"}, "timeframe"),
     ],
 )

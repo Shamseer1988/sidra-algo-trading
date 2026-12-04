@@ -252,8 +252,16 @@ async def sweep_session_fills(settings, session: AsyncSession, session_date) -> 
     if not submissions:
         return 0
 
-    adapter = await live_report_adapter(settings, session)
-    changed = record_fills(submissions, await adapter.normalised_orders())
+    # Each submission is read back from the broker it was sent to: with the
+    # desks routed to different brokers, one book does not hold every order.
+    # A row with no broker recorded predates routing and uses the intraday one.
+    by_broker: dict[str, list[LiveOrderSubmission]] = {}
+    for submission in submissions:
+        by_broker.setdefault((submission.broker or "").strip().upper(), []).append(submission)
+    changed = 0
+    for broker, rows in by_broker.items():
+        adapter = await live_report_adapter(settings, session, broker or None)
+        changed += record_fills(rows, await adapter.normalised_orders())
     if changed:
         await session.commit()
     return changed
