@@ -25,11 +25,15 @@ FYERS_FUNDS = {
 }
 FYERS_POSITIONS = {
     "s": "ok",
-    "netPositions": [{"symbol": "NSE:SBIN-EQ", "netQty": 10, "netAvg": 801.5, "ltp": 805.0, "pl": 35.0, "productType": "INTRADAY"}],
+    "netPositions": [
+        {"symbol": "NSE:SBIN-EQ", "netQty": 10, "netAvg": 801.5, "ltp": 805.0, "pl": 35.0, "productType": "INTRADAY"}
+    ],
 }
 FYERS_HOLDINGS = {
     "s": "ok",
-    "holdings": [{"symbol": "NSE:ITC-EQ", "quantity": 20, "costPrice": 410.0, "ltp": 415.5, "pl": 110.0, "holdingType": "HLD"}],
+    "holdings": [
+        {"symbol": "NSE:ITC-EQ", "quantity": 20, "costPrice": 410.0, "ltp": 415.5, "pl": 110.0, "holdingType": "HLD"}
+    ],
 }
 FYERS_ORDERS = {
     "s": "ok",
@@ -74,7 +78,15 @@ def test_firstock_payloads_become_one_shape():
         {"availableMargin": "51234.75"},
         [{"tradingSymbol": "SBIN-EQ", "netQuantity": "-5", "netAveragePrice": "800.10", "product": "I"}],
         [{"tradingSymbol": "ITC-EQ", "quantity": "20", "averagePrice": "410"}],
-        [{"tradingSymbol": "SBIN-EQ", "transactionType": "S", "quantity": "5", "status": "COMPLETE", "orderNumber": "123"}],
+        [
+            {
+                "tradingSymbol": "SBIN-EQ",
+                "transactionType": "S",
+                "quantity": "5",
+                "status": "COMPLETE",
+                "orderNumber": "123",
+            }
+        ],
     )
     assert snap.funds_available == 51234.75
     assert snap.positions[0].quantity == -5.0 and snap.positions[0].product == "I"
@@ -87,7 +99,9 @@ def test_firstock_limits_without_margin_are_flagged():
 
 
 def test_the_fyers_report_client_can_only_read():
-    methods = {name for name, _ in inspect.getmembers(FyersReportClient, inspect.isfunction) if not name.startswith("__")}
+    methods = {
+        name for name, _ in inspect.getmembers(FyersReportClient, inspect.isfunction) if not name.startswith("__")
+    }
     assert methods == {"_get", "funds", "positions", "holdings", "orders"}
     source = inspect.getsource(broker_reports)
     assert ".post(" not in source and "FirstockOrderClient" not in source
@@ -96,7 +110,9 @@ def test_the_fyers_report_client_can_only_read():
 
 async def test_the_account_view_refuses_without_a_token():
     with pytest.raises(HTTPException) as refused:
-        await routes.broker_account("fyers", get_settings().model_copy(update={"fyers_app_id": None}), SimpleNamespace(id=None))
+        await routes.broker_account(
+            "fyers", get_settings().model_copy(update={"fyers_app_id": None}), SimpleNamespace(id=None)
+        )
     assert refused.value.status_code == 409
 
 

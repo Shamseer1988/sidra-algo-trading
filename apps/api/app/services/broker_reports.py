@@ -196,14 +196,19 @@ async def fyers_snapshot(settings: Settings) -> AccountSnapshot:
     if not token or not settings.fyers_app_id:
         raise BrokerReportError("No valid Fyers access token. Log in to Fyers, or refresh the token.")
     client = FyersReportClient(settings.fyers_app_id, token)
-    return fyers_snapshot_from(await client.funds(), await client.positions(), await client.holdings(), await client.orders())
+    return fyers_snapshot_from(
+        await client.funds(), await client.positions(), await client.holdings(), await client.orders()
+    )
 
 
 # --- Firstock ------------------------------------------------------------------------------
 
 
 def firstock_snapshot_from(
-    limits: dict[str, Any], positions: list[dict[str, Any]], holdings: list[dict[str, Any]], orders: list[dict[str, Any]]
+    limits: dict[str, Any],
+    positions: list[dict[str, Any]],
+    holdings: list[dict[str, Any]],
+    orders: list[dict[str, Any]],
 ) -> AccountSnapshot:
     snap = AccountSnapshot(broker="FIRSTOCK", fetched_at=datetime.now(UTC).isoformat())
     snap.funds_available = _number(_pick(limits, "availableMargin", "cash", "availableCash"))
