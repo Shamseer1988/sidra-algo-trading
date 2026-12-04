@@ -3146,7 +3146,7 @@ async function mockSwingTools(page: Page, opts: { marketHours?: boolean } = {}) 
   const calls: { url: string; method: string; body: unknown }[] = [];
   let jobs: Record<string, unknown> = {};
   await page.route("**/api/v1/swing/jobs", async (route: Route) => {
-    await route.fulfill({ json: { market_hours: Boolean(opts.marketHours), jobs } });
+    await route.fulfill({ json: { market_hours: Boolean(opts.marketHours), research_window_open: !opts.marketHours, jobs } });
   });
   await page.route("**/api/v1/swing/backtests", async (route: Route) => {
     if (route.request().method() === "POST") {
@@ -3194,15 +3194,18 @@ test.describe("Swing backtest and data", () => {
     expect(calls[0].body).toEqual({ years: 2, strategies: ["swing-trend-pullback-v1"] });
   });
 
-  test("during market hours heavy jobs can be queued, and the screen says when they run", async ({ page }) => {
+  test("during market hours the candle fetch is locked and a backtest can still be queued", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await mockDesks(page, { intraday: true, swing: true });
     await mockSwing(page);
     await mockSwingTools(page, { marketHours: true });
     await page.goto("/");
     await go(page, "Swing (paper)", "Data & events");
-    await expect(page.getByRole("button", { name: "Fetch daily candles (2 years)" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Fetch daily candles (2 years)" })).toBeDisabled();
     await expect(page.getByTestId("market-hours-note")).toBeVisible();
+    await go(page, "Swing (paper)", "Backtest");
+    await expect(page.getByRole("button", { name: "Run backtest" })).toBeEnabled();
+    await expect(page.getByTestId("research-window-note")).toBeVisible();
   });
 
   test("a suspected split is reviewed and recorded from the screen", async ({ page }) => {

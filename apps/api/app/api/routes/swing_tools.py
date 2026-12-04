@@ -1,14 +1,15 @@
 """Swing > Data and Swing > Backtest: coverage, fetching daily candles, backtests, corporate events.
 
-Starting a job returns at once: it is queued for the research VM (never run in
-the API) and its state is read from ``GET /swing/jobs``.
+Starting a job returns at once and its state is read from ``GET /swing/jobs``. A
+backtest is queued for the research VM; a candle fetch runs on the NAS, after
+3:35 PM, because it writes market_candles, which the research role may only read.
 """
 
 from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -27,7 +28,10 @@ ADJUSTING = ("SPLIT", "BONUS")
 
 
 class JobsView(BaseModel):
+    # market_hours: the candle fetch is refused now. research_window_open: a queued
+    # backtest starts now (else after 3:40 PM IST on a trading day).
     market_hours: bool
+    research_window_open: bool = True
     jobs: dict[str, dict]
 
 
@@ -79,8 +83,11 @@ def _event_view(row: CorporateEvent) -> EventView:
 
 async def _jobs_view(session: DbSession, settings: AppSettings) -> JobsView:
     gate = swing_tools.research_gate(settings)
-    # ``market_hours`` now means "a job queued now waits for the research window".
-    return JobsView(market_hours=not gate.open, jobs=await swing_tools.jobs(session, gate_open=gate.open))
+    return JobsView(
+        market_hours=swing_tools.market_hours(),
+        research_window_open=gate.open,
+        jobs=await swing_tools.jobs(session, gate_open=gate.open),
+    )
 
 
 @router.get("/jobs", response_model=JobsView)
@@ -94,24 +101,22 @@ async def data_coverage(settings: AppSettings, _: CurrentUser, years: int = 2) -
     return await swing_tools.coverage_report(settings, years=max(1, min(years, 5)))
 
 
-async def _queue(session: DbSession, kind: str, params: dict, user: User, event_type: str) -> None:
-    """Queue the job for the research VM and record who asked, in one commit."""
-    try:
-        await swing_tools.enqueue(session, kind, user.id, params)
-    except swing_tools.SwingToolError as exc:
-        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
-    session.add(AuditLog(user_id=user.id, event_type=event_type, metadata_json=params))
-    await session.commit()
-
-
 @router.post("/data/backfill", response_model=JobsView, status_code=status.HTTP_202_ACCEPTED)
 async def start_backfill(
     request: BackfillRequest,
+    background: BackgroundTasks,
     settings: AppSettings,
     session: DbSession,
     user: User = Depends(require_roles(UserRole.ADMIN)),
 ) -> JobsView:
-    await _queue(session, "backfill", request.model_dump(), user, "swing.backfill_queued")
+    """Fetch daily candles on the NAS: it writes market_candles, which the research VM may only read."""
+    try:
+        await swing_tools.claim_fetch(user.id, request.model_dump())
+    except swing_tools.SwingToolError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    session.add(AuditLog(user_id=user.id, event_type="swing.backfill_started", metadata_json=request.model_dump()))
+    await session.commit()
+    background.add_task(swing_tools.run_fetch, settings, request.years)
     return await _jobs_view(session, settings)
 
 
@@ -122,10 +127,16 @@ async def start_backtest(
     session: DbSession,
     user: User = Depends(require_roles(UserRole.ADMIN)),
 ) -> JobsView:
+    """Queue a backtest for the research VM. It may be queued at any time; it waits for the research window."""
     unknown = sorted(set(request.strategies) - set(STRATEGIES))
     if unknown or not request.strategies:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Choose at least one known swing strategy.")
-    await _queue(session, "backtest", request.model_dump(), user, "swing.backtest_queued")
+    try:
+        await swing_tools.enqueue_backtest(session, user.id, request.model_dump())
+    except swing_tools.SwingToolError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    session.add(AuditLog(user_id=user.id, event_type="swing.backtest_queued", metadata_json=request.model_dump()))
+    await session.commit()
     return await _jobs_view(session, settings)
 
 
