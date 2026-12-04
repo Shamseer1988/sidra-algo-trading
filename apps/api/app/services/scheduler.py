@@ -46,6 +46,17 @@ async def _persist_audit(event_type: str, metadata: dict) -> None:
         logger.exception("scheduler.audit_write_failed")
 
 
+async def _active_account_label() -> str:
+    """Which Upstox account the alert is about: "Account 1" or "Account 2" (Settings > Connections)."""
+    from app.services import upstox_accounts
+
+    try:
+        return upstox_accounts.LABELS[await upstox_accounts.active_account()]
+    except Exception:  # noqa: BLE001 - an alert must still go out
+        logger.warning("scheduler.active_account_unreadable")
+        return "UNKNOWN (active account record unreadable)"
+
+
 async def send_auto_auth_telegram_alert(
     settings: Settings,
     trigger: str,
@@ -70,6 +81,7 @@ async def send_auto_auth_telegram_alert(
 
         mobile = settings.upstox_mobile_number
         masked_mobile = f"{mobile[:3]}****{mobile[-3:]}" if mobile and len(mobile) >= 6 else "N/A"
+        account_label = await _active_account_label()
 
         if success:
             exp_str = "Unknown"
@@ -86,7 +98,8 @@ async def send_auto_auth_telegram_alert(
                 f"⚙️ <b>Trigger:</b> {trigger}\n"
                 f"⏰ <b>Renewed At:</b> {now_ist} IST\n"
                 f"📅 <b>Token Expires:</b> {exp_str} IST\n"
-                f"📱 <b>Account:</b> {masked_mobile}\n"
+                f"🏦 <b>Upstox account:</b> {account_label}\n"
+                f"📱 <b>Mobile:</b> {masked_mobile}\n"
                 "🔐 <b>Auth:</b> TOTP + 2FA PIN (Automated)\n\n"
                 "🟢 <i>Market scanner feed is ready for the session.</i>"
             )
@@ -96,7 +109,8 @@ async def send_auto_auth_telegram_alert(
                 "❌ <b>Status:</b> Failed\n"
                 f"⚙️ <b>Trigger:</b> {trigger}\n"
                 f"⏰ <b>Attempted At:</b> {now_ist} IST\n"
-                f"📱 <b>Account:</b> {masked_mobile}\n"
+                f"🏦 <b>Upstox account:</b> {account_label}\n"
+                f"📱 <b>Mobile:</b> {masked_mobile}\n"
                 f"⚠️ <b>Error:</b> <code>{error or 'Unknown error'}</code>\n\n"
                 "👉 <i>Please renew access manually from the Settings panel.</i>"
             )

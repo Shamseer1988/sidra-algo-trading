@@ -264,3 +264,26 @@ async def test_saving_account_2_does_not_touch_account_1_or_switch():
     assert await upstox_accounts.active_account() == PRIMARY
     assert (await effective_settings(settings)).upstox_api_key == "env-api-key-111"
     assert await credential_store.load_saved(settings, CREDENTIAL_ROWS[PRIMARY]) == {}
+
+
+async def test_the_renewal_alert_names_the_active_account(monkeypatch):
+    """The Telegram renewal alert says which account logged in, not only a masked mobile."""
+    from app.services import scheduler, telegram
+
+    sent: list[str] = []
+
+    class Recorder:
+        def __init__(self, _settings):
+            pass
+
+        async def send_message(self, text, parse_mode=None):  # noqa: ANN001
+            sent.append(text)
+
+    monkeypatch.setattr(telegram, "TelegramNotificationService", Recorder)
+    settings = env(telegram_bot_token="111:token", telegram_chat_id="-100chat")
+    await scheduler.send_auto_auth_telegram_alert(settings, "Manual", True, datetime.now(UTC))
+    await switch(settings, SECOND)
+    await scheduler.send_auto_auth_telegram_alert(settings, "Manual", False, error="boom")
+    assert "Upstox account:</b> Account 1" in sent[0]
+    assert "Upstox account:</b> Account 2" in sent[1]
+    assert "Mobile:</b> 900****001" in sent[0]
