@@ -958,7 +958,9 @@ class FyersAdapter:
 
         if not order_ids:
             return BrokerSubmission(status=UNKNOWN, detail="Broker accepted without returning an order id.")
-        return BrokerSubmission(status=ACCEPTED, broker_order_ids=order_ids, detail=f"Accepted as {', '.join(order_ids)}")
+        return BrokerSubmission(
+            status=ACCEPTED, broker_order_ids=order_ids, detail=f"Accepted as {', '.join(order_ids)}"
+        )
 
     async def cancel(self, broker_order_id: str) -> tuple[bool, str]:
         from app.services.fyers_orders import FyersError
@@ -1071,9 +1073,7 @@ class FyersAdapter:
                 BrokerPositionRecord(
                     symbol=str(raw.get("symbol") or "unknown"),
                     net_quantity=_decimal_or_none(raw.get("netQty")),
-                    day_pnl=_combined_pnl(
-                        raw, total_keys=("pl",), parts=("realized_profit", "unrealized_profit")
-                    ),
+                    day_pnl=_combined_pnl(raw, total_keys=("pl",), parts=("realized_profit", "unrealized_profit")),
                     realised=_decimal_or_none(raw.get("realized_profit")),
                     unrealised=_decimal_or_none(raw.get("unrealized_profit")),
                     average_price=_decimal_or_none(raw.get("netAvg") or raw.get("avgPrice")),
