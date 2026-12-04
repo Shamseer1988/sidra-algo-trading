@@ -117,7 +117,7 @@ async def backfill_daily_range(
     from_date: date,
     to_date: date,
     *,
-    access_token: str,
+    access_token: str | None,
     client: httpx.AsyncClient | None = None,
     pause_seconds: float = REQUEST_PAUSE_SECONDS,
 ) -> RangeBackfillReport:
@@ -127,7 +127,11 @@ async def backfill_daily_range(
     the job stores only what is missing, which is the recovery.
     """
     report = RangeBackfillReport(from_date=from_date, to_date=to_date)
-    headers = {"Accept": "application/json", "Authorization": f"Bearer {access_token}"}
+    # The historical-candle endpoint is public. The swing worker still sends its
+    # token; the research VM has none, and sends no Authorization header at all.
+    headers = {"Accept": "application/json"}
+    if access_token:
+        headers["Authorization"] = f"Bearer {access_token}"
     own_client = client is None
     http = client or httpx.AsyncClient(timeout=30.0, headers=headers)
     try:

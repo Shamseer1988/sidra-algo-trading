@@ -471,7 +471,7 @@ export type ConnectionsView = {
 };
 export type DiagnosticReport = { name: string; title: string; help: string; options: string[]; when: string };
 export type DiagnosticRun = { name: string; command: string; exit_code: number; output: string; started_at: string; seconds: number; truncated: boolean };
-export type SwingJob = { id: string; status: "running" | "done" | "failed"; started_at: string; finished_at: string | null; detail: string };
+export type SwingJob = { id: string; status: "queued" | "running" | "done" | "failed"; started_at: string; finished_at: string | null; detail: string };
 export type SwingJobs = { market_hours: boolean; jobs: Partial<Record<"backfill" | "backtest", SwingJob>> };
 export type SwingMetrics = { trades: number; wins: number; win_rate: number; net_pnl: number; charges: number; per_trade: number; average_r: number; profit_factor: number | null; max_drawdown: number; average_holding_days: number };
 export type SwingBacktestRun = {

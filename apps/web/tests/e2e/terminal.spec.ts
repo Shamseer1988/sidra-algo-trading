@@ -3194,14 +3194,14 @@ test.describe("Swing backtest and data", () => {
     expect(calls[0].body).toEqual({ years: 2, strategies: ["swing-trend-pullback-v1"] });
   });
 
-  test("heavy jobs are locked during market hours", async ({ page }) => {
+  test("during market hours heavy jobs can be queued, and the screen says when they run", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await mockDesks(page, { intraday: true, swing: true });
     await mockSwing(page);
     await mockSwingTools(page, { marketHours: true });
     await page.goto("/");
     await go(page, "Swing (paper)", "Data & events");
-    await expect(page.getByRole("button", { name: "Fetch daily candles (2 years)" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Fetch daily candles (2 years)" })).toBeEnabled();
     await expect(page.getByTestId("market-hours-note")).toBeVisible();
   });
 

@@ -454,5 +454,11 @@ def _register_experiment_handlers() -> None:
     HANDLERS[research_experiments.SELECTION_JOB] = research_experiments.selection_job
     HANDLERS[research_experiments.HOLDOUT_JOB] = research_experiments.holdout_job
 
+    from app.services import swing_tools
+
+    # The Swing screen's heavy jobs: run here, on the research VM, never in the API.
+    HANDLERS[swing_tools.BACKFILL_JOB] = swing_tools.backfill_job
+    HANDLERS[swing_tools.BACKTEST_JOB] = swing_tools.backtest_job
+
 
 _register_experiment_handlers()
