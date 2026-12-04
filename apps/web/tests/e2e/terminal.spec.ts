@@ -3174,7 +3174,7 @@ test.describe("Connections", () => {
     await expect(page.getByTestId("broker-roles")).toContainText("Paper only");
     await page.getByTestId("broker-fyers").click();
     const fyers = page.getByTestId("connection-fyers");
-    await expect(fyers).toContainText("Orders through Fyers: not enabled yet");
+    await expect(fyers).toContainText("Orders through Fyers: only when it is the live broker");
     await page.getByTestId("guide-fyers").locator("summary").click();
     await expect(page.getByTestId("guide-fyers")).toContainText("static IP");
     await fyers.getByLabel("App ID").fill("XB12345-100");
@@ -3276,8 +3276,8 @@ test.describe("Swing trading settings", () => {
     await mockConnections(page);
     await page.goto("/");
     await go(page, "Settings", "Connections");
-    await expect(page.getByTestId("broker-fyers")).toContainText("orders not yet");
-    await expect(page.getByTestId("broker-firstock")).toContainText("orders not yet");
+    await expect(page.getByTestId("broker-fyers")).toContainText("untested live");
+    await expect(page.getByTestId("broker-firstock")).toContainText("untested live");
     await expect(page.getByTestId("connection-upstox")).toHaveCount(0);
     await shot(page, "connections-cards");
     await page.getByTestId("broker-upstox").click();
@@ -3285,7 +3285,7 @@ test.describe("Swing trading settings", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("upstox-modal")).toHaveCount(0);
     await page.getByTestId("broker-firstock").click();
-    await expect(page.getByTestId("firstock-modal")).toContainText("Orders through Firstock: not enabled yet");
+    await expect(page.getByTestId("firstock-modal")).toContainText("Orders through Firstock: only when it is the live broker");
   });
 });
 

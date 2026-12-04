@@ -67,7 +67,7 @@ export type LiveReadiness = { status: string; overall_ready: boolean; live_execu
 export type LiveReadinessHistory = { id: string; status: string; overall_ready: boolean; checked_at: string; checked_by_user_id: string | null };
 export type MarketCandle = { opened_at: string; closed_at: string; open: number; high: number; low: number; close: number; volume: number };
 export type ExecutionApprovalMode = "DISABLED" | "TELEGRAM_APPROVAL" | "AUTOMATIC";
-export type LiveBroker = "NONE" | "UPSTOX" | "FIRSTOCK";
+export type LiveBroker = "NONE" | "UPSTOX" | "FIRSTOCK" | "FYERS";
 export type SettingSpec = {
   key: string;
   group: string;

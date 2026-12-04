@@ -242,13 +242,14 @@ async def test_the_view_lists_who_does_what():
     assert jobs["Market data (scanner feed)"].startswith("Upstox")
 
 
-def test_no_order_path_reads_fyers_or_firstock_screen_credentials():
-    from app.services import live_execution_gateway, upstox_orders
+def test_login_code_cannot_place_and_upstox_orders_ignore_other_brokers():
+    # Phase 3 lets the live gateway read Fyers/Firstock screen credentials on
+    # purpose. What must stay true: the login module cannot place, and the
+    # Upstox order client never reaches for another broker's credentials.
+    from app.services import upstox_orders
 
-    for module in (live_execution_gateway, upstox_orders):
-        source = inspect.getsource(module)
-        assert "fyers_auth" not in source
-        assert "FIRSTOCK_APP" not in source
+    source = inspect.getsource(upstox_orders)
+    assert "fyers_auth" not in source and "FIRSTOCK_APP" not in source
     assert "place" not in "".join(name for name in dir(fyers_auth) if not name.startswith("_"))
     assert credential_store.FYERS_APP != fyers_auth.ACCESS_ROW
 

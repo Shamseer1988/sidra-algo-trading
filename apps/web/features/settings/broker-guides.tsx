@@ -51,7 +51,7 @@ export const BROKER_GUIDES: Record<"upstox" | "fyers" | "firstock", Guide> = {
       "Daily: at 8:25 AM the access token is renewed from the refresh token and your PIN, with no browser. Telegram reports it.",
       "Every 15 days the refresh token runs out: press Log in to Fyers once by hand. Telegram warns two days before.",
       "Fyers' common static IP for family members needs a declaration on their support portal.",
-      "Login only for now: no order is sent through Fyers until its order adapter is built, tested and approved.",
+      "Orders go through Fyers only when Live broker (Settings > Trading) is FYERS. The adapter follows Fyers' v3 docs but has not placed a real order yet: run a 1-share test before relying on it.",
     ],
     links: [
       { label: "Fyers API authentication flow", href: "https://fyers.in/api-docs/v3/api/authentication/individual-app/authentication-flow/" },
@@ -70,7 +70,7 @@ export const BROKER_GUIDES: Record<"upstox" | "fyers" | "firstock", Guide> = {
     ],
     notes: [
       "Firstock has no daily browser login: each session is opened with the password and the TOTP code, so there is nothing to renew in the morning.",
-      "Login only for now: Firstock's order code exists from September 2026 but has never run live. No order goes through Firstock until it is re-tested and approved.",
+      "Orders go through Firstock only when Live broker (Settings > Trading) is FIRSTOCK. Its order code exists since September 2026 but has never run live: run a 1-share test before relying on it.",
     ],
     links: [{ label: "Firstock API: login", href: "https://firstock.in/api/docs/login" }],
   },

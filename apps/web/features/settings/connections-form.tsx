@@ -67,7 +67,7 @@ export function ConnectionsForm({ isAdmin, onMessage }: { isAdmin: boolean; onMe
             name="Fyers"
             monogram="FY"
             tone="violet"
-            tagline="Login and checks (orders not yet)"
+            tagline="Login, checks, orders (untested live)"
             onOpen={() => setOpen("fyers")}
             actionLabel="Configure Fyers"
             status={
@@ -83,7 +83,7 @@ export function ConnectionsForm({ isAdmin, onMessage }: { isAdmin: boolean; onMe
             name="Firstock"
             monogram="FS"
             tone="amber"
-            tagline="Login and checks (orders not yet)"
+            tagline="Login, checks, orders (untested live)"
             onOpen={() => setOpen("firstock")}
             actionLabel="Configure Firstock"
             status={<StatusChip ok={view.firstock.login_ready} yes="Login details set" no="Login details missing" />}
@@ -544,7 +544,7 @@ function SingleBrokerCard({
         ) : (
           <StatusChip ok={view.firstock.login_ready} yes="Login details complete" no="Login details incomplete" />
         )}
-        <span className="status-pill status-watch">Orders through {name}: not enabled yet</span>
+        <span className="status-pill status-watch">Orders through {name}: only when it is the live broker; not yet tested with a real order</span>
       </div>
 
       <BrokerGuide broker={broker} />

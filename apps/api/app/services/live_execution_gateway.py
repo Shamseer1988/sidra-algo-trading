@@ -29,10 +29,12 @@ from app.core.config import Settings
 from app.db.models import ApplicationSetting
 from app.services.broker_adapter import (
     BROKER_FIRSTOCK,
+    BROKER_FYERS,
     BROKER_UPSTOX,
     SUPPORTED_BROKERS,
     BrokerAdapter,
     FirstockAdapter,
+    FyersAdapter,
     UpstoxAdapter,
 )
 
@@ -83,10 +85,36 @@ async def _upstox_client(settings: Settings, *, submitting: bool):  # noqa: ANN2
     return factory(settings, broker_session)
 
 
+async def screen_settings(settings: Settings, broker: str) -> Settings:
+    """The Connections-screen credentials for Fyers or Firstock, layered over ``.env``.
+
+    Only these two brokers: their credentials are entered on the screen, and a
+    gateway that read ``.env`` alone would trade on whatever the file held while
+    the screen showed something else. Upstox keeps its own account handling.
+    """
+    from app.services import credential_store
+
+    provider = credential_store.FYERS_APP if broker == BROKER_FYERS else credential_store.FIRSTOCK_APP
+    return credential_store.apply(settings, provider, await credential_store.load_saved(settings, provider))
+
+
+async def _fyers_client(settings: Settings, *, submitting: bool):  # noqa: ANN202
+    from app.services.fyers_auth import load_access_token
+    from app.services.fyers_orders import FyersOrderClient, FyersReportClient, FyersSession
+
+    settings = await screen_settings(settings, BROKER_FYERS)
+    token = await load_access_token(settings)
+    if not token or not settings.fyers_app_id:
+        raise BrokerNotSelectedError("Fyers has no valid access token; log in to Fyers on the Connections screen.")
+    factory = FyersOrderClient if submitting else FyersReportClient
+    return factory(settings, FyersSession(app_id=settings.fyers_app_id, access_token=token))
+
+
 async def _firstock_client(settings: Settings, *, submitting: bool):  # noqa: ANN202
     from app.services.firstock.client import FirstockClient
     from app.services.firstock.orders import FirstockOrderClient, FirstockReportClient
 
+    settings = await screen_settings(settings, BROKER_FIRSTOCK)
     if not settings.firstock_is_configured:
         raise BrokerNotSelectedError("Firstock credentials are not configured")
     broker_session = await FirstockClient(settings).login()
@@ -106,6 +134,8 @@ async def _adapter(
         return UpstoxAdapter(await _upstox_client(settings, submitting=submitting))
     if name == BROKER_FIRSTOCK:
         return FirstockAdapter(await _firstock_client(settings, submitting=submitting), session)
+    if name == BROKER_FYERS:
+        return FyersAdapter(await _fyers_client(settings, submitting=submitting), session)
     # Unreachable while SUPPORTED_BROKERS and this branch agree. Kept so that
     # adding a broker to the set without adding it here refuses rather than
     # falling through to whichever adapter happened to be last.

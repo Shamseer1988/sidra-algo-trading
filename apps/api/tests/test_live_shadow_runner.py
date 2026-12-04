@@ -61,6 +61,14 @@ def patch_login(monkeypatch: pytest.MonkeyPatch, recorder: LoginRecorder) -> Non
     # actually selected.
     monkeypatch.setattr("app.services.firstock.client.FirstockClient", recorder)
 
+    # The runner now reads the Connections-screen credentials through the
+    # gateway; these tests use a stand-in settings object, so that layer passes
+    # it through unchanged.
+    async def _as_is(settings: object, _broker: str) -> object:
+        return settings
+
+    monkeypatch.setattr("app.services.live_execution_gateway.screen_settings", _as_is)
+
 
 def patch_broker(monkeypatch: pytest.MonkeyPatch, broker: str = "FIRSTOCK") -> None:
     """Stand in for the operator's selection in admin settings."""
