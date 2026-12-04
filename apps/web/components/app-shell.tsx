@@ -20,7 +20,6 @@ import { OmsWorkspace } from "../features/oms/oms-workspace";
 import { ShadowWorkspace } from "../features/shadow/shadow-workspace";
 import { LiveReadinessWorkspace } from "../features/live/live-readiness-workspace";
 import { RiskCenter } from "../features/risk/risk-center";
-import { BacktestingWorkspace } from "../features/backtesting/backtesting-workspace";
 import { ScannerPanel } from "../features/scanner/scanner-panel";
 import { UniverseWorkspace } from "../features/universe/universe-workspace";
 import { SecurityPanel, SettingsPanel } from "../features/settings/settings-panel";
@@ -204,9 +203,6 @@ export function AppShell() {
       break;
     case "research":
       content = <ResearchLab tab={showing ?? "overview"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
-      break;
-    case "backtesting":
-      content = <BacktestingWorkspace isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
       break;
     case "oms":
       content = <OmsWorkspace isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;

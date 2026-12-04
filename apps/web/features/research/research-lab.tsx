@@ -17,6 +17,7 @@ import {
   type ResearchWorkerStatus,
 } from "../../components/api";
 import { formatIstTimestamp, statusTone, titleCase } from "../../lib/formatting";
+import { BacktestingWorkspace } from "../backtesting/backtesting-workspace";
 
 /**
  * The Research Lab: datasets, pre-registered experiments, and the jobs that run them.
@@ -69,6 +70,7 @@ export function ResearchLab({ tab, isAdmin, onMessage }: Props) {
   if (tab === "datasets") return <Datasets isAdmin={isAdmin} onMessage={onMessage} />;
   if (tab === "jobs") return <Jobs isAdmin={isAdmin} onMessage={onMessage} />;
   if (tab === "experiments") return <Experiments isAdmin={isAdmin} onMessage={onMessage} />;
+  if (tab === "backtesting") return <BacktestingWorkspace isAdmin={isAdmin} onMessage={onMessage} />;
   return <Overview onMessage={onMessage} />;
 }
 
@@ -236,7 +238,15 @@ function Overview({ onMessage }: { onMessage: (message: string) => void }) {
   );
 }
 
+function codeLine(worker: ResearchWorkerStatus): { text: string; tone: string } {
+  const short = (commit: string | null | undefined) => (commit && commit !== "unknown" ? commit.slice(0, 7) : "unknown");
+  if (worker.same_code === true) return { text: `Same code as the NAS (${short(worker.api_commit)}).`, tone: "text-emerald-300" };
+  if (worker.same_code === false) return { text: `Different code: worker ${short(worker.worker_commit)}, NAS ${short(worker.api_commit)}. Fine when only the API or web changed; rebuild the worker when research code changed.`, tone: "text-amber-300" };
+  return { text: `Worker version not reported yet; NAS ${short(worker.api_commit)}.`, tone: "text-slate-500" };
+}
+
 function WorkerCard({ worker }: { worker: ResearchWorkerStatus | null }) {
+  const code = worker ? codeLine(worker) : null;
   return (
     <article className="panel p-5">
       <div className="flex items-center justify-between gap-3">
@@ -244,6 +254,7 @@ function WorkerCard({ worker }: { worker: ResearchWorkerStatus | null }) {
         <span className={`status-pill ${statusTone(worker?.status ?? "unknown")}`}>{titleCase(worker?.status ?? "unknown")}</span>
       </div>
       <p className="mt-3 text-sm text-slate-400">{worker ? `${worker.window_detail} Queued ${worker.queued}, running ${worker.running}.` : "Status unavailable."}</p>
+      {code && <p className={`mt-2 text-xs ${code.tone}`} data-testid="worker-code">{code.text}</p>}
     </article>
   );
 }
