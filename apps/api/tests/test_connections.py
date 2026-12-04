@@ -143,7 +143,7 @@ async def test_the_audit_names_changed_fields_never_values():
                 .order_by(AuditLog.created_at.desc())
             )
         ).first()
-    assert entry.metadata_json == {"changed": ["pin"], "reason": "new phone"}
+    assert entry.metadata_json == {"account": "1", "changed": ["pin"], "reason": "new phone"}
 
 
 @pytest.mark.parametrize(

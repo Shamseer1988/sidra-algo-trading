@@ -11,11 +11,24 @@ from app.db.models import BrokerCredential
 from app.db.session import SessionLocal
 
 UPSTOX_TOKEN_URL = "https://api.upstox.com/v2/login/authorization/token"
+# Account 1's token row. The row actually read or written is the active
+# account's (``upstox_accounts.TOKEN_ROWS``); this name stays for account 1.
 PROVIDER = "UPSTOX"
 
 
 class UpstoxOAuthError(RuntimeError):
     pass
+
+
+async def _active() -> tuple[str, str]:
+    """(active account, its token row). Raises rather than guess an account."""
+    from app.services import upstox_accounts
+
+    try:
+        account = await upstox_accounts.active_account()
+    except upstox_accounts.UpstoxAccountError as exc:
+        raise UpstoxOAuthError(str(exc)) from exc
+    return account, upstox_accounts.TOKEN_ROWS[account]
 
 
 def _fernet(settings: Settings) -> Fernet:
@@ -61,12 +74,13 @@ async def exchange_authorization_code(settings: Settings, code: str) -> str:
 async def store_access_token(settings: Settings, token: str, updated_by_user_id) -> datetime:
     expires_at = next_upstox_expiry()
     encrypted = _fernet(settings).encrypt(token.encode("utf-8")).decode("utf-8")
+    _, row = await _active()
     async with SessionLocal() as session:
-        stored = await session.get(BrokerCredential, PROVIDER)
+        stored = await session.get(BrokerCredential, row)
         if stored is None:
             session.add(
                 BrokerCredential(
-                    provider=PROVIDER,
+                    provider=row,
                     encrypted_access_token=encrypted,
                     expires_at=expires_at,
                     updated_by_user_id=updated_by_user_id,
@@ -81,12 +95,20 @@ async def store_access_token(settings: Settings, token: str, updated_by_user_id)
 
 
 async def load_access_token(settings: Settings) -> str | None:
+    """The active account's token for today, or None.
+
+    ``.env``'s static ``UPSTOX_ACCESS_TOKEN`` belongs to account 1 and is never
+    returned while account 2 is active.
+    """
+    from app.services.upstox_accounts import PRIMARY
+
+    account, row = await _active()
     if settings.upstox_token_encryption_key:
         async with SessionLocal() as session:
-            stored = await session.get(BrokerCredential, PROVIDER)
+            stored = await session.get(BrokerCredential, row)
         if stored and stored.expires_at > datetime.now(UTC):
             try:
                 return _fernet(settings).decrypt(stored.encrypted_access_token.encode("utf-8")).decode("utf-8")
             except (InvalidToken, UnicodeDecodeError):
                 raise UpstoxOAuthError("Stored Upstox credential cannot be decrypted") from None
-    return settings.upstox_access_token
+    return settings.upstox_access_token if account == PRIMARY else None

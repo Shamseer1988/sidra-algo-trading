@@ -184,6 +184,19 @@ async def main() -> int:
         heading("0. Trading desks and strategy modes")
         print(f"  intraday desk              : {'ON' if controls.intraday_desk_enabled else 'OFF'}")
         print(f"  swing desk (paper only)    : {'ON' if controls.swing_desk_enabled else 'OFF'}")
+        # Which Upstox account logs in and trades (Settings > Connections).
+        from app.services import upstox_accounts
+
+        try:
+            account_state = await upstox_accounts.load_state()
+        except upstox_accounts.UpstoxAccountError as exc:
+            print(f"  upstox account (active)    : UNREADABLE -- {exc}")
+        else:
+            since = account_state.switched_at
+            when = (
+                f"  since {since.astimezone(MARKET_TIMEZONE):%d %b %Y %I:%M %p} IST" if since else "  (never switched)"
+            )
+            print(f"  upstox account (active)    : {upstox_accounts.LABELS[account_state.active]}{when}")
         for item in stored:
             configuration = StrategyConfiguration.model_validate(item)
             mode = "OFF" if not configuration.enabled else ("LIVE" if configuration.live_orders else "PAPER")

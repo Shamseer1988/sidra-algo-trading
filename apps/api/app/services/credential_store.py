@@ -86,7 +86,16 @@ UPSTOX_FIELDS: tuple[FieldSpec, ...] = (
         "Log in to Upstox by itself at 8:30 AM on trading days, so live trading has a fresh token.",
     ),
 )
-FIELDS = {UPSTOX_APP: UPSTOX_FIELDS}
+# The second Upstox account (``upstox_accounts``). Same fields, but isolated:
+# nothing falls back to ``.env`` except the redirect URL, which names this
+# server rather than a person.
+UPSTOX_APP_2 = "UPSTOX_APP_2"
+SHARED_WITH_ENV = frozenset({"redirect_uri"})
+FIELDS = {UPSTOX_APP: UPSTOX_FIELDS, UPSTOX_APP_2: UPSTOX_FIELDS}
+
+
+def _isolated(provider: str) -> bool:
+    return provider == UPSTOX_APP_2
 
 
 class CredentialError(RuntimeError):
@@ -196,22 +205,57 @@ async def save(
 
 
 def apply(settings: Settings, provider: str, saved: dict[str, Any]) -> Settings:
+    if _isolated(provider):
+        # Every person-specific field is account 2's own or empty -- never
+        # account 1's from .env -- and so is the static .env token.
+        update: dict[str, Any] = {"upstox_access_token": None}
+        for spec in FIELDS[provider]:
+            if spec.name in saved:
+                update[spec.setting] = saved[spec.name]
+            elif spec.name not in SHARED_WITH_ENV:
+                update[spec.setting] = False if spec.kind == "boolean" else None
+        return settings.model_copy(update=update)
     update = {spec.setting: saved[spec.name] for spec in FIELDS[provider] if spec.name in saved}
     return settings.model_copy(update=update) if update else settings
+
+
+def without_upstox(settings: Settings) -> Settings:
+    """``settings`` with no Upstox login at all: what a reader gets when it cannot tell which account is active."""
+    update: dict[str, Any] = {"upstox_access_token": None}
+    for spec in UPSTOX_FIELDS:
+        if spec.name not in SHARED_WITH_ENV:
+            update[spec.setting] = False if spec.kind == "boolean" else None
+    return settings.model_copy(update=update)
 
 
 async def effective_settings(settings: Settings) -> Settings:
     """``settings`` with every credential saved on the Connections screen layered over ``.env``.
 
-    Never raises: a database that cannot be read leaves ``.env`` in charge,
-    which is what the system ran on before the screen existed.
+    Never raises. A database that cannot be read leaves ``.env`` in charge for
+    account 1, which is what the system ran on before the screen existed.
+
+    The Upstox credentials are the *active* account's (``upstox_accounts``).
+    When the active account cannot be read, no Upstox login is returned at
+    all: falling back to ``.env`` then could log account 1 in while account 2
+    is the one meant to trade.
     """
+    from app.services import upstox_accounts
     from app.services.telegram_config import configured_settings
 
     try:
-        settings = apply(settings, UPSTOX_APP, await load_saved(settings, UPSTOX_APP))
-    except Exception:  # noqa: BLE001 - fall back to .env, never stop a login or an alert
-        logger.warning("credentials.load_failed", provider=UPSTOX_APP)
+        account = await upstox_accounts.active_account()
+    except Exception:  # noqa: BLE001 - fail closed for Upstox, keep Telegram working
+        logger.warning("credentials.active_account_unreadable")
+        settings = without_upstox(settings)
+    else:
+        provider = upstox_accounts.CREDENTIAL_ROWS[account]
+        try:
+            settings = apply(settings, provider, await load_saved(settings, provider))
+        except Exception:  # noqa: BLE001
+            logger.warning("credentials.load_failed", provider=provider)
+            # Account 1 falls back to .env, as it always did; account 2 has no fallback.
+            if provider != UPSTOX_APP:
+                settings = without_upstox(settings)
     try:
         settings = await configured_settings(settings)
     except Exception:  # noqa: BLE001
@@ -238,6 +282,8 @@ def describe(settings: Settings, provider: str, saved: dict[str, Any]) -> list[d
     rows = []
     for spec in FIELDS[provider]:
         env_value = getattr(settings, spec.setting)
+        if _isolated(provider) and spec.name not in SHARED_WITH_ENV:
+            env_value = False if spec.kind == "boolean" else None
         if spec.name in saved:
             source, value = "screen", saved[spec.name]
         elif env_value not in (None, "", False):
