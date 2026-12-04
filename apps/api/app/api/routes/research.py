@@ -26,6 +26,7 @@ from app.db.models import (
     UserRole,
 )
 from app.services import research_dataset_jobs, research_experiments, research_jobs, research_studies
+from app.services.build_info import build_commit
 from app.services.research_worker_status import WORKER_HEARTBEAT_KEY, parse_heartbeat
 from app.services.trading_calendar import TradingCalendar
 
@@ -68,6 +69,17 @@ class ResearchWorkerStatus(BaseModel):
     window_detail: str
     queued: int
     running: int
+    # Commits: the research worker image (None until a worker reports one) and this API.
+    worker_commit: str | None = None
+    api_commit: str = "unknown"
+    same_code: bool | None = None
+
+
+def _same_code(worker_commit: str | None, api_commit: str) -> bool | None:
+    """Whether the worker runs this API's commit; None when either side cannot say."""
+    if not worker_commit or api_commit == "unknown" or worker_commit == "unknown":
+        return None
+    return worker_commit.startswith(api_commit) or api_commit.startswith(worker_commit)
 
 
 def _job(row: ResearchJob) -> ResearchJobResponse:
@@ -158,6 +170,9 @@ async def worker_status(_: CurrentUser, session: DbSession, settings: AppSetting
         window_detail=gate.reason,
         queued=counts[research_jobs.QUEUED],
         running=counts[research_jobs.RUNNING],
+        worker_commit=seen.commit,
+        api_commit=build_commit(),
+        same_code=_same_code(seen.commit, build_commit()),
     )
 
 

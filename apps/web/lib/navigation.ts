@@ -9,7 +9,6 @@ import {
   Ghost,
   Landmark,
   Layers,
-  LineChart,
   PieChart,
   RadioTower,
   ScrollText,
@@ -58,7 +57,6 @@ export type WorkspaceId =
   | "portfolio"
   | "research"
   // Admin & diagnostics
-  | "backtesting"
   | "oms"
   | "shadow"
   | "liveGates"
@@ -96,18 +94,16 @@ export const navigationSections: NavigationSection[] = [
     items: [{ id: "research", label: "Research Lab", icon: FlaskConical }],
   },
   {
-    label: "Swing desk",
-    items: [{ id: "swing", label: "Swing (paper)", icon: Layers, desk: "swing" }],
-  },
-  {
-    label: "Portfolio desk",
-    items: [{ id: "portfolio", label: "Portfolio (paper)", icon: PieChart }],
+    label: "Desks",
+    items: [
+      { id: "swing", label: "Swing desk", icon: Layers, desk: "swing" },
+      { id: "portfolio", label: "Monthly portfolio", icon: PieChart },
+    ],
   },
   {
     label: "Admin & diagnostics",
     collapsible: true,
     items: [
-      { id: "backtesting", label: "Backtesting", icon: LineChart },
       { id: "oms", label: "OMS", icon: ClipboardList },
       { id: "shadow", label: "Shadow comparison", icon: Ghost },
       { id: "liveGates", label: "Live readiness", icon: ShieldAlert },
@@ -129,10 +125,9 @@ export const workspaceMeta: Record<WorkspaceId, { eyebrow: string; title: string
   reports: { eyebrow: "What the record adds up to", title: "Reports" },
   risk: { eyebrow: "Safety controls", title: "Risk" },
   settings: { eyebrow: "Configuration", title: "Settings" },
-  swing: { eyebrow: "Paper only — no real orders", title: "Swing desk" },
-  portfolio: { eyebrow: "Monthly rules-based portfolio — paper only, not advice", title: "Portfolio desk" },
+  swing: { eyebrow: "Daily trades held 3-12 days — paper only, no real orders", title: "Swing desk" },
+  portfolio: { eyebrow: "Monthly rules-based portfolio vs NIFTY — paper books and a separate Live tab; not advice", title: "Monthly portfolio" },
   research: { eyebrow: "Evidence before money", title: "Research Lab" },
-  backtesting: { eyebrow: "Research", title: "Backtesting" },
   oms: { eyebrow: "Execution lifecycle", title: "OMS operations" },
   shadow: { eyebrow: "Zero-submission comparison", title: "Shadow comparison" },
   liveGates: { eyebrow: "Pre-live checklist", title: "Live readiness" },
@@ -189,6 +184,7 @@ export const workspaceTabs: Partial<Record<WorkspaceId, WorkspaceTab[]>> = {
     { id: "overview", label: "Overview" },
     { id: "studies", label: "Studies" },
     { id: "experiments", label: "Experiments" },
+    { id: "backtesting", label: "Backtesting" },
     { id: "datasets", label: "Datasets" },
     { id: "jobs", label: "Jobs" },
   ],

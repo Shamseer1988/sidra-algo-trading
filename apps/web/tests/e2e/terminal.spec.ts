@@ -1080,7 +1080,6 @@ const MOCK_HISTORY_TRADE_DETAIL = {
  * those terms rather than clicking a label and hoping it is still top-level.
  */
 const ADMIN_WORKSPACES = new Set([
-  "Backtesting",
   "OMS",
   "Shadow comparison",
   "Live readiness",
@@ -1623,7 +1622,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/");
 
-    await go(page, "Backtesting");
+    await go(page, "Research Lab", "Backtesting");
     await expect(page.getByRole("heading", { name: "Backtesting lab", exact: true })).toBeVisible();
     await expect(page.getByText("Historical replay uses only completed candles")).toBeVisible();
     await expect(page.getByText("₹1,250").first()).toBeVisible();
@@ -2782,7 +2781,7 @@ test.describe("Swing desk (paper)", () => {
     await setupMockRoutes(page, "ADMIN");
     await mockDesks(page, { intraday: true, swing: false });
     await page.goto("/");
-    await expect(page.getByRole("button", { name: "Swing (paper)", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Swing desk", exact: true })).toHaveCount(0);
   });
 
   test("shows the paper portfolio, plan and history, marked paper only", async ({ page }) => {
@@ -2790,7 +2789,7 @@ test.describe("Swing desk (paper)", () => {
     await mockDesks(page, { intraday: true, swing: true });
     await mockSwing(page);
     await page.goto("/");
-    await page.getByRole("button", { name: "Swing (paper)", exact: true }).click();
+    await page.getByRole("button", { name: "Swing desk", exact: true }).click();
 
     const screen = page.getByTestId("swing-workspace");
     await expect(screen).toContainText("Paper only.");
@@ -3343,7 +3342,7 @@ test.describe("Swing backtest and data", () => {
     await mockSwing(page);
     const calls = await mockSwingTools(page);
     await page.goto("/");
-    await go(page, "Swing (paper)", "Backtest");
+    await go(page, "Swing desk", "Backtest");
     await expect(page.getByTestId("metrics-OUT-OF-SAMPLE")).toContainText("−₹33");
     await shot(page, "u4-backtest");
     await page.getByLabel("Base Breakout").uncheck();
@@ -3358,10 +3357,10 @@ test.describe("Swing backtest and data", () => {
     await mockSwing(page);
     await mockSwingTools(page, { marketHours: true });
     await page.goto("/");
-    await go(page, "Swing (paper)", "Data & events");
+    await go(page, "Swing desk", "Data & events");
     await expect(page.getByRole("button", { name: "Fetch daily candles (2 years)" })).toBeDisabled();
     await expect(page.getByTestId("market-hours-note")).toBeVisible();
-    await go(page, "Swing (paper)", "Backtest");
+    await go(page, "Swing desk", "Backtest");
     await expect(page.getByRole("button", { name: "Run backtest" })).toBeEnabled();
     await expect(page.getByTestId("research-window-note")).toBeVisible();
   });
@@ -3372,7 +3371,7 @@ test.describe("Swing backtest and data", () => {
     await mockSwing(page);
     const calls = await mockSwingTools(page);
     await page.goto("/");
-    await go(page, "Swing (paper)", "Data & events");
+    await go(page, "Swing desk", "Data & events");
     await page.getByRole("button", { name: "Check data" }).click();
     await expect(page.getByTestId("swing-coverage")).toContainText("VAML");
     await page.getByTestId("suspect-SIEMENS").getByRole("button", { name: "Review" }).click();
@@ -3901,7 +3900,7 @@ const RESEARCH_EXPERIMENT = {
 
 async function mockResearch(page: Page, holdoutBodies: unknown[]) {
   await page.route("**/api/v1/research/worker", (route: Route) =>
-    route.fulfill({ json: { status: "healthy", detail: "research worker is running.", last_seen: null, research_window_open: true, window_detail: "Outside market hours.", queued: 0, running: 0 } }),
+    route.fulfill({ json: { status: "healthy", detail: "research worker is running.", last_seen: null, research_window_open: true, window_detail: "Outside market hours.", queued: 0, running: 0, worker_commit: "3bfba5c013e0", api_commit: "3bfba5c013e0aa", same_code: true } }),
   );
   await page.route("**/api/v1/research/datasets", (route: Route) =>
     route.fulfill({ json: [{ id: "ds-1", name: "nifty200-1m-2022", status: "COMPLETE", timeframe: "1minute", source: "upstox-public-v3", price_adjustment: "ADJUSTED_BY_PROVIDER", start_date: "2022-01-01", end_date: "2026-11-26", instrument_count: 201, row_count: 90000000, content_sha256: "a".repeat(64), sessions: 1215, complete_instrument_sessions: 240000, instrument_sessions: 244215, created_at: "2026-11-28T00:00:00Z", finalized_at: "2026-11-28T02:00:00Z" }] }),
@@ -3947,6 +3946,7 @@ test.describe("Research Lab", () => {
     await page.goto("/");
     await page.getByRole("button", { name: "Research Lab", exact: true }).click();
     await expect(page.getByText("How an experiment decides")).toBeVisible();
+    await expect(page.getByTestId("worker-code")).toHaveText("Same code as the NAS (3bfba5c).");
 
     await page.getByRole("tab", { name: "Datasets", exact: true }).click();
     await expect(page.getByText("nifty200-1m-2022")).toBeVisible();
@@ -4081,7 +4081,7 @@ test.describe("Backtesting queue", () => {
       });
     }
     await page.goto("/");
-    await go(page, "Backtesting");
+    await go(page, "Research Lab", "Backtesting");
 
     await expect(page.getByTestId("backtest-job-job-a")).toContainText("Waiting for the research worker");
     await page.getByLabel("Backtest instruments").fill("NSE_EQ|INE002A01018");
@@ -4097,5 +4097,19 @@ test.describe("Backtesting queue", () => {
     await expect.poll(() => queued.length).toBe(2);
     expect(queued[1].path).toContain("/backtests/sweeps/queue");
     await expect(page.getByTestId("backtest-job-job-a")).toContainText("No stored candles for that range.");
+  });
+});
+
+test.describe("Menu after the 4 Dec tidy", () => {
+  test("desks are named for what they do and Backtesting lives in the Research Lab", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: true, swing: true });
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "Swing desk", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Monthly portfolio", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Admin & diagnostics" }).click();
+    await expect(page.getByRole("button", { name: "Backtesting", exact: true })).toHaveCount(0);
+    await go(page, "Research Lab", "Backtesting");
+    await expect(page.getByRole("heading", { name: "Backtesting lab", exact: true })).toBeVisible();
   });
 });

@@ -65,6 +65,7 @@ FORBIDDEN_ENVIRONMENT = (
     "TELEGRAM_CONFIG_ENCRYPTION_KEY",
 )
 
+from app.services.build_info import build_commit  # noqa: E402
 from app.services.research_worker_status import WORKER_HEARTBEAT_KEY  # noqa: E402
 
 POLL_SECONDS = 5.0
@@ -324,6 +325,7 @@ async def run(*, once: bool = False) -> None:
     logger = structlog.get_logger("research_worker")
     calendar = TradingCalendar.from_settings(settings)
     worker_id = f"research:{socket.gethostname()}:{os.getpid()}"
+    commit = build_commit()
     redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
     code_head = code_schema_head()
     logger.info("research_worker.started", worker_id=worker_id, schema=code_head)
@@ -345,7 +347,7 @@ async def run(*, once: bool = False) -> None:
                 reported = mismatch
             state = "schema" if mismatch else ("open" if gate.open else "closed")
             with contextlib.suppress(Exception):
-                await redis.set(WORKER_HEARTBEAT_KEY, f"{now.isoformat()}|{state}|{worker_id}", ex=120)
+                await redis.set(WORKER_HEARTBEAT_KEY, f"{now.isoformat()}|{state}|{worker_id}|{commit}", ex=120)
             if mismatch:
                 if once:
                     return
