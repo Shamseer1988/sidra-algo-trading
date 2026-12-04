@@ -4067,3 +4067,35 @@ test.describe("Research Lab dataset builds", () => {
     expect(builds[0]).toMatchObject({ name: "nifty200-5m-2022", universe: "nifty200", timeframe: "5minute", start: "2022-01-01" });
   });
 });
+
+test.describe("Backtesting queue", () => {
+  test("a backtest and a sweep queue at once and the screen follows the jobs", async ({ page }) => {
+    const queued: { path: string; body: unknown }[] = [];
+    let jobs: Record<string, unknown>[] = [{ id: "job-a", job_type: "backtest", status: "QUEUED", attempts: 0, max_attempts: 2, cancel_requested: false, result: null, failure_detail: null, worker_id: null, created_at: "2026-12-04T12:00:00Z", started_at: null, heartbeat_at: null, finished_at: null }];
+    await setupMockRoutes(page, "ADMIN");
+    await page.route("**/api/v1/research/jobs", (route: Route) => route.fulfill({ json: jobs }));
+    for (const path of ["**/api/v1/backtests/run/queue", "**/api/v1/backtests/sweeps/queue"]) {
+      await page.route(path, (route: Route) => {
+        queued.push({ path: route.request().url(), body: route.request().postDataJSON() });
+        return route.fulfill({ status: 202, json: { job_id: "job-b", job_type: path.includes("sweeps") ? "sweep" : "backtest", status: "QUEUED", research_window_open: true, detail: "Queued; the research worker starts it shortly." } });
+      });
+    }
+    await page.goto("/");
+    await go(page, "Backtesting");
+
+    await expect(page.getByTestId("backtest-job-job-a")).toContainText("Waiting for the research worker");
+    await page.getByLabel("Backtest instruments").fill("NSE_EQ|INE002A01018");
+    await page.getByTestId("run-backtest-btn").click();
+    await expect.poll(() => queued.length).toBe(1);
+    expect(queued[0].path).toContain("/backtests/run/queue");
+    await expect(page.getByTestId("run-backtest-btn")).toBeEnabled();
+
+    jobs = [{ ...jobs[0], status: "FAILED", failure_detail: "No stored candles for that range." }];
+    await page.getByRole("button", { name: "Refresh" }).first().click();
+    await page.getByPlaceholder("NSE_EQ|INE002A01018, NSE_EQ|INE467B01029").nth(1).fill("NSE_EQ|INE002A01018");
+    await page.getByRole("button", { name: "Run sweep" }).click();
+    await expect.poll(() => queued.length).toBe(2);
+    expect(queued[1].path).toContain("/backtests/sweeps/queue");
+    await expect(page.getByTestId("backtest-job-job-a")).toContainText("No stored candles for that range.");
+  });
+});
