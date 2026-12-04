@@ -193,9 +193,7 @@ async def save_upstox(
         )
     except credential_store.CredentialError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
-    await _audit(
-        user, "connections.upstox_updated", {"account": account, "changed": changed, "reason": request.reason}
-    )
+    await _audit(user, "connections.upstox_updated", {"account": account, "changed": changed, "reason": request.reason})
     return await _view(settings)
 
 

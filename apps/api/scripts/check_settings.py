@@ -193,7 +193,9 @@ async def main() -> int:
             print(f"  upstox account (active)    : UNREADABLE -- {exc}")
         else:
             since = account_state.switched_at
-            when = f"  since {since.astimezone(MARKET_TIMEZONE):%d %b %Y %I:%M %p} IST" if since else "  (never switched)"
+            when = (
+                f"  since {since.astimezone(MARKET_TIMEZONE):%d %b %Y %I:%M %p} IST" if since else "  (never switched)"
+            )
             print(f"  upstox account (active)    : {upstox_accounts.LABELS[account_state.active]}{when}")
         for item in stored:
             configuration = StrategyConfiguration.model_validate(item)
