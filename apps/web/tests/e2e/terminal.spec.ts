@@ -3874,3 +3874,38 @@ test("Market page shows today's advisory day type and why", async ({ page }) => 
   await expect(page.getByText("Advisory only · no trade reads this")).toBeVisible();
   await expect(page.getByText("NIFTY is below its opening range")).toBeVisible();
 });
+
+test.describe("Research Lab dataset builds", () => {
+  test("an admin queues a dataset build and resumes an unfinished one", async ({ page }) => {
+    const builds: unknown[] = [];
+    const resumes: string[] = [];
+    await setupMockRoutes(page, "ADMIN");
+    await mockResearch(page, []);
+    await page.route("**/api/v1/research/datasets", (route: Route) => {
+      if (route.request().method() === "POST") {
+        builds.push(route.request().postDataJSON());
+        return route.fulfill({ status: 202, json: { id: "job-9", job_type: "backfill", status: "QUEUED" } });
+      }
+      return route.fulfill({ json: [{ id: "ds-2", name: "nifty200-1m-2022", status: "BUILDING", timeframe: "1minute", source: "upstox-public-v3", price_adjustment: "ADJUSTED_BY_PROVIDER", start_date: "2022-01-01", end_date: "2026-11-26", instrument_count: 0, row_count: 0, content_sha256: null, sessions: 0, complete_instrument_sessions: 0, instrument_sessions: 0, created_at: "2026-11-27T19:23:53Z", finalized_at: null, build: { job_id: "job-1", status: "CANCELLED", files: 373, files_expected: 11799, stopped_early: null, failure_detail: "Cancelled while running", queued_at: "2026-11-27T19:23:49Z", finished_at: null } }] });
+    });
+    await page.route("**/api/v1/research/datasets/ds-2/resume", (route: Route) => {
+      resumes.push("ds-2");
+      return route.fulfill({ status: 202, json: { id: "job-10", job_type: "backfill", status: "QUEUED" } });
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Research Lab", exact: true }).click();
+    await page.getByRole("tab", { name: "Datasets", exact: true }).click();
+
+    await expect(page.getByTestId("dataset-build-nifty200-1m-2022")).toContainText("373 of 11,799 files");
+    await expect(page.getByTestId("dataset-build-nifty200-1m-2022")).toContainText("Cancelled while running");
+    await page.getByTestId("resume-nifty200-1m-2022").click();
+    await expect.poll(() => resumes.length).toBe(1);
+
+    const queue = page.getByRole("button", { name: "Queue build" });
+    await expect(queue).toBeDisabled();
+    await page.getByTestId("dataset-name").fill("nifty200-5m-2022");
+    await queue.click();
+    await expect.poll(() => builds.length).toBe(1);
+    expect(builds[0]).toMatchObject({ name: "nifty200-5m-2022", universe: "nifty200", timeframe: "5minute", start: "2022-01-01" });
+  });
+});

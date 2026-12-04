@@ -14,8 +14,10 @@ from sqlalchemy import func, select
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
 from app.db.models import (
+    AuditLog,
     ResearchDataset,
     ResearchDatasetCoverage,
+    ResearchDatasetFile,
     ResearchExperiment,
     ResearchHypothesis,
     ResearchJob,
@@ -23,7 +25,7 @@ from app.db.models import (
     User,
     UserRole,
 )
-from app.services import research_experiments, research_jobs, research_studies
+from app.services import research_dataset_jobs, research_experiments, research_jobs, research_studies
 from app.services.research_worker_status import WORKER_HEARTBEAT_KEY, parse_heartbeat
 from app.services.trading_calendar import TradingCalendar
 
@@ -179,6 +181,7 @@ class DatasetResponse(BaseModel):
     instrument_sessions: int
     created_at: datetime
     finalized_at: datetime | None
+    build: dict | None = None
 
 
 @router.get("/datasets", response_model=list[DatasetResponse])
@@ -213,9 +216,61 @@ async def list_datasets(_: CurrentUser, session: DbSession) -> list[DatasetRespo
                 instrument_sessions=coverage[2] or 0,
                 created_at=row.created_at,
                 finalized_at=row.finalized_at,
+                build=research_dataset_jobs.build_state(
+                    await research_dataset_jobs.latest_build(session, row.name),
+                    await session.scalar(
+                        select(func.count()).where(ResearchDatasetFile.dataset_id == row.id)
+                    )
+                    or 0,
+                ),
             )
         )
     return result
+
+
+@router.post("/datasets", response_model=ResearchJobResponse, status_code=status.HTTP_202_ACCEPTED)
+async def build_dataset(
+    request: research_dataset_jobs.DatasetBuildRequest,
+    app_settings: AppSettings,
+    session: DbSession,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> ResearchJobResponse:
+    """Queue a new dataset's build on the research VM. It runs outside market hours and can be resumed."""
+    try:
+        job = await research_dataset_jobs.queue_build(session, request, app_settings, user.id)
+    except research_dataset_jobs.DatasetBuildError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    session.add(
+        AuditLog(
+            user_id=user.id,
+            event_type="research.dataset_build_queued",
+            metadata_json=request.model_dump(mode="json"),
+        )
+    )
+    await session.commit()
+    return _job(job)
+
+
+@router.post(
+    "/datasets/{dataset_id}/resume", response_model=ResearchJobResponse, status_code=status.HTTP_202_ACCEPTED
+)
+async def resume_dataset(
+    dataset_id: UUID, session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> ResearchJobResponse:
+    """Queue an unfinished dataset's build again: same shares, same range; finished months are kept."""
+    try:
+        job = await research_dataset_jobs.queue_resume(session, dataset_id, user.id)
+    except research_dataset_jobs.DatasetBuildError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    session.add(
+        AuditLog(
+            user_id=user.id,
+            event_type="research.dataset_resume_queued",
+            metadata_json={"dataset_id": str(dataset_id)},
+        )
+    )
+    await session.commit()
+    return _job(job)
 
 
 # --- hypotheses and experiments ----------------------------------------------------------

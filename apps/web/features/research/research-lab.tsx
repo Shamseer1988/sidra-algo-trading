@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   api,
+  type NewDataset,
   type NewExperiment,
   type PaperStrategy,
   type ResearchDataset,
@@ -65,7 +66,7 @@ const pct = (part: number, whole: number) => (whole ? `${((part / whole) * 100).
 
 export function ResearchLab({ tab, isAdmin, onMessage }: Props) {
   if (tab === "studies") return <Studies onMessage={onMessage} />;
-  if (tab === "datasets") return <Datasets onMessage={onMessage} />;
+  if (tab === "datasets") return <Datasets isAdmin={isAdmin} onMessage={onMessage} />;
   if (tab === "jobs") return <Jobs isAdmin={isAdmin} onMessage={onMessage} />;
   if (tab === "experiments") return <Experiments isAdmin={isAdmin} onMessage={onMessage} />;
   return <Overview onMessage={onMessage} />;
@@ -259,13 +260,74 @@ function Stat({ label, value, detail }: { label: string; value: string; detail: 
 
 // --- datasets --------------------------------------------------------------------------
 
-function Datasets({ onMessage }: { onMessage: (message: string) => void }) {
+function yesterdayIst(): string {
+  const now = new Date(Date.now() + 5.5 * 3600 * 1000 - 24 * 3600 * 1000);
+  return now.toISOString().slice(0, 10);
+}
+
+function BuildState({ row }: { row: ResearchDataset }) {
+  const build = row.build;
+  if (!build || row.status === "COMPLETE") return null;
+  const progress = build.files_expected ? ` · ${build.files.toLocaleString("en-IN")} of ${build.files_expected.toLocaleString("en-IN")} files` : ` · ${build.files} files`;
+  const why = build.failure_detail ?? build.stopped_early;
+  return (
+    <span data-testid={`dataset-build-${row.name}`}>
+      Build {titleCase(build.status.toLowerCase())}{progress}{why ? ` · ${why}` : ""}
+    </span>
+  );
+}
+
+function NewDatasetForm({ onQueued, onMessage }: { onQueued: () => void; onMessage: (message: string) => void }) {
+  const [draft, setDraft] = useState<NewDataset>({ name: "", universe: "nifty200", timeframe: "5minute", start: "2022-01-01", end: yesterdayIst() });
+  const [busy, setBusy] = useState(false);
+  const set = (key: keyof NewDataset) => (event: { target: { value: string } }) => setDraft((current) => ({ ...current, [key]: event.target.value }));
+  const submit = async () => {
+    setBusy(true);
+    try {
+      await api.buildDataset({ ...draft, name: draft.name.trim() });
+      onMessage(`${draft.name} queued. The research VM builds it after 3:40 PM; a long build pauses at 9:00 AM and needs Resume the next evening.`);
+      setDraft((current) => ({ ...current, name: "" }));
+      onQueued();
+    } catch (error) {
+      onMessage(error instanceof Error ? error.message : "Could not queue the build.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <article className="panel mt-6 p-5" data-testid="new-dataset">
+      <p className="eyebrow">Build a dataset</p>
+      <p className="mt-1 text-sm text-slate-400">Fetched by the research VM from the public Upstox history (no login), never from the live tables. A finished dataset never changes; a new range needs a new name.</p>
+      <div className="mt-4 grid gap-3 md:grid-cols-5">
+        <label className="field-label">Name<input className="field-input mt-1" value={draft.name} onChange={set("name")} placeholder="nifty200-5m-2022" data-testid="dataset-name" /></label>
+        <label className="field-label">Shares<select className="field-input mt-1" value={draft.universe} onChange={set("universe")}><option value="nifty200">NIFTY 200</option><option value="watchlist">Saved watchlist</option></select></label>
+        <label className="field-label">Bars<select className="field-input mt-1" value={draft.timeframe} onChange={set("timeframe")}><option value="1minute">1 minute</option><option value="5minute">5 minute</option><option value="day">Daily</option></select></label>
+        <label className="field-label">From<input type="date" className="field-input mt-1" value={draft.start} onChange={set("start")} /></label>
+        <label className="field-label">To<input type="date" className="field-input mt-1" value={draft.end} onChange={set("end")} /></label>
+      </div>
+      <button className="primary-button mt-4" disabled={busy || draft.name.trim().length < 3} onClick={() => void submit()}><Play className="h-4 w-4" />Queue build</button>
+    </article>
+  );
+}
+
+function Datasets({ isAdmin, onMessage }: { isAdmin: boolean; onMessage: (message: string) => void }) {
   const load = useCallback(() => api.researchDatasets(), []);
   const { data, loading, refresh } = useLoad(load, onMessage);
   const rows = data ?? [];
+  const resume = async (row: ResearchDataset) => {
+    try {
+      await api.resumeDataset(row.id);
+      onMessage(`${row.name}: resume queued. Months already fetched are kept.`);
+      refresh();
+    } catch (error) {
+      onMessage(error instanceof Error ? error.message : "Could not resume.");
+    }
+  };
+  const active = (row: ResearchDataset) => row.build?.status === "QUEUED" || row.build?.status === "RUNNING";
   return (
     <section>
       <Header eyebrow="Historical data" title="Datasets" copy="Each dataset is a fixed set of bars with a content hash. Coverage is measured against the benchmark's own sessions; missing bars are reported, never filled." onRefresh={refresh} loading={loading} />
+      {isAdmin && <NewDatasetForm onQueued={refresh} onMessage={onMessage} />}
       <article className="panel mt-6 overflow-hidden">
         {rows.length ? (
           <div className="table-scroll">
@@ -274,7 +336,11 @@ function Datasets({ onMessage }: { onMessage: (message: string) => void }) {
               <tbody>
                 {rows.map((row) => (
                   <tr key={row.id}>
-                    <td><strong>{row.name}</strong><span className={`status-pill ${row.status === "COMPLETE" ? "status-good" : "status-watch"}`}>{titleCase(row.status)}</span></td>
+                    <td>
+                      <strong>{row.name}</strong><span className={`status-pill ${row.status === "COMPLETE" ? "status-good" : "status-watch"}`}>{titleCase(row.status)}</span>
+                      <BuildState row={row} />
+                      {isAdmin && row.status !== "COMPLETE" && !active(row) && <button className="secondary-button mt-2" onClick={() => void resume(row)} data-testid={`resume-${row.name}`}><RefreshCw className="h-4 w-4" />Resume build</button>}
+                    </td>
                     <td>{row.start_date} → {row.end_date}<span>{row.timeframe} · {row.source}</span></td>
                     <td className="numeric">{row.instrument_count}</td>
                     <td className="numeric">{row.row_count.toLocaleString("en-IN")}</td>
@@ -290,7 +356,7 @@ function Datasets({ onMessage }: { onMessage: (message: string) => void }) {
         ) : (
           <div className="empty-inset m-5 flex flex-col items-center gap-3 p-10 text-center">
             <Database className="h-7 w-7 text-slate-500" />
-            <p className="text-sm text-slate-400">No datasets yet. Queue a backfill with scripts/research_backfill.py; it runs after 3:40 PM.</p>
+            <p className="text-sm text-slate-400">No datasets yet. Build one above; it runs on the research VM after 3:40 PM.</p>
           </div>
         )}
       </article>
