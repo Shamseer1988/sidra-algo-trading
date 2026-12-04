@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import { api, type ConnectionCheck, type ConnectionsView, type CredentialField } from "../../components/api";
 import { Hint } from "../../components/hint";
+import { BrokerGuide } from "./broker-guides";
 import { Modal } from "../../components/modal";
 import { formatIstTimestamp } from "../../lib/formatting";
 import { ProviderCard, SettingsSection } from "./settings-ui";
@@ -20,7 +21,7 @@ import { ProviderCard, SettingsSection } from "./settings-ui";
 
 export function ConnectionsForm({ isAdmin, onMessage }: { isAdmin: boolean; onMessage: (message: string) => void }) {
   const [view, setView] = useState<ConnectionsView | null>(null);
-  const [open, setOpen] = useState<"upstox" | "telegram" | null>(null);
+  const [open, setOpen] = useState<"upstox" | "fyers" | "firstock" | "telegram" | null>(null);
 
   useEffect(() => {
     void api
@@ -61,8 +62,59 @@ export function ConnectionsForm({ isAdmin, onMessage }: { isAdmin: boolean; onMe
               </>
             }
           />
-          <ProviderCard testId="broker-fyers" name="Fyers" monogram="FY" tone="violet" tagline="Not connected yet" comingSoon />
-          <ProviderCard testId="broker-firstock" name="Firstock" monogram="FS" tone="amber" tagline="Not connected yet" comingSoon />
+          <ProviderCard
+            testId="broker-fyers"
+            name="Fyers"
+            monogram="FY"
+            tone="violet"
+            tagline="Login and checks (orders not yet)"
+            onOpen={() => setOpen("fyers")}
+            actionLabel="Configure Fyers"
+            status={
+              <>
+                <StatusChip ok={view.fyers.login_ready} yes="App keys set" no="App keys missing" />
+                <StatusChip ok={Boolean(view.fyers.token_valid_until)} yes="Logged in today" no="Not logged in" />
+                <StatusChip ok={view.fyers.auto_refresh_ready} yes="Morning refresh on" no="Morning refresh off" />
+              </>
+            }
+          />
+          <ProviderCard
+            testId="broker-firstock"
+            name="Firstock"
+            monogram="FS"
+            tone="amber"
+            tagline="Login and checks (orders not yet)"
+            onOpen={() => setOpen("firstock")}
+            actionLabel="Configure Firstock"
+            status={<StatusChip ok={view.firstock.login_ready} yes="Login details set" no="Login details missing" />}
+          />
+        </div>
+      </SettingsSection>
+
+      <SettingsSection
+        eyebrow="Brokers"
+        title="Who does what"
+        hint="Which broker each job uses today. The live broker is a trading setting (Settings), not changed here; per-desk routing comes in a later phase."
+      >
+        <div className="overflow-x-auto" data-testid="broker-roles">
+          <table className="w-full text-left text-sm">
+            <thead className="text-xs uppercase tracking-wide text-slate-500">
+              <tr>
+                <th className="py-2 pr-4">Job</th>
+                <th className="py-2 pr-4">Broker</th>
+                <th className="py-2">Note</th>
+              </tr>
+            </thead>
+            <tbody>
+              {view.roles.map((role) => (
+                <tr key={role.job} className="border-t border-slate-800">
+                  <td className="py-2 pr-4 font-semibold text-white">{role.job}</td>
+                  <td className="py-2 pr-4 text-slate-200">{role.broker}</td>
+                  <td className="py-2 text-xs text-slate-400">{role.note}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </SettingsSection>
 
@@ -84,6 +136,16 @@ export function ConnectionsForm({ isAdmin, onMessage }: { isAdmin: boolean; onMe
       {open === "upstox" && (
         <Modal wide title="Upstox" eyebrow="Broker · live orders and market data" testId="upstox-modal" onClose={() => setOpen(null)}>
           <UpstoxCard view={view} isAdmin={isAdmin} onSaved={setView} onMessage={onMessage} />
+        </Modal>
+      )}
+      {open === "fyers" && (
+        <Modal wide title="Fyers" eyebrow="Broker · login and checks" testId="fyers-modal" onClose={() => setOpen(null)}>
+          <SingleBrokerCard broker="fyers" view={view} isAdmin={isAdmin} onSaved={setView} onMessage={onMessage} />
+        </Modal>
+      )}
+      {open === "firstock" && (
+        <Modal wide title="Firstock" eyebrow="Broker · login and checks" testId="firstock-modal" onClose={() => setOpen(null)}>
+          <SingleBrokerCard broker="firstock" view={view} isAdmin={isAdmin} onSaved={setView} onMessage={onMessage} />
         </Modal>
       )}
       {open === "telegram" && (
@@ -281,6 +343,7 @@ function UpstoxCard({
         <li>Save. Make the account active, then press <strong>Log in to Upstox</strong> once, and <strong>Check connection</strong>.</li>
         {selected === "2" && <li>Account 2 never uses the server file&apos;s values (except the redirect URL): a field left empty here is empty.</li>}
       </ol>
+      <BrokerGuide broker="upstox" />
 
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
         {upstox.fields.map((field) => (
@@ -396,6 +459,162 @@ function UpstoxCard({
   );
 }
 
+
+function SingleBrokerCard({
+  broker,
+  view,
+  isAdmin,
+  onSaved,
+  onMessage,
+}: {
+  broker: "fyers" | "firstock";
+  view: ConnectionsView;
+  isAdmin: boolean;
+  onSaved: (view: ConnectionsView) => void;
+  onMessage: (message: string) => void;
+}) {
+  const [draft, setDraft] = useState<Record<string, string | boolean>>({});
+  const [clear, setClear] = useState<string[]>([]);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [check, setCheck] = useState<ConnectionCheck | null>(null);
+  const name = broker === "fyers" ? "Fyers" : "Firstock";
+  const fields = view[broker].fields;
+  const changes = Object.fromEntries(
+    Object.entries(draft).filter(([field, value]) => {
+      const spec = fields.find((item) => item.name === field);
+      return spec?.kind === "boolean" ? value !== spec.value : value !== "";
+    }),
+  );
+  const disabled = !isAdmin || !view.encryption_ready;
+  const dirty = Object.keys(changes).length > 0 || clear.length > 0;
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    try {
+      await action();
+    } catch (error) {
+      onMessage(error instanceof Error ? error.message : `${name}: the request failed`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const save = () =>
+    run(async () => {
+      onSaved(await api.saveBrokerConnection(broker, changes, clear, reason.trim() || null));
+      setDraft({});
+      setClear([]);
+      setReason("");
+      onMessage(`${name} saved.`);
+    });
+  const runCheck = () => run(async () => setCheck(await api.checkBrokerConnection(broker)));
+  const login = () =>
+    run(async () => {
+      const { authorization_url } = await api.startFyersLogin();
+      window.location.assign(authorization_url);
+    });
+  const refresh = () =>
+    run(async () => {
+      const result = await api.refreshFyers();
+      onMessage(`Fyers token refreshed, good until ${formatIstTimestamp(result.expires_at)}.`);
+      onSaved(await api.connections());
+    });
+
+  return (
+    <div data-testid={`connection-${broker}`}>
+      <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-4 text-xs">
+        {broker === "fyers" ? (
+          <>
+            <StatusChip ok={view.fyers.login_ready} yes="App details complete" no="App details incomplete" />
+            <StatusChip ok={view.fyers.auto_refresh_ready} yes="Morning refresh ready" no="Morning refresh not set" />
+            <StatusChip
+              ok={Boolean(view.fyers.token_valid_until)}
+              yes={`Logged in until ${view.fyers.token_valid_until ? formatIstTimestamp(view.fyers.token_valid_until) : ""}`}
+              no="Not logged in today"
+            />
+            <StatusChip
+              ok={Boolean(view.fyers.refresh_valid_until)}
+              yes={`Refresh token until ${view.fyers.refresh_valid_until ? formatIstTimestamp(view.fyers.refresh_valid_until) : ""}`}
+              no="No refresh token: log in"
+            />
+          </>
+        ) : (
+          <StatusChip ok={view.firstock.login_ready} yes="Login details complete" no="Login details incomplete" />
+        )}
+        <span className="status-pill status-watch">Orders through {name}: not enabled yet</span>
+      </div>
+
+      <BrokerGuide broker={broker} />
+
+      <div className="mt-5 grid gap-3 sm:grid-cols-2">
+        {fields.map((field) => (
+          <div key={field.name}>
+            <FieldRow
+              field={field}
+              draft={draft[field.name]}
+              disabled={disabled || clear.includes(field.name)}
+              onChange={(value) => setDraft({ ...draft, [field.name]: value })}
+            />
+            {isAdmin && field.source === "screen" && (
+              <label className="mt-1 flex items-center gap-2 text-xs text-slate-400">
+                <input
+                  type="checkbox"
+                  disabled={disabled}
+                  checked={clear.includes(field.name)}
+                  onChange={(event) =>
+                    setClear(event.target.checked ? [...clear, field.name] : clear.filter((item) => item !== field.name))
+                  }
+                />
+                Remove the saved value
+              </label>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {check && (
+        <p
+          data-testid={`${broker}-check`}
+          className={`mt-4 flex items-center gap-2 rounded-md border p-3 text-sm ${check.ok ? "border-emerald-500/30 bg-emerald-950/20 text-emerald-200" : "border-rose-500/30 bg-rose-950/25 text-rose-100"}`}
+        >
+          {check.ok ? <CheckCircle2 className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}
+          {check.detail}
+        </p>
+      )}
+
+      {isAdmin && (
+        <div className="mt-5 flex flex-col gap-3 border-t border-slate-800 pt-4 lg:flex-row lg:items-end">
+          <label className="field-label flex-1">
+            Why (kept in the audit history; values are never recorded)
+            <input className="field-input mt-1" maxLength={300} value={reason} onChange={(event) => setReason(event.target.value)} />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <button className="secondary-button" disabled={busy} onClick={() => void runCheck()}>
+              <ShieldCheck className="h-4 w-4" />
+              Check connection
+            </button>
+            {broker === "fyers" && (
+              <>
+                <button className="secondary-button" disabled={busy || !view.fyers.login_ready} onClick={() => void login()}>
+                  <LogIn className="h-4 w-4" />
+                  Log in to Fyers
+                </button>
+                <button className="secondary-button" disabled={busy || !view.fyers.refresh_valid_until} onClick={() => void refresh()}>
+                  Refresh token now
+                </button>
+              </>
+            )}
+            <button className="primary-button" disabled={busy || disabled || !dirty} onClick={() => void save()}>
+              <Save className="h-4 w-4" />
+              Save {name}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 function TelegramCard({
   view,
   isAdmin,

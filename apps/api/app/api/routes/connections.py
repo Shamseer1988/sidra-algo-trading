@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from app.api.deps import AppSettings, CurrentUser, require_roles
 from app.db.models import AuditLog, BrokerCredential, User, UserRole
 from app.db.session import SessionLocal
-from app.services import credential_store, upstox_accounts
+from app.services import credential_store, fyers_auth, upstox_accounts
 from app.services.telegram_config import load_telegram_config, save_telegram_config
 from app.services.upstox_oauth import UpstoxOAuthError, load_access_token
 
@@ -64,11 +64,35 @@ class TelegramView(BaseModel):
     ready: bool
 
 
+class FyersView(BaseModel):
+    fields: list[FieldView]
+    login_ready: bool
+    auto_refresh_ready: bool
+    token_valid_until: datetime | None
+    refresh_valid_until: datetime | None
+
+
+class FirstockView(BaseModel):
+    fields: list[FieldView]
+    login_ready: bool
+
+
+class BrokerRole(BaseModel):
+    job: str
+    broker: str
+    note: str
+
+
 class ConnectionsView(BaseModel):
     encryption_ready: bool
     # The active account, so a reader that knows one account keeps working.
     upstox: UpstoxView
     upstox_accounts: UpstoxAccountsView
+    fyers: FyersView
+    firstock: FirstockView
+    # Which broker does which job today. Read-only here: the live broker is a
+    # trading setting, changed in Settings, not on this screen.
+    roles: list[BrokerRole]
     telegram: TelegramView
 
 
@@ -158,14 +182,61 @@ async def _view(settings) -> ConnectionsView:  # noqa: ANN001
     ]
     telegram_saved = await load_telegram_config(settings)
     telegram_fields = _telegram_fields(settings, telegram_saved)
+    active_upstox = next(view for view in accounts if view.active)
     return ConnectionsView(
         encryption_ready=credential_store.server_fernet(settings) is not None,
-        upstox=next(view for view in accounts if view.active),
+        upstox=active_upstox,
         upstox_accounts=UpstoxAccountsView(
             active=state.active, switch_blocked=blocked, accounts=accounts, switches=switches
         ),
+        fyers=await _fyers_view(settings),
+        firstock=await _firstock_view(settings),
+        roles=await _roles(active_upstox.label),
         telegram=TelegramView(fields=telegram_fields, ready=all(field.configured for field in telegram_fields)),
     )
+
+
+async def _fyers_view(settings) -> FyersView:  # noqa: ANN001
+    saved = await credential_store.load_saved(settings, credential_store.FYERS_APP)
+    effective = credential_store.apply(settings, credential_store.FYERS_APP, saved)
+    return FyersView(
+        fields=[FieldView(**row) for row in credential_store.describe(settings, credential_store.FYERS_APP, saved)],
+        login_ready=effective.fyers_oauth_is_configured,
+        auto_refresh_ready=effective.fyers_auto_refresh_is_configured,
+        token_valid_until=await fyers_auth.valid_until(fyers_auth.ACCESS_ROW),
+        refresh_valid_until=await fyers_auth.valid_until(fyers_auth.REFRESH_ROW),
+    )
+
+
+async def _firstock_view(settings) -> FirstockView:  # noqa: ANN001
+    saved = await credential_store.load_saved(settings, credential_store.FIRSTOCK_APP)
+    effective = credential_store.apply(settings, credential_store.FIRSTOCK_APP, saved)
+    return FirstockView(
+        fields=[FieldView(**row) for row in credential_store.describe(settings, credential_store.FIRSTOCK_APP, saved)],
+        login_ready=effective.firstock_is_configured,
+    )
+
+
+async def _roles(upstox_label: str) -> list[BrokerRole]:
+    from app.services.live_execution_gateway import selected_live_broker
+
+    async with SessionLocal() as session:
+        live = (await selected_live_broker(session) or "NONE").upper()
+    live_name = f"Upstox ({upstox_label})" if live == "UPSTOX" else live.title()
+    return [
+        BrokerRole(
+            job="Market data (scanner feed)", broker=f"Upstox ({upstox_label})", note="Candles and live quotes."
+        ),
+        BrokerRole(
+            job="Intraday live orders",
+            broker=live_name,
+            note="The live_broker trading setting. Only Upstox has a proven order adapter today.",
+        ),
+        BrokerRole(
+            job="Portfolio desk live orders", broker=live_name, note="Same broker as intraday until per-desk routing."
+        ),
+        BrokerRole(job="Swing desk", broker="Paper only", note="No swing order reaches any broker."),
+    ]
 
 
 async def _audit(user: User, event_type: str, metadata: dict[str, Any]) -> None:
@@ -288,3 +359,152 @@ async def check_upstox(settings: AppSettings, user: User = Depends(require_roles
         ),
         checked_at=now,
     )
+
+
+# --- Fyers and Firstock: one account each -------------------------------------------------
+#
+# Login and a read-only check only. No order path reads these credentials or
+# tokens yet: an order adapter for either broker is a separate, approved change.
+
+FYERS_STATE_KEY = "fyers:oauth:state:"
+
+
+class BrokerSave(BaseModel):
+    values: dict[str, str | bool] = Field(default_factory=dict)
+    clear: list[str] = Field(default_factory=list)
+    reason: str | None = Field(default=None, max_length=300)
+
+
+class OAuthStart(BaseModel):
+    authorization_url: str
+
+
+class FyersLoginResult(BaseModel):
+    status: str
+    expires_at: datetime
+
+
+async def _save_broker(settings, provider: str, request: BrokerSave, user: User, event: str) -> ConnectionsView:  # noqa: ANN001
+    try:
+        changed = await credential_store.save(settings, provider, request.values, request.clear, user.id)
+    except credential_store.CredentialError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    await _audit(user, event, {"changed": changed, "reason": request.reason})
+    return await _view(settings)
+
+
+async def _fyers_settings(settings):  # noqa: ANN001, ANN202
+    saved = await credential_store.load_saved(settings, credential_store.FYERS_APP)
+    return credential_store.apply(settings, credential_store.FYERS_APP, saved)
+
+
+async def _redis(settings):  # noqa: ANN001, ANN202
+    from redis.asyncio import Redis
+
+    return Redis.from_url(str(settings.redis_url), decode_responses=True)
+
+
+@router.put("/fyers", response_model=ConnectionsView)
+async def save_fyers(
+    request: BrokerSave, settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> ConnectionsView:
+    return await _save_broker(settings, credential_store.FYERS_APP, request, user, "connections.fyers_updated")
+
+
+@router.put("/firstock", response_model=ConnectionsView)
+async def save_firstock(
+    request: BrokerSave, settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> ConnectionsView:
+    return await _save_broker(settings, credential_store.FIRSTOCK_APP, request, user, "connections.firstock_updated")
+
+
+@router.post("/fyers/authorize", response_model=OAuthStart)
+async def start_fyers_login(settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))) -> OAuthStart:
+    import json
+    import secrets
+
+    effective = await _fyers_settings(settings)
+    state = secrets.token_urlsafe(32)
+    try:
+        url = fyers_auth.authorize_url(effective, state)
+    except fyers_auth.FyersAuthError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    redis = await _redis(settings)
+    try:
+        await redis.set(f"{FYERS_STATE_KEY}{state}", json.dumps({"user_id": str(user.id)}), ex=600, nx=True)
+    finally:
+        await redis.aclose()
+    return OAuthStart(authorization_url=url)
+
+
+@router.get("/fyers/callback", response_model=FyersLoginResult)
+async def complete_fyers_login(
+    settings: AppSettings,
+    auth_code: str = Query(min_length=1, max_length=4096),
+    state: str = Query(min_length=20, max_length=256),
+) -> FyersLoginResult:
+    """Finish the browser login. Trusted only through the one-time ``state`` an admin started."""
+    import json
+    from uuid import UUID
+
+    redis = await _redis(settings)
+    try:
+        raw = await redis.getdel(f"{FYERS_STATE_KEY}{state}")
+    finally:
+        await redis.aclose()
+    try:
+        user_id = UUID(str(json.loads(raw)["user_id"])) if raw else None
+    except (ValueError, KeyError, TypeError):
+        user_id = None
+    if user_id is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid or expired login state. Start the Fyers login again.")
+    async with SessionLocal() as session:
+        user = await session.get(User, user_id)
+    if user is None or not user.is_active or user.role != UserRole.ADMIN:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Unauthorized or inactive admin user")
+    try:
+        expires_at = await fyers_auth.exchange_auth_code(await _fyers_settings(settings), auth_code, user_id)
+    except fyers_auth.FyersAuthError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+    await _audit(user, "connections.fyers_logged_in", {"expires_at": expires_at.isoformat()})
+    return FyersLoginResult(status="configured", expires_at=expires_at)
+
+
+@router.post("/fyers/refresh", response_model=FyersLoginResult)
+async def refresh_fyers(settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))) -> FyersLoginResult:
+    try:
+        expires_at = await fyers_auth.refresh_access_token(await _fyers_settings(settings), user.id)
+    except fyers_auth.FyersAuthError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    await _audit(user, "connections.fyers_refreshed", {"expires_at": expires_at.isoformat()})
+    return FyersLoginResult(status="configured", expires_at=expires_at)
+
+
+@router.post("/fyers/check", response_model=CheckResult)
+async def check_fyers(settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))) -> CheckResult:
+    """Ask Fyers who the stored token belongs to. Read-only."""
+    now = datetime.now(UTC)
+    try:
+        data = await fyers_auth.profile(await _fyers_settings(settings))
+    except fyers_auth.FyersAuthError as exc:
+        return CheckResult(ok=False, detail=str(exc), checked_at=now)
+    fy_id = str(data.get("fy_id") or "")
+    await _audit(user, "connections.fyers_checked", {"ok": True})
+    return CheckResult(ok=True, detail=f"Connected to Fyers client ••••{fy_id[-3:] if fy_id else '?'}.", checked_at=now)
+
+
+@router.post("/firstock/check", response_model=CheckResult)
+async def check_firstock(settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))) -> CheckResult:
+    """Log in to Firstock with the saved details. Opens a session; places and changes nothing."""
+    from app.services.firstock.client import FirstockClient, FirstockError
+
+    now = datetime.now(UTC)
+    saved = await credential_store.load_saved(settings, credential_store.FIRSTOCK_APP)
+    effective = credential_store.apply(settings, credential_store.FIRSTOCK_APP, saved)
+    try:
+        session = await FirstockClient(effective).login()
+    except FirstockError as exc:
+        return CheckResult(ok=False, detail=str(exc), checked_at=now)
+    await _audit(user, "connections.firstock_checked", {"ok": True})
+    suffix = session.user_id[-3:] if session.user_id else "?"
+    return CheckResult(ok=True, detail=f"Logged in to Firstock as ••••{suffix}.", checked_at=now)

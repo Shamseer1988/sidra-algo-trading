@@ -91,7 +91,54 @@ UPSTOX_FIELDS: tuple[FieldSpec, ...] = (
 # server rather than a person.
 UPSTOX_APP_2 = "UPSTOX_APP_2"
 SHARED_WITH_ENV = frozenset({"redirect_uri"})
-FIELDS = {UPSTOX_APP: UPSTOX_FIELDS, UPSTOX_APP_2: UPSTOX_FIELDS}
+FYERS_APP = "FYERS_APP"
+FYERS_FIELDS: tuple[FieldSpec, ...] = (
+    FieldSpec(
+        "app_id", "fyers_app_id", "App ID", "identifier", "From the Fyers API dashboard > your app, e.g. XB12345-100."
+    ),
+    FieldSpec(
+        "secret_id", "fyers_secret_id", "Secret ID", "secret", "From the same app. Never shown again once saved."
+    ),
+    FieldSpec(
+        "redirect_uri",
+        "fyers_redirect_uri",
+        "Redirect URL",
+        "text",
+        "Must match the app's redirect URL in Fyers exactly, e.g. https://192.168.150.50:8443/fyers/callback.",
+    ),
+    FieldSpec("client_id", "fyers_client_id", "Fyers client ID", "identifier", "Your Fyers login ID, e.g. XB12345."),
+    FieldSpec("pin", "fyers_pin", "Login PIN", "secret", "The 4-digit Fyers PIN, used for the morning token refresh."),
+    FieldSpec(
+        "auto_refresh_enabled",
+        "fyers_auto_refresh_enabled",
+        "Morning token refresh",
+        "boolean",
+        "Renew the access token by itself at 8:25 AM on trading days, from the refresh token and the PIN. "
+        "Log in by hand once every 15 days, when the refresh token runs out.",
+    ),
+)
+
+FIRSTOCK_APP = "FIRSTOCK_APP"
+FIRSTOCK_FIELDS: tuple[FieldSpec, ...] = (
+    FieldSpec("user_id", "firstock_user_id", "Firstock user ID", "identifier", "Your Firstock client ID."),
+    FieldSpec("password", "firstock_password", "Password", "secret", "Your Firstock login password. Sent only hashed."),
+    FieldSpec(
+        "totp_secret",
+        "firstock_totp_secret",
+        "TOTP secret",
+        "secret",
+        "The key behind your authenticator app's Firstock code (shown when you set up TOTP).",
+    ),
+    FieldSpec("vendor_code", "firstock_vendor_code", "Vendor code", "identifier", "From the Firstock API key page."),
+    FieldSpec("api_key", "firstock_api_key", "API key", "secret", "From the Firstock API key page."),
+)
+
+FIELDS = {
+    UPSTOX_APP: UPSTOX_FIELDS,
+    UPSTOX_APP_2: UPSTOX_FIELDS,
+    FYERS_APP: FYERS_FIELDS,
+    FIRSTOCK_APP: FIRSTOCK_FIELDS,
+}
 
 
 def _isolated(provider: str) -> bool:
@@ -256,6 +303,12 @@ async def effective_settings(settings: Settings) -> Settings:
             # Account 1 falls back to .env, as it always did; account 2 has no fallback.
             if provider != UPSTOX_APP:
                 settings = without_upstox(settings)
+    # Fyers and Firstock: one account each, layered over .env like account 1.
+    for provider in (FYERS_APP, FIRSTOCK_APP):
+        try:
+            settings = apply(settings, provider, await load_saved(settings, provider))
+        except Exception:  # noqa: BLE001 - .env stays in charge, as before the screen
+            logger.warning("credentials.load_failed", provider=provider)
     try:
         settings = await configured_settings(settings)
     except Exception:  # noqa: BLE001
