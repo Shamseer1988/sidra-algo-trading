@@ -350,7 +350,7 @@ async def test_the_sweep_records_a_session_the_reconciler_never_saw(monkeypatch:
         async def normalised_orders(self):
             return [order(broker_order_id="2610010001", filled=67, price="183.63")]
 
-    async def report_adapter(_settings, _session):
+    async def report_adapter(_settings, _session, _broker=None):
         return Adapter()
 
     monkeypatch.setattr("app.services.live_execution_gateway.live_report_adapter", report_adapter)

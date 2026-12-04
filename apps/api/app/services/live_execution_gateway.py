@@ -27,7 +27,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.db.models import ApplicationSetting
-from app.services.desks import INTRADAY_DESK, SWING_DESK, normalise_desk
 from app.services.broker_adapter import (
     BROKER_FIRSTOCK,
     BROKER_FYERS,
@@ -38,6 +37,7 @@ from app.services.broker_adapter import (
     FyersAdapter,
     UpstoxAdapter,
 )
+from app.services.desks import INTRADAY_DESK, SWING_DESK, normalise_desk
 
 
 class BrokerNotSelectedError(RuntimeError):

@@ -494,7 +494,9 @@ async def broker_change_refusal(session, previous: dict, payload: dict, now=None
     rule as switching Upstox accounts: closed 8:15 AM to 3:40 PM on a trading
     day. Moving a desk to NONE is always allowed: it is the stop lever.
     """
-    moved = [after for before, after in zip(desk_routes(previous), desk_routes(payload), strict=True) if before != after]
+    moved = [
+        after for before, after in zip(desk_routes(previous), desk_routes(payload), strict=True) if before != after
+    ]
     if not moved or all(broker == "NONE" for broker in moved):
         return None
     from app.core.config import get_settings
@@ -987,7 +989,6 @@ async def set_strategy_mode(
     )
 
 
-
 @router.get("/strategies/demotion")
 async def strategy_demotion_status(_: CurrentUser, session: DbSession) -> dict:
     """The demotion rule's last verdict on each live strategy, and the rule itself."""
@@ -1005,6 +1006,7 @@ async def strategy_demotion_status(_: CurrentUser, session: DbSession) -> dict:
         "since": value.get("since", {}),
         "last": value.get("last", {}),
     }
+
 
 # The feed-quality block writes its own evaluation row so that a candle nobody
 # scored still leaves a record of why. It is not a strategy: its status is the

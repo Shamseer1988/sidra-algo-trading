@@ -185,7 +185,9 @@ async def test_one_broker_is_reconciled_exactly_as_before(monkeypatch):
 
 async def test_two_brokers_are_safe_only_if_both_are(monkeypatch):
     unknown = Finding(kind="UNKNOWN_SUBMISSION", severity=BLOCKING, detail="no outcome", oms_order_id="o1")
-    untracked = Finding(kind="UNTRACKED_BROKER_ORDER", severity=BLOCKING, detail="working order", broker_order_number="9")
+    untracked = Finding(
+        kind="UNTRACKED_BROKER_ORDER", severity=BLOCKING, detail="working order", broker_order_number="9"
+    )
     note = Finding(kind="MISSING_AT_BROKER", severity=REVIEW, detail="gone", broker_order_number="7")
     calls = patch_reconcile(
         monkeypatch,
