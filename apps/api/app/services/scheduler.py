@@ -200,6 +200,61 @@ async def _publish_status_to_redis(settings: Settings, status_data: dict) -> Non
         logger.warning("scheduler.redis_status_publish_failed")
 
 
+def _make_fyers_refresh_job(settings: Settings, calendar: TradingCalendar):
+    """08:25 IST on trading days: renew the Fyers access token from the refresh token and the PIN.
+
+    Silent unless Fyers is set up with the morning refresh on (Settings >
+    Connections). Login only: no order path reads the Fyers token yet. Tells
+    Telegram how it went, and warns two days before the refresh token runs out,
+    when a manual login is due.
+    """
+
+    async def _job() -> None:
+        from app.services import fyers_auth
+        from app.services.credential_store import effective_settings
+
+        today = datetime.now(UTC).astimezone(MARKET_TIMEZONE).date()
+        if calendar.session_for(today) is None:
+            return
+        effective = await effective_settings(settings)
+        if not effective.fyers_auto_refresh_is_configured:
+            logger.info("scheduler.fyers_refresh_not_configured")
+            return
+        try:
+            expires_at = await fyers_auth.refresh_access_token(effective)
+        except fyers_auth.FyersAuthError as exc:
+            await _persist_audit("scheduler.fyers_refresh_failed", {"error": str(exc)})
+            await _send_fyers_alert(settings, f"🚨 <b>FYERS TOKEN REFRESH FAILED</b>\n\n⚠️ {exc}")
+            return
+        await _persist_audit("scheduler.fyers_refreshed", {"expires_at": expires_at.isoformat()})
+        lines = [
+            "🔔 <b>FYERS TOKEN REFRESH</b>\n",
+            "✅ <b>Status:</b> Success",
+            f"📅 <b>Token Expires:</b> {expires_at.astimezone(MARKET_TIMEZONE):%d-%b-%Y %I:%M %p} IST",
+        ]
+        refresh_until = await fyers_auth.valid_until(fyers_auth.REFRESH_ROW)
+        if refresh_until and refresh_until - datetime.now(UTC) < timedelta(days=2):
+            lines.append(
+                f"⚠️ The refresh token runs out {refresh_until.astimezone(MARKET_TIMEZONE):%d-%b %I:%M %p} IST. "
+                "Log in to Fyers from Settings > Connections before then."
+            )
+        await _send_fyers_alert(settings, "\n".join(lines))
+
+    return _job
+
+
+async def _send_fyers_alert(settings: Settings, text: str) -> None:
+    try:
+        from app.services.telegram import TelegramNotificationService
+        from app.services.telegram_config import configured_settings
+
+        effective = await configured_settings(settings)
+        if effective.telegram_is_configured:
+            await TelegramNotificationService(effective).send_message(text, parse_mode="HTML")
+    except Exception as exc:  # noqa: BLE001 - an alert failure never fails the job
+        logger.warning("scheduler.fyers_alert_failed", error=str(exc))
+
+
 def _make_job_func(settings: Settings, calendar: TradingCalendar):
     """Return the coroutine that APScheduler will call on each trigger."""
 
@@ -826,6 +881,18 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
     """
     calendar = TradingCalendar.from_settings(settings)
     scheduler = AsyncIOScheduler(timezone="Asia/Kolkata")
+
+    # Fyers morning token refresh, 08:25 IST: inert unless set up on the
+    # Connections screen with the morning refresh on.
+    scheduler.add_job(
+        _make_fyers_refresh_job(settings, calendar),
+        trigger=CronTrigger(day_of_week="mon-fri", hour=8, minute=25, timezone="Asia/Kolkata"),
+        id="fyers_morning_refresh",
+        name="Fyers token refresh (08:25 IST)",
+        replace_existing=True,
+        misfire_grace_time=900,
+        max_instances=1,
+    )
 
     # Primary job: 08:30 AM IST, Monday–Friday. Always scheduled: whether the
     # credentials are complete is decided when it runs, because they can now be

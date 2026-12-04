@@ -472,6 +472,9 @@ export type ConnectionsView = {
   encryption_ready: boolean;
   upstox: UpstoxAccountView;
   upstox_accounts: { active: "1" | "2"; switch_blocked: string | null; accounts: UpstoxAccountView[]; switches: { account: "1" | "2"; at: string; reason: string }[] };
+  fyers: { fields: CredentialField[]; login_ready: boolean; auto_refresh_ready: boolean; token_valid_until: string | null; refresh_valid_until: string | null };
+  firstock: { fields: CredentialField[]; login_ready: boolean };
+  roles: { job: string; broker: string; note: string }[];
   telegram: { fields: CredentialField[]; ready: boolean };
 };
 export type DiagnosticReport = { name: string; title: string; help: string; options: string[]; when: string };
@@ -737,6 +740,13 @@ export const api = {
   saveTelegramConnection: (body: { bot_token: string; chat_id: string; reason: string | null }) =>
     request<ConnectionsView>("/connections/telegram", { method: "PUT", body: JSON.stringify(body) }),
   checkUpstoxConnection: () => request<ConnectionCheck>("/connections/upstox/check", { method: "POST" }),
+  saveBrokerConnection: (broker: "fyers" | "firstock", values: Record<string, string | boolean>, clear: string[], reason: string | null) =>
+    request<ConnectionsView>(`/connections/${broker}`, { method: "PUT", body: JSON.stringify({ values, clear, reason }) }),
+  checkBrokerConnection: (broker: "fyers" | "firstock") => request<ConnectionCheck>(`/connections/${broker}/check`, { method: "POST" }),
+  startFyersLogin: () => request<{ authorization_url: string }>("/connections/fyers/authorize", { method: "POST" }),
+  completeFyersLogin: (authCode: string, state: string) =>
+    request<{ status: string; expires_at: string }>(`/connections/fyers/callback?auth_code=${encodeURIComponent(authCode)}&state=${encodeURIComponent(state)}`),
+  refreshFyers: () => request<{ status: string; expires_at: string }>("/connections/fyers/refresh", { method: "POST" }),
   charges: () => request<ChargesView>("/charges"),
   swingSettings: () => request<SwingSettingsView>("/settings/swing"),
   saveSwingSettings: (values: Record<string, unknown>, reason: string) =>

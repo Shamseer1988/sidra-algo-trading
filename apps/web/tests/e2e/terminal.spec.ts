@@ -3029,6 +3029,35 @@ const CONNECTIONS = {
   encryption_ready: true,
   upstox: UPSTOX_1,
   upstox_accounts: { active: "1", switch_blocked: null as string | null, accounts: [UPSTOX_1, UPSTOX_2], switches: [] as { account: string; at: string; reason: string }[] },
+  fyers: {
+    fields: [
+      cred("app_id", "App ID", "identifier", false, null, null),
+      cred("secret_id", "Secret ID", "secret", false, null, null),
+      cred("redirect_uri", "Redirect URL", "text", false, null, null),
+      cred("client_id", "Fyers client ID", "identifier", false, null, null),
+      cred("pin", "Login PIN", "secret", false, null, null),
+      cred("auto_refresh_enabled", "Morning token refresh", "boolean", false, null, null, false),
+    ],
+    login_ready: false,
+    auto_refresh_ready: false,
+    token_valid_until: null as string | null,
+    refresh_valid_until: null as string | null,
+  },
+  firstock: {
+    fields: [
+      cred("user_id", "Firstock user ID", "identifier", false, null, null),
+      cred("password", "Password", "secret", false, null, null),
+      cred("totp_secret", "TOTP secret", "secret", false, null, null),
+      cred("vendor_code", "Vendor code", "identifier", false, null, null),
+      cred("api_key", "API key", "secret", false, null, null),
+    ],
+    login_ready: false,
+  },
+  roles: [
+    { job: "Market data (scanner feed)", broker: "Upstox (Account 1)", note: "Candles and live quotes." },
+    { job: "Intraday live orders", broker: "Upstox (Account 1)", note: "The live_broker trading setting." },
+    { job: "Swing desk", broker: "Paper only", note: "No swing order reaches any broker." },
+  ],
   telegram: {
     fields: [cred("bot_token", "Bot token", "secret", true, "server file", "Set"), cred("chat_id", "Chat ID", "identifier", true, "server file", "••••789")],
     ready: true,
@@ -3130,6 +3159,31 @@ test.describe("Connections", () => {
     expect(calls.at(-1)?.body).toEqual({ account: "2", reason: "NRI rules" });
     await expect(page.getByTestId("upstox-account-2")).toContainText("Active");
     await expect(page.getByTestId("upstox-switch-history")).toContainText("Account 2 made active (NRI rules)");
+  });
+
+  test("Fyers and Firstock are configured from their own windows, with a setup guide and the roles table", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const puts: { url: string; body: Record<string, unknown> }[] = [];
+    await mockConnections(page);
+    await page.route(/\/api\/v1\/connections\/(fyers|firstock)$/, async (route: Route) => {
+      puts.push({ url: route.request().url(), body: route.request().postDataJSON() as Record<string, unknown> });
+      await route.fulfill({ json: CONNECTIONS });
+    });
+    await page.goto("/");
+    await go(page, "Settings", "Connections");
+    await expect(page.getByTestId("broker-roles")).toContainText("Paper only");
+    await page.getByTestId("broker-fyers").click();
+    const fyers = page.getByTestId("connection-fyers");
+    await expect(fyers).toContainText("Orders through Fyers: not enabled yet");
+    await page.getByTestId("guide-fyers").locator("summary").click();
+    await expect(page.getByTestId("guide-fyers")).toContainText("static IP");
+    await fyers.getByLabel("App ID").fill("XB12345-100");
+    await fyers.getByLabel("Login PIN").fill("4321");
+    await fyers.getByRole("button", { name: "Save Fyers" }).click();
+    await expect.poll(() => puts.length).toBe(1);
+    expect(puts[0].url).toContain("/connections/fyers");
+    expect(puts[0].body).toEqual({ values: { app_id: "XB12345-100", pin: "4321" }, clear: [], reason: null });
+    await expect(fyers.getByLabel("Login PIN")).toHaveAttribute("type", "password");
   });
 
   test("a switch that is not allowed now says why and offers no button", async ({ page }) => {
