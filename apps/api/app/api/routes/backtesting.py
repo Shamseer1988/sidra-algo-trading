@@ -25,6 +25,7 @@ from app.api.routes.settings import (
 )
 from app.db.models import (
     ApplicationSetting,
+    AuditLog,
     BacktestRun,
     BacktestSweep,
     BacktestTrade,
@@ -209,13 +210,48 @@ async def list_backtests(
     return [_run_response(row) for row in rows]
 
 
-@router.post("/run", response_model=BacktestRunDetail, status_code=status.HTTP_201_CREATED)
-async def create_backtest(
-    request: BacktestRunRequest,
-    app_settings: AppSettings,
+class QueuedResearch(BaseModel):
+    """A backtest or sweep handed to the research worker; the screen follows it by ``job_id``."""
+
+    job_id: UUID
+    job_type: str
+    status: str
+    research_window_open: bool
+    detail: str
+
+
+async def _queue(
     session: DbSession,
-    user: User = Depends(require_roles(UserRole.ADMIN)),
-) -> BacktestRunDetail:
+    app_settings,  # noqa: ANN001 - Settings
+    job_type: str,
+    payload: dict,
+    user: User,
+) -> QueuedResearch:
+    """Queue the job and answer at once, instead of holding the request open while it runs."""
+    job = await research_jobs.enqueue(session, job_type, payload, user_id=user.id)
+    session.add(
+        AuditLog(
+            user_id=user.id,
+            event_type=f"research.{job_type}_queued",
+            metadata_json={"job_id": str(job.id)},
+        )
+    )
+    await session.commit()
+    gate = research_jobs.research_allowed(datetime.now(UTC), TradingCalendar.from_settings(app_settings))
+    detail = (
+        "Queued; the research worker starts it shortly."
+        if gate.open
+        else f"Queued. {gate.reason} It starts once the research window opens."
+    )
+    return QueuedResearch(
+        job_id=job.id, job_type=job_type, status=job.status, research_window_open=gate.open, detail=detail
+    )
+
+
+async def _backtest_inputs(
+    request: BacktestRunRequest, session: DbSession
+) -> tuple[list[StrategyConfiguration], dict, PaperExecutionControls]:
+    """The enabled strategies the request names, and the controls the run is measured with."""
     setting = await session.get(ApplicationSetting, TRADING_KEY)
     controls = TradingControls.model_validate(setting.value if setting else DEFAULT_TRADING_CONTROLS).model_dump()
     execution_setting = await session.get(ApplicationSetting, PAPER_EXECUTION_KEY)
@@ -238,7 +274,37 @@ async def create_backtest(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="No enabled strategies are available for research"
         )
+    return selected, controls, execution_controls
+
+
+@router.post("/run", response_model=BacktestRunDetail, status_code=status.HTTP_201_CREATED)
+async def create_backtest(
+    request: BacktestRunRequest,
+    app_settings: AppSettings,
+    session: DbSession,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> BacktestRunDetail:
+    """Run and wait (up to BACKTEST_WAIT_SECONDS). Kept for scripts; the screen uses /run/queue."""
+    selected, controls, execution_controls = await _backtest_inputs(request, session)
     return await execute_backtest(request, app_settings, session, user, selected, controls, execution_controls)
+
+
+@router.post("/run/queue", response_model=QueuedResearch, status_code=status.HTTP_202_ACCEPTED)
+async def queue_backtest(
+    request: BacktestRunRequest,
+    app_settings: AppSettings,
+    session: DbSession,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> QueuedResearch:
+    """Queue a backtest on the research worker and return at once; the run joins the list when it finishes."""
+    selected, controls, execution_controls = await _backtest_inputs(request, session)
+    try:
+        for item in selected:
+            StrategyRegistry.definition(item.strategy_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    payload = research_runs.backtest_payload(request.model_dump(mode="json"), selected, controls, execution_controls)
+    return await _queue(session, app_settings, research_runs.BACKTEST, payload, user)
 
 
 async def execute_backtest(
@@ -396,6 +462,30 @@ async def create_sweep(
     session: DbSession,
     user: User = Depends(require_roles(UserRole.ADMIN)),
 ) -> SweepResponse:
+    """Run and wait (up to SWEEP_WAIT_SECONDS). Kept for scripts; the screen uses /sweeps/queue."""
+    payload = await _sweep_payload(request, app_settings, session)
+    finished = await _run_as_job(
+        session, app_settings, research_runs.SWEEP, payload, user, wait_seconds=SWEEP_WAIT_SECONDS
+    )
+    sweep = await session.get(BacktestSweep, UUID(finished.result["sweep_id"]))
+    if sweep is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="The finished sweep was not found")
+    return _sweep_response(sweep)
+
+
+@router.post("/sweeps/queue", response_model=QueuedResearch, status_code=status.HTTP_202_ACCEPTED)
+async def queue_sweep(
+    request: SweepRequest,
+    app_settings: AppSettings,
+    session: DbSession,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> QueuedResearch:
+    """Queue a sweep on the research worker and return at once; it joins the list when it finishes."""
+    payload = await _sweep_payload(request, app_settings, session)
+    return await _queue(session, app_settings, research_runs.SWEEP, payload, user)
+
+
+async def _sweep_payload(request: SweepRequest, app_settings, session: DbSession) -> dict:  # noqa: ANN001
     strategies = await _load_strategies(session)
     base_strategy = next((item for item in strategies if item.id == request.strategy_id), None)
     if base_strategy is None:
@@ -409,20 +499,13 @@ async def create_sweep(
         execution_setting.value if execution_setting else DEFAULT_PAPER_EXECUTION_CONTROLS
     )
     # Run by the research worker; see execute_backtest.
-    payload = research_runs.sweep_payload(
+    return research_runs.sweep_payload(
         request.model_dump(mode="json"),
         base_strategy,
         controls,
         execution_controls,
         app_settings.backtest_sweep_max_combinations,
     )
-    finished = await _run_as_job(
-        session, app_settings, research_runs.SWEEP, payload, user, wait_seconds=SWEEP_WAIT_SECONDS
-    )
-    sweep = await session.get(BacktestSweep, UUID(finished.result["sweep_id"]))
-    if sweep is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="The finished sweep was not found")
-    return _sweep_response(sweep)
 
 
 # The only strategy fields a sweep result may write. A combination is stored
