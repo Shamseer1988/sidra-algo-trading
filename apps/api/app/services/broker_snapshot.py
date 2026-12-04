@@ -41,7 +41,7 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.services.broker_adapter import BROKER_FIRSTOCK, BROKER_UPSTOX
+from app.services.broker_adapter import BROKER_FIRSTOCK, BROKER_FYERS, BROKER_UPSTOX
 from app.services.live_execution_gateway import (
     BrokerNotSelectedError,
     live_report_adapter,
@@ -303,7 +303,22 @@ async def choices(session: AsyncSession, settings: Settings) -> dict[str, Any]:
     if upstox_token:
         upstox_detail = "Authorised."
 
-    firstock_ready = bool(settings.firstock_is_configured)
+    from app.services.live_execution_gateway import screen_settings
+
+    try:
+        firstock_ready = bool((await screen_settings(settings, BROKER_FIRSTOCK)).firstock_is_configured)
+    except Exception:  # noqa: BLE001 - a screen must still render
+        firstock_ready = False
+    fyers_ready = False
+    fyers_detail = "No valid Fyers token. Log in to Fyers on the Connections screen."
+    try:
+        from app.services.fyers_auth import load_access_token as load_fyers_token
+
+        fyers_ready = bool(await load_fyers_token(await screen_settings(settings, BROKER_FYERS)))
+    except Exception as exc:  # noqa: BLE001
+        fyers_detail = f"Fyers credentials unavailable: {type(exc).__name__}"
+    if fyers_ready:
+        fyers_detail = "Token valid."
     return {
         "selected": selected,
         "brokers": [
@@ -318,6 +333,12 @@ async def choices(session: AsyncSession, settings: Settings) -> dict[str, Any]:
                 "label": "Firstock",
                 "connected": firstock_ready,
                 "detail": "Credentials configured." if firstock_ready else "Firstock credentials are not configured.",
+            },
+            {
+                "key": BROKER_FYERS,
+                "label": "Fyers",
+                "connected": fyers_ready,
+                "detail": fyers_detail,
             },
         ],
     }

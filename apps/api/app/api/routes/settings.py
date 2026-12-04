@@ -53,7 +53,7 @@ EXECUTION_APPROVAL_MODES = frozenset({"DISABLED", "TELEGRAM_APPROVAL", "AUTOMATI
 # Which broker a live order would reach. NONE is the default and means no
 # broker is selected, which is a refusal rather than a fallback: a system that
 # picked one for you is a system that could pick the wrong one.
-LIVE_BROKERS = frozenset({"NONE", "UPSTOX", "FIRSTOCK"})
+LIVE_BROKERS = frozenset({"NONE", "UPSTOX", "FIRSTOCK", "FYERS"})
 
 # How a live entry is priced. MARKET fills, and pays the spread plus whatever
 # moved while the approval was pending; LIMIT caps the price at the signal's

@@ -226,7 +226,7 @@ TRADING_CONTROL_SPECS: tuple[SettingSpec, ...] = (
             "refusal, not a fallback. Changing it does not move an order already placed."
         ),
         unit=CHOICE,
-        choices=("NONE", "UPSTOX", "FIRSTOCK"),
+        choices=("NONE", "UPSTOX", "FIRSTOCK", "FYERS"),
         effect=IMMEDIATE,
     ),
     SettingSpec(

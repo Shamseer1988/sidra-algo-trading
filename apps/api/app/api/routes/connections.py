@@ -230,7 +230,10 @@ async def _roles(upstox_label: str) -> list[BrokerRole]:
         BrokerRole(
             job="Intraday live orders",
             broker=live_name,
-            note="The live_broker trading setting. Only Upstox has a proven order adapter today.",
+            note=(
+                "The live_broker trading setting. Upstox is proven live; Fyers and Firstock adapters "
+                "are built but have not yet placed a real order."
+            ),
         ),
         BrokerRole(
             job="Portfolio desk live orders", broker=live_name, note="Same broker as intraday until per-desk routing."

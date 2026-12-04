@@ -41,6 +41,7 @@ and a status that no map recognises becomes ``STATUS_UNREADABLE`` rather than
 falling into the gap between "open" and "terminal", where it would be ignored.
 """
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -67,7 +68,8 @@ DELIVERY = "DELIVERY"
 
 BROKER_UPSTOX = "UPSTOX"
 BROKER_FIRSTOCK = "FIRSTOCK"
-SUPPORTED_BROKERS = frozenset({BROKER_UPSTOX, BROKER_FIRSTOCK})
+BROKER_FYERS = "FYERS"
+SUPPORTED_BROKERS = frozenset({BROKER_UPSTOX, BROKER_FIRSTOCK, BROKER_FYERS})
 
 # Canonical order statuses. Each broker's own spelling is mapped onto these, and
 # anything a map does not recognise becomes STATUS_UNREADABLE rather than being
@@ -848,3 +850,256 @@ class FirstockAdapter:
             if value is not None:
                 return str(value).strip()
         return None
+
+
+class FyersAdapter:
+    """Fyers v3 placement.
+
+    Names the instrument the way Fyers does (``NSE:SBIN-EQ``) from the same
+    verified symbol map Firstock uses, so an instrument with no verified mapping
+    is refused here exactly as it is there.
+
+    The client order id travels in ``orderTag``, which Fyers restricts to letters
+    and digits and echoes back as ``1:<tag>``. ``find_client_order_id`` undoes
+    both, so recovery compares the id it wrote down with the id it reads back,
+    character for character, as it does for the other two brokers.
+    """
+
+    name = BROKER_FYERS
+
+    _SIDE = {BUY: 1, SELL: -1}
+    _SIDE_BACK = {1: BUY, -1: SELL}
+    _ORDER_TYPE = {LIMIT: 1, MARKET: 2, STOP_MARKET: 3, STOP_LIMIT: 4}
+    _ORDER_TYPE_BACK = {1: LIMIT, 2: MARKET, 3: STOP_MARKET, 4: STOP_LIMIT}
+    _PRODUCT = {INTRADAY: "INTRADAY", DELIVERY: "CNC"}
+    _VALIDITY = {"DAY": "DAY", "IOC": "IOC"}
+    # Fyers' documented codes. 3 is "not used"; absent from the map on purpose,
+    # so it reads as UNREADABLE rather than being guessed at. 4 (transit) is an
+    # order on its way to the exchange: open, never terminal.
+    _STATUS = {
+        1: STATUS_CANCELLED,
+        2: STATUS_COMPLETE,
+        4: STATUS_OPEN,
+        5: STATUS_REJECTED,
+        6: STATUS_OPEN,
+        7: STATUS_CANCELLED,
+    }
+
+    def __init__(self, client: Any, session: AsyncSession) -> None:
+        self._client = client
+        self._session = session
+
+    async def describe(self, order: BrokerOrder) -> BrokerOrderDescription:
+        from app.services.live_symbols import translate_for_order
+
+        translation = await translate_for_order(self._session, order.instrument_token)
+        if not translation.resolved or not translation.trading_symbol or not translation.exchange:
+            return BrokerOrderDescription(False, detail=translation.reason)
+        if order.side not in self._SIDE or order.order_type not in self._ORDER_TYPE:
+            return BrokerOrderDescription(False, detail=f"Unsupported order field: {order.side} {order.order_type}")
+        if order.product not in self._PRODUCT or order.validity not in self._VALIDITY:
+            return BrokerOrderDescription(False, detail=f"Unsupported order field: {order.product} {order.validity}")
+        return BrokerOrderDescription(
+            True,
+            exchange=translation.exchange,
+            symbol=f"{translation.exchange}:{translation.trading_symbol}",
+            side=order.side,
+            order_type=order.order_type,
+            product=self._PRODUCT[order.product],
+            validity=self._VALIDITY[order.validity],
+        )
+
+    def _prices(self, order: BrokerOrder) -> tuple[float, float]:
+        """(limitPrice, stopPrice), with the field each type does not use at 0."""
+        limit = float(order.price) if order.order_type in {LIMIT, STOP_LIMIT} else 0.0
+        stop = float(order.trigger_price) if order.order_type in {STOP_LIMIT, STOP_MARKET} else 0.0
+        return limit, stop
+
+    async def submit(self, order: BrokerOrder, description: BrokerOrderDescription) -> BrokerSubmission:
+        from app.services.fyers_orders import (
+            FyersApiError,
+            FyersAuthError,
+            FyersTransportUnknown,
+            order_tag,
+        )
+
+        if not description.resolved:
+            return BrokerSubmission(status=REJECTED, detail=description.detail, failure_name="SYMBOL_UNRESOLVED")
+        try:
+            tag = order_tag(order.client_order_id)
+        except ValueError as exc:
+            # Refused before anything is sent: an order recovery could not find
+            # is worse than an order not placed.
+            return BrokerSubmission(status=REJECTED, detail=str(exc), failure_name="TAG_UNREPRESENTABLE")
+
+        limit, stop = self._prices(order)
+        try:
+            order_ids = await self._client.place_order(
+                symbol=description.symbol,
+                qty=order.quantity,
+                side=self._SIDE[order.side],
+                order_type=self._ORDER_TYPE[order.order_type],
+                product=description.product,
+                limit_price=limit,
+                stop_price=stop,
+                validity=description.validity,
+                tag=tag,
+            )
+        except FyersTransportUnknown as exc:
+            return BrokerSubmission(status=UNKNOWN, detail=str(exc))
+        except FyersAuthError as exc:
+            return BrokerSubmission(status=REJECTED, detail=str(exc), failure_name="UNAUTHORISED")
+        except FyersApiError as exc:
+            return BrokerSubmission(
+                status=REJECTED,
+                detail=str(exc),
+                failure_code=str(exc.code) if exc.code is not None else None,
+            )
+
+        if not order_ids:
+            return BrokerSubmission(status=UNKNOWN, detail="Broker accepted without returning an order id.")
+        return BrokerSubmission(status=ACCEPTED, broker_order_ids=order_ids, detail=f"Accepted as {', '.join(order_ids)}")
+
+    async def cancel(self, broker_order_id: str) -> tuple[bool, str]:
+        from app.services.fyers_orders import FyersError
+
+        try:
+            data = await self._client.cancel_order(broker_order_id)
+        except FyersError as exc:
+            return False, f"Cancellation failed: {exc}"
+        if data.get("s") != "ok":
+            return False, "Cancellation was not confirmed by the broker."
+        return True, "Broker accepted the cancellation; confirm from the order book."
+
+    async def order_book(self) -> list[dict[str, Any]]:
+        return await self._client.order_book()
+
+    async def positions(self) -> list[dict[str, Any]]:
+        return await self._client.positions()
+
+    async def normalised_holdings(self) -> dict[str, int]:
+        """Delivery shares per Upstox-style token (``NSE_EQ|<ISIN>``), so the
+        portfolio desk can compare them with what it planned.
+
+        ``remainingQuantity`` (start of day less today's sales) plus T1, the
+        smaller reading of what can still be sold. The desk only uses this to
+        refuse, so the smaller number is the safe one.
+        """
+        out: dict[str, int] = {}
+        for raw in await self._client.holdings():
+            if not isinstance(raw, dict):
+                continue
+            isin = _text_or_none(raw.get("isin"))
+            if not isin or str(raw.get("exchange", "10")) not in {"10", "NSE"}:
+                continue
+            settled = _decimal_or_none(raw.get("remainingQuantity"))
+            if settled is None:
+                settled = _decimal_or_none(raw.get("quantity")) or Decimal("0")
+            t1 = _decimal_or_none(raw.get("qty_t1")) or Decimal("0")
+            token = f"NSE_EQ|{isin}"
+            out[token] = out.get(token, 0) + int(settled + t1)
+        return out
+
+    async def order_margin(self, order: BrokerOrder, description: BrokerOrderDescription) -> MarginQuote:
+        """``margin_total`` (extra margin after existing positions) against
+        ``margin_avail`` (already net of margin in use), as Fyers documents."""
+        from app.services.fyers_orders import FyersError
+
+        if not description.resolved:
+            return MarginQuote(False, None, None, description.detail)
+        limit, stop = self._prices(order)
+        try:
+            data = await self._client.order_margin(
+                symbol=description.symbol,
+                qty=order.quantity,
+                side=self._SIDE[order.side],
+                order_type=self._ORDER_TYPE[order.order_type],
+                product=description.product,
+                limit_price=limit,
+                stop_price=stop,
+            )
+        except FyersError as exc:
+            return MarginQuote(False, None, None, f"Margin check failed: {exc}")
+
+        required = _decimal_or_none(data.get("margin_total"))
+        available = _decimal_or_none(data.get("margin_avail"))
+        if required is None or available is None:
+            return MarginQuote(False, required, available, "Broker margin response was not readable.")
+        if required > available:
+            return MarginQuote(True, required, available, f"Order needs {required} against {available} available.")
+        return MarginQuote(True, required, available, f"Broker margin {available} covers {required}.")
+
+    def _status(self, value: Any) -> str:
+        code = _int_or_none(value)
+        return self._STATUS.get(code, STATUS_UNREADABLE) if code is not None else STATUS_UNREADABLE
+
+    async def normalised_orders(self) -> list[BrokerOrderRecord]:
+        records = []
+        for raw in await self._client.order_book():
+            if not isinstance(raw, dict):
+                continue
+            side = _int_or_none(raw.get("side"))
+            kind = _int_or_none(raw.get("type"))
+            records.append(
+                BrokerOrderRecord(
+                    broker_order_id=str(raw.get("id") or "").strip(),
+                    client_order_id=self.find_client_order_id(raw),
+                    status=self._status(raw.get("status")),
+                    symbol=str(raw.get("symbol") or "unknown"),
+                    side=self._SIDE_BACK.get(side) if side is not None else None,
+                    order_type=self._ORDER_TYPE_BACK.get(kind) if kind is not None else None,
+                    quantity=_int_or_none(raw.get("qty")),
+                    filled_quantity=_int_or_none(raw.get("filledQty")),
+                    # tradedPrice is the average fill; 0 on an unfilled order is
+                    # "no fill", not a price.
+                    average_price=(_decimal_or_none(raw.get("tradedPrice")) or None),
+                    placed_at=_timestamp_or_none(raw.get("orderDateTime")),
+                    trigger_price=_decimal_or_none(raw.get("stopPrice")),
+                    status_message=_text_or_none(raw.get("message")),
+                    limit_price=_decimal_or_none(raw.get("limitPrice")),
+                    raw=raw,
+                )
+            )
+        return records
+
+    async def normalised_positions(self) -> list[BrokerPositionRecord]:
+        records = []
+        for raw in await self._client.positions():
+            if not isinstance(raw, dict):
+                continue
+            records.append(
+                BrokerPositionRecord(
+                    symbol=str(raw.get("symbol") or "unknown"),
+                    net_quantity=_decimal_or_none(raw.get("netQty")),
+                    day_pnl=_combined_pnl(
+                        raw, total_keys=("pl",), parts=("realized_profit", "unrealized_profit")
+                    ),
+                    realised=_decimal_or_none(raw.get("realized_profit")),
+                    unrealised=_decimal_or_none(raw.get("unrealized_profit")),
+                    average_price=_decimal_or_none(raw.get("netAvg") or raw.get("avgPrice")),
+                    last_price=_decimal_or_none(raw.get("ltp")),
+                    # Fyers has no Upstox token on a position; matching falls
+                    # back to the symbol, which describe() wrote in Fyers' form.
+                    instrument_token=None,
+                    raw=raw,
+                )
+            )
+        return records
+
+    def find_client_order_id(self, record: dict[str, Any]) -> str | None:
+        """``1:sidra0123456789abcdef`` back to ``sidra-0123456789abcdef``.
+
+        Only a tag of exactly our shape is turned back into our id. Anything
+        else is returned as Fyers wrote it, which cannot equal any id of ours,
+        so a stranger's order can never be mistaken for one we placed.
+        """
+        from app.services.fyers_orders import tag_from_book
+        from app.services.live_orders import CLIENT_ORDER_ID_PREFIX
+
+        tag = tag_from_book(record.get("orderTag"))
+        if tag is None:
+            return None
+        rest = tag[len(CLIENT_ORDER_ID_PREFIX) :]
+        if tag.startswith(CLIENT_ORDER_ID_PREFIX) and re.fullmatch(r"[0-9a-f]{16}", rest):
+            return f"{CLIENT_ORDER_ID_PREFIX}-{rest}"
+        return tag
