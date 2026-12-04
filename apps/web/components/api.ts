@@ -468,6 +468,9 @@ export type SwingCharges = { brokerage_per_order: number; stt_percent: number; e
 export type RoundTrip = { trade_value: number; buy: number; sell: number; total: number; lines: Record<string, number> };
 export type CredentialField = { name: string; label: string; kind: "secret" | "identifier" | "text" | "boolean"; help: string; configured: boolean; source: "screen" | "server file" | null; shown: string | null; value: boolean | null };
 export type UpstoxAccountView = { fields: CredentialField[]; login_ready: boolean; auto_login_ready: boolean; token_valid_until: string | null; account: "1" | "2"; label: string; active: boolean };
+export type BrokerRow = { symbol: string; quantity: number | null; average_price: number | null; last_price: number | null; pnl: number | null; product: string | null };
+export type BrokerOrderRow = { symbol: string; side: string | null; quantity: number | null; filled: number | null; status: string | null; order_type: string | null; price: number | null; trigger: number | null; placed_at: string | null; order_id: string | null };
+export type BrokerAccount = { broker: string; fetched_at: string; funds_available: number | null; positions: BrokerRow[]; holdings: BrokerRow[]; orders: BrokerOrderRow[]; warnings: string[] };
 export type ConnectionsView = {
   encryption_ready: boolean;
   upstox: UpstoxAccountView;
@@ -747,6 +750,7 @@ export const api = {
   completeFyersLogin: (authCode: string, state: string) =>
     request<{ status: string; expires_at: string }>(`/connections/fyers/callback?auth_code=${encodeURIComponent(authCode)}&state=${encodeURIComponent(state)}`),
   refreshFyers: () => request<{ status: string; expires_at: string }>("/connections/fyers/refresh", { method: "POST" }),
+  brokerAccount: (broker: "fyers" | "firstock") => request<BrokerAccount>(`/connections/${broker}/account`),
   charges: () => request<ChargesView>("/charges"),
   swingSettings: () => request<SwingSettingsView>("/settings/swing"),
   saveSwingSettings: (values: Record<string, unknown>, reason: string) =>
