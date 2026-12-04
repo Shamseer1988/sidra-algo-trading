@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.db.models import ApplicationSetting
+from app.services.desks import INTRADAY_DESK, SWING_DESK, normalise_desk
 from app.services.broker_adapter import (
     BROKER_FIRSTOCK,
     BROKER_FYERS,
@@ -48,19 +49,32 @@ class BrokerNotSelectedError(RuntimeError):
     """
 
 
-async def selected_live_broker(session: AsyncSession) -> str:
-    """Which broker an operator selected, from the trading controls.
+async def selected_live_broker(session: AsyncSession, desk: str = INTRADAY_DESK) -> str:
+    """Which broker an operator selected for this desk, from the trading controls.
 
     Read here rather than passed in, so that every submission path resolves it
     the same way and a caller cannot supply a broker the operator did not pick.
+    The intraday desk uses ``live_broker``; the portfolio (swing) desk uses
+    ``portfolio_live_broker``, where SAME means ``live_broker``.
     """
     # Imported inside the function: the settings route imports the live modules
     # for its own types, and a module-level import would close the cycle.
-    from app.api.routes.settings import DEFAULT_TRADING_CONTROLS, TRADING_KEY, TradingControls
+    from app.api.routes.settings import DEFAULT_TRADING_CONTROLS, TRADING_KEY, TradingControls, desk_routes
 
     setting = await session.get(ApplicationSetting, TRADING_KEY)
     controls = TradingControls.model_validate(setting.value if setting else DEFAULT_TRADING_CONTROLS)
-    return controls.live_broker
+    intraday, portfolio = desk_routes(controls.model_dump())
+    return portfolio if normalise_desk(desk) == SWING_DESK else intraday
+
+
+async def brokers_in_use(session: AsyncSession) -> list[str]:
+    """Every broker a desk currently sends orders to, intraday's first, no NONE."""
+    out: list[str] = []
+    for desk in (INTRADAY_DESK, SWING_DESK):
+        broker = (await selected_live_broker(session, desk) or "").strip().upper()
+        if broker in SUPPORTED_BROKERS and broker not in out:
+            out.append(broker)
+    return out
 
 
 def _require_supported(broker: str) -> str:
@@ -128,8 +142,9 @@ async def _adapter(
     broker: str | None,
     *,
     submitting: bool,
+    desk: str = INTRADAY_DESK,
 ) -> BrokerAdapter:
-    name = _require_supported(broker if broker is not None else await selected_live_broker(session))
+    name = _require_supported(broker if broker is not None else await selected_live_broker(session, desk))
     if name == BROKER_UPSTOX:
         return UpstoxAdapter(await _upstox_client(settings, submitting=submitting))
     if name == BROKER_FIRSTOCK:
@@ -146,20 +161,24 @@ async def live_order_adapter(
     settings: Settings,
     session: AsyncSession,
     broker: str | None = None,
+    *,
+    desk: str = INTRADAY_DESK,
 ) -> BrokerAdapter:
     """Authenticate and return a submission-capable adapter.
 
     Raises rather than returning None. A caller that forgot to check a None
     would proceed as though it had an adapter; a raise cannot be ignored by
-    accident.
+    accident. ``desk`` picks that desk's broker when ``broker`` is not given.
     """
-    return await _adapter(settings, session, broker, submitting=True)
+    return await _adapter(settings, session, broker, submitting=True, desk=desk)
 
 
 async def live_report_adapter(
     settings: Settings,
     session: AsyncSession,
     broker: str | None = None,
+    *,
+    desk: str = INTRADAY_DESK,
 ) -> BrokerAdapter:
     """Authenticate and return a read-only adapter.
 
@@ -168,4 +187,19 @@ async def live_report_adapter(
     during recovery, where the thing being resolved is an order that may already
     exist: code that could send one there turns an uncertain order into two.
     """
-    return await _adapter(settings, session, broker, submitting=False)
+    return await _adapter(settings, session, broker, submitting=False, desk=desk)
+
+
+async def live_report_adapters(settings: Settings, session: AsyncSession) -> list[BrokerAdapter]:
+    """One read-only adapter per broker a desk sends orders to, intraday's first.
+
+    For reconciliation: with the desks on two brokers, checking only one would
+    leave the other account's orders and positions unchecked. Raises
+    ``BrokerNotSelectedError`` when no desk has a broker, as the single-broker
+    call does, and lets a login failure on any of them propagate: a broker that
+    cannot be read is a reason not to trade, not one to skip.
+    """
+    brokers = await brokers_in_use(session)
+    if not brokers:
+        _require_supported(await selected_live_broker(session))
+    return [await _adapter(settings, session, broker, submitting=False) for broker in brokers]

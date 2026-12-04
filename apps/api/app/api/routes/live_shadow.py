@@ -21,10 +21,10 @@ from app.services.live_activation import (
     current_activation,
     revoke_live_activation,
 )
-from app.services.live_execution_gateway import BrokerNotSelectedError, live_report_adapter
+from app.services.live_execution_gateway import BrokerNotSelectedError, live_report_adapter, live_report_adapters
 from app.services.live_order_recovery import resolve_submission, unresolved_submissions
 from app.services.live_readiness import inspect_live_readiness
-from app.services.live_reconciliation import persist_live_reconciliation, reconcile_live_execution
+from app.services.live_reconciliation import persist_live_reconciliation, reconcile_brokers
 from app.services.live_shadow import summarize_live_shadow
 
 router = APIRouter(prefix="/live-shadow", tags=["Live shadow"])
@@ -121,13 +121,13 @@ async def reconcile(
     nothing to compare against and a recorded verdict would be misleading.
     """
     try:
-        adapter = await live_report_adapter(settings, session)
+        adapters = await live_report_adapters(settings, session)
     except BrokerNotSelectedError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Broker login failed: {exc}") from exc
 
-    report = await reconcile_live_execution(session, adapter)
+    report = await reconcile_brokers(session, adapters)
     record = await persist_live_reconciliation(session, report)
     session.add(
         AuditLog(

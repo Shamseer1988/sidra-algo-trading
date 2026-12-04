@@ -380,7 +380,7 @@ async def propose(session: AsyncSession, settings, calendar, today: date) -> dic
         tokens = set(holdings(lots)) | {s.token for s in ranking[: pd.N_KEEP]}
         refs = {t: c[0] for t in tokens if (c := market.close_on_or_before(t, today - timedelta(days=1)))}
         closes = {t: c[0] for t in tokens if (c := market.close_on_or_before(t, signal))}
-        adapter = await live_order_adapter(settings, session)
+        adapter = await live_order_adapter(settings, session, desk=SWING_DESK)
         broker = await _broker_holdings(adapter)
         result = build_plan(
             PlanInputs(
@@ -671,7 +671,7 @@ async def tick(settings, calendar, now: datetime | None = None) -> str:  # noqa:
         working = plan is not None and plan["status"] in (*ACTIVE, CLOSING)
 
         if working and (stale or clock >= CANCEL_AT):
-            adapter = await live_order_adapter(settings, session)
+            adapter = await live_order_adapter(settings, session, desk=SWING_DESK)
             await close(session, adapter, plan, date.fromisoformat(plan["created_on"]))
             await session.commit()
             if plan["status"] == CLOSED:
@@ -687,7 +687,7 @@ async def tick(settings, calendar, now: datetime | None = None) -> str:  # noqa:
                 # Switched off after approval: nothing more is sent; 3:00 PM
                 # still cancels and books whatever was already working.
                 return "disabled"
-            adapter = await live_order_adapter(settings, session)
+            adapter = await live_order_adapter(settings, session, desk=SWING_DESK)
             redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
             try:
                 await execute(session, settings, adapter, redis, plan)
