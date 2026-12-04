@@ -275,6 +275,11 @@ def download(isin: str, kind: str, frm: date, to: date) -> list[str]:
     return candle_lines(json.loads(body)) if body else []
 
 
+def session_over(now: datetime) -> bool:
+    """Today is processed only once its 15:15 exit bar and the close are in (15:35 IST)."""
+    return now.astimezone(IST).strftime("%H:%M") >= "15:35"
+
+
 def held_until(index: dict, isin: str) -> date | None:
     return date.fromisoformat(index[isin]) if isin in index else None
 
@@ -322,7 +327,7 @@ def append_rows(path: str, fields: list[str], rows: list[dict]) -> None:
 # ---------------------------------------------------------------- run
 
 
-def process(root: str, today: date) -> list[str]:
+def process(root: str, today: date, now: datetime | None = None) -> list[str]:
     bhav = os.path.join(root, "bhav")
     os.makedirs(os.path.join(root, "5m"), exist_ok=True)
     index_path = os.path.join(root, "5m_index.json")
@@ -336,6 +341,9 @@ def process(root: str, today: date) -> list[str]:
         if d.weekday() < 5:
             fetch_bhav(bhav, d)
     due = [d for d in sessions_since(FORWARD_START, today) if d.isoformat() not in done]
+    if today in due and not session_over(now or datetime.now(IST)):
+        due.remove(today)
+        log.append(f"{today}: not processed yet, the session is still open (runs after 15:35 IST)")
     for day in due:
         files = rs.bhav_files(bhav, None, day - timedelta(days=1))
         if not files or files[-1][0] < day - timedelta(days=5):

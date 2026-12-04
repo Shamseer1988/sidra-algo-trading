@@ -113,3 +113,11 @@ def test_summary_and_the_decision_rule():
     assert weak["trades"] == 100 and weak["mean_minus_2se"] < 0 and weak["decision"].startswith("FAIL")
     assert fw.summarise(rows[:10])[fw.PRIMARY]["decision"] == "COLLECTING"
     assert fw.summarise([])["C_DOWN_2R"]["trades"] == 0
+
+
+def test_today_waits_for_the_close():
+    from datetime import datetime
+
+    assert not fw.session_over(datetime(2026, 12, 4, 14, 0, tzinfo=fw.IST))
+    assert fw.session_over(datetime(2026, 12, 4, 15, 35, tzinfo=fw.IST))
+    assert fw.session_over(datetime(2026, 12, 4, 13, 10, tzinfo=fw.timezone.utc))  # 18:40 IST
