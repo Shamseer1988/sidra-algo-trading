@@ -26,9 +26,10 @@ refuses every swing order regardless.
 """
 
 import asyncio
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 
 import structlog
+from redis.asyncio import Redis
 from sqlalchemy import select
 
 from app.core.config import get_settings
@@ -233,11 +234,39 @@ async def announce(settings, report: EveningReport, logger) -> None:  # noqa: AN
         logger.warning("swing.telegram_failed", error=f"{type(exc).__name__}: {exc}")
 
 
+HEARTBEAT_KEY = "swing:heartbeat"
+HEARTBEAT_SECONDS = 60
+HEARTBEAT_EXPIRY_SECONDS = 180
+
+
+async def heartbeat(settings, logger) -> None:  # noqa: ANN001
+    """Say "still running" every minute, for /health/workers and the monitor that polls it.
+
+    Its own task because the cycle sleeps fifteen minutes and an evening fetch can
+    run long: a heartbeat written only by the cycle would go quiet on a healthy
+    worker. This proves the process is up; the cycle logs its own failures. A Redis
+    blip is logged and retried, never raised: it must not stop the worker it reports on.
+    """
+    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    try:
+        while True:
+            try:
+                await redis.set(HEARTBEAT_KEY, datetime.now(UTC).isoformat(), ex=HEARTBEAT_EXPIRY_SECONDS)
+            except Exception:
+                logger.warning("swing.heartbeat_failed")
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+    finally:
+        await redis.aclose()
+
+
 async def run() -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
     logger = structlog.get_logger("swing")
     logger.info("swing.worker_started", paper_only=True)
+    # Held in a local for the life of run(): an unreferenced task can be garbage-collected.
+    beat = asyncio.create_task(heartbeat(settings, logger))
+    logger.debug("swing.heartbeat_started", task=beat.get_name())
     last_fetch: float | None = None  # None: fetch at the next look
     loop = asyncio.get_running_loop()
     while True:
