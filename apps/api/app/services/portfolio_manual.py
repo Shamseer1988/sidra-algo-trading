@@ -228,7 +228,9 @@ def match_fills(lines: list[dict], trades: list[dict], source: str) -> dict[str,
         product = str(trade.get("product") or "")
         key = (symbol_key(trade["symbol"]), trade["side"])
         if product and product not in {"CNC", "DELIVERY", "D"}:
-            outside.append({**_row(key, trade["quantity"], trade["price"] * trade["quantity"]), "note": f"{product}, not delivery"})
+            outside.append(
+                {**_row(key, trade["quantity"], trade["price"] * trade["quantity"]), "note": f"{product}, not delivery"}
+            )
             continue
         qty_value = totals.setdefault(key, [ZERO, ZERO])
         qty_value[0] += trade["quantity"]
@@ -271,7 +273,9 @@ def _row(key: tuple[str, str], quantity: int, value: Decimal) -> dict[str, Any]:
 # ---------------------------------------------------------------- NRI TDS (pure)
 
 
-def realised_gains(lots: list[dict], token: str, quantity: int, net_per_share: Decimal, sold: date) -> tuple[Decimal, Decimal]:
+def realised_gains(
+    lots: list[dict], token: str, quantity: int, net_per_share: Decimal, sold: date
+) -> tuple[Decimal, Decimal]:
     """(short-term, long-term) gain of selling ``quantity`` of ``token`` from the oldest lots. Does not change ``lots``."""
     short = long = ZERO
     left = quantity
@@ -372,7 +376,14 @@ def set_actual_tds(book_value: dict, day: date, amount: Decimal) -> Decimal:
     entries = [e for e in tax["entries"] if e["date"] == day.isoformat()]
     if not entries:
         tax["entries"].append(
-            {"date": day.isoformat(), "plan_id": None, "short_gain": "0", "long_gain": "0", "estimated": "0", "actual": None}
+            {
+                "date": day.isoformat(),
+                "plan_id": None,
+                "short_gain": "0",
+                "long_gain": "0",
+                "estimated": "0",
+                "actual": None,
+            }
         )
         entries = tax["entries"][-1:]
     booked = sum((Decimal(e["actual"] if e["actual"] is not None else e["estimated"]) for e in entries), ZERO)
@@ -568,9 +579,7 @@ async def close_day(session: AsyncSession, plan_id: str, finish_month: bool, use
 
     plan = _check_plan(await pl.current_plan(session), plan_id)
     unbooked = [
-        line["symbol"]
-        for line in plan["lines"]
-        if int(line.get("filled") or 0) > int(line.get("applied") or 0)
+        line["symbol"] for line in plan["lines"] if int(line.get("filled") or 0) > int(line.get("applied") or 0)
     ]
     if unbooked:
         raise ValueError(f"Confirm the fills first; not booked yet: {', '.join(unbooked)}.")
@@ -647,7 +656,11 @@ async def manual_tick(settings, calendar, now: datetime) -> str:  # noqa: ANN001
         cfg = await pl.live_settings(session)
         plan = await pl.current_plan(session)
         if plan is not None and plan["status"] == OPEN:
-            if plan["created_on"] == today.isoformat() and clock >= AUTO_READ_AT and plan.get("auto_read_on") != today.isoformat():
+            if (
+                plan["created_on"] == today.isoformat()
+                and clock >= AUTO_READ_AT
+                and plan.get("auto_read_on") != today.isoformat()
+            ):
                 plan["auto_read_on"] = today.isoformat()
                 await pl.save_plan(session, plan)
                 await session.commit()
@@ -675,7 +688,8 @@ async def manual_tick(settings, calendar, now: datetime) -> str:  # noqa: ANN001
             and plan["status"] == pl.REJECTED
             and plan.get("refused")
             and not plan.get("rejected_reason")
-            and (now - datetime.fromisoformat(plan.get("tried_at") or plan["created_at"])).total_seconds() >= RETRY_REFUSED_MINUTES * 60
+            and (now - datetime.fromisoformat(plan.get("tried_at") or plan["created_at"])).total_seconds()
+            >= RETRY_REFUSED_MINUTES * 60
         )
         if not (fresh or retry):
             return "idle"
@@ -748,7 +762,10 @@ async def announce(settings, plan: dict, what: str, detail: str = "") -> None:  
             "It is tried again every 15 minutes until 2:00 PM, or press Make plan on the Portfolio screen."
         )
     elif what == "proposed" and plan["status"] == OPEN:
-        rows = [f"{line['side']} {escape(line['symbol'])} {line['quantity']} @ {line['limit_price']}" for line in plan["lines"]]
+        rows = [
+            f"{line['side']} {escape(line['symbol'])} {line['quantity']} @ {line['limit_price']}"
+            for line in plan["lines"]
+        ]
         text = (
             f"\U0001f4cb <b>SIP PLAN {plan['month']}</b> ({plan['variant']}) — place these on Kite, sells first\n\n"
             + "\n".join(rows[:40])

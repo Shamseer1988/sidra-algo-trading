@@ -348,7 +348,9 @@ async def manual_close(
 
 
 @router.post("/live/manual/tds")
-async def manual_tds(request: TaxEntry, session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))) -> dict:
+async def manual_tds(
+    request: TaxEntry, session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> dict:
     """Zerodha's actual TDS for a day, from its TDS statement; replaces the desk's estimate."""
     from app.services import portfolio_manual as pm
 

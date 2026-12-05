@@ -566,9 +566,7 @@ async def save_zerodha(
 
 
 @router.post("/zerodha/authorize", response_model=OAuthStart)
-async def start_zerodha_login(
-    settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))
-) -> OAuthStart:
+async def start_zerodha_login(settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))) -> OAuthStart:
     import json
     import secrets
 
@@ -609,13 +607,17 @@ async def complete_zerodha_login(
     except (ValueError, KeyError, TypeError):
         user_id = None
     if user_id is None:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid or expired login state. Start the Zerodha login again.")
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "Invalid or expired login state. Start the Zerodha login again."
+        )
     async with SessionLocal() as session:
         user = await session.get(User, user_id)
     if user is None or not user.is_active or user.role != UserRole.ADMIN:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Unauthorized or inactive admin user")
     try:
-        expires_at = await zerodha_read.exchange_request_token(await _zerodha_settings(settings), request_token, user_id)
+        expires_at = await zerodha_read.exchange_request_token(
+            await _zerodha_settings(settings), request_token, user_id
+        )
     except zerodha_read.ZerodhaError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
     await _audit(user, "connections.zerodha_logged_in", {"expires_at": expires_at.isoformat()})

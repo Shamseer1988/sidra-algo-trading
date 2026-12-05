@@ -161,7 +161,9 @@ def test_a_confirm_cannot_unbook_needs_a_price_and_cannot_sell_what_the_desk_nev
     problems = pm.apply_reading(plan, [{"n": 3, "filled": 5, "average_price": "700"}])
     assert "already booked" in problems[0]
     assert "average price" in pm.apply_reading(plan, [{"n": 4, "filled": 10, "average_price": None}])[0]
-    oversold = pm.apply_reading(plan, [{"n": 2, "filled": 9, "average_price": "100"}, {"n": 1, "filled": 6, "average_price": "100"}])
+    oversold = pm.apply_reading(
+        plan, [{"n": 2, "filled": 9, "average_price": "100"}, {"n": 1, "filled": 6, "average_price": "100"}]
+    )
     assert "not the desk's" in oversold[0]
     assert plan["lines"][0]["filled"] == 0  # nothing was put on the plan
 
@@ -170,9 +172,12 @@ def test_an_edited_line_is_marked_manual_and_an_unchanged_one_keeps_its_source()
     plan = plan_of([dict(x) for x in PLAN_LINES])
     trades, _ = pm.parse_tradebook(CONSOLE_CSV, DAY)
     plan["reading"] = pm.match_fills(plan["lines"], trades, "CSV")
-    assert pm.apply_reading(
-        plan, [{"n": 3, "filled": 7, "average_price": "702.85"}, {"n": 4, "filled": 12, "average_price": "318"}]
-    ) == []
+    assert (
+        pm.apply_reading(
+            plan, [{"n": 3, "filled": 7, "average_price": "702.85"}, {"n": 4, "filled": 12, "average_price": "318"}]
+        )
+        == []
+    )
     assert plan["lines"][2]["fill_source"] == "CSV"
     assert plan["lines"][3]["fill_source"] == "MANUAL" and plan["lines"][3]["filled"] == 12
 
@@ -335,10 +340,22 @@ async def test_a_manual_day_plans_reads_confirms_and_closes_without_touching_an_
     class Reader:
         async def trades(self):
             return [
-                {"tradingsymbol": "DEF", "exchange": "NSE", "transaction_type": "BUY", "quantity": 7,
-                 "average_price": 702.85, "product": "CNC"},
-                {"tradingsymbol": "GHI", "exchange": "NSE", "transaction_type": "BUY", "quantity": 10,
-                 "average_price": 318.40, "product": "CNC"},
+                {
+                    "tradingsymbol": "DEF",
+                    "exchange": "NSE",
+                    "transaction_type": "BUY",
+                    "quantity": 7,
+                    "average_price": 702.85,
+                    "product": "CNC",
+                },
+                {
+                    "tradingsymbol": "GHI",
+                    "exchange": "NSE",
+                    "transaction_type": "BUY",
+                    "quantity": 10,
+                    "average_price": 318.40,
+                    "product": "CNC",
+                },
             ]
 
     async def connect(_settings):  # noqa: ANN001
@@ -363,7 +380,9 @@ async def test_a_manual_day_plans_reads_confirms_and_closes_without_touching_an_
         assert plan["status"] == pm.OPEN and plan["lines"][0]["applied"] == 0  # read, not booked
         with pytest.raises(ValueError, match="not yet confirmed"):
             await pm.close_day(session, plan["id"], False, None, "done for today")
-        edits = [{"n": r["n"], "filled": r["filled"], "average_price": r["average_price"]} for r in plan["reading"]["lines"]]
+        edits = [
+            {"n": r["n"], "filled": r["filled"], "average_price": r["average_price"]} for r in plan["reading"]["lines"]
+        ]
         plan = await pm.confirm(session, plan["id"], edits, None, DAY)
         book_value = await pl.book(session)
         assert {(lot["symbol"], lot["quantity"]) for lot in book_value["lots"]} == {("DEF", 7), ("GHI", 10)}

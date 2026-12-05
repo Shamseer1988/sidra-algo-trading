@@ -93,7 +93,10 @@ async def _store(settings: Settings, token: str, expires_at: datetime, user_id: 
         if row is None:
             session.add(
                 BrokerCredential(
-                    provider=ACCESS_ROW, encrypted_access_token=encrypted, expires_at=expires_at, updated_by_user_id=user_id
+                    provider=ACCESS_ROW,
+                    encrypted_access_token=encrypted,
+                    expires_at=expires_at,
+                    updated_by_user_id=user_id,
                 )
             )
         else:
@@ -156,7 +159,9 @@ class KiteReader:
     async def connect(cls, settings: Settings) -> KiteReader:
         token = await load_access_token(settings)
         if not token:
-            raise ZerodhaError("Not logged in to Zerodha today. Log in from the Portfolio screen or Settings > Connections.")
+            raise ZerodhaError(
+                "Not logged in to Zerodha today. Log in from the Portfolio screen or Settings > Connections."
+            )
         return cls(settings, token)
 
     async def _get(self, url: str) -> Any:
