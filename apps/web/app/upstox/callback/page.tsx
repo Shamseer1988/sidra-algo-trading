@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CheckCircle2, AlertCircle, Loader2, ArrowRight } from "lucide-react";
 import { api } from "../../../components/api";
+import { BrandLockup } from "../../../components/brand";
 
 function CallbackHandler() {
   const router = useRouter();
@@ -53,9 +54,7 @@ function CallbackHandler() {
 
   return (
     <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-terminal-900 p-8 shadow-2xl shadow-black/40">
-      <div className="flex items-center gap-3 text-sm font-semibold tracking-[.2em] text-bullish mb-6">
-        <span className="h-2.5 w-2.5 rounded-full bg-bullish" /> SIDRA ALGO
-      </div>
+      <div className="mb-6"><BrandLockup size={36} compact /></div>
 
       {status === "loading" && (
         <div className="space-y-4 text-center py-6">

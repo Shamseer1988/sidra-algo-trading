@@ -160,7 +160,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .theme-control option, .field-input option { background: var(--surface); color: var(--foreground); }
   .market-clock { color: var(--foreground); font-variant-numeric: tabular-nums; @apply hidden items-center gap-2 text-xs font-semibold tracking-wide sm:inline-flex; }
   .market-clock span { color: var(--muted); @apply text-[9px] font-bold tracking-[.16em]; }
-  .brand-mark { background: linear-gradient(135deg, var(--primary), color-mix(in srgb, var(--primary) 60%, var(--info) 40%)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 8px 20px color-mix(in srgb, var(--primary) 22%, transparent); color: var(--primary-contrast); @apply grid h-9 w-9 shrink-0 place-items-center rounded-md; }
   .icon-button { border: 1px solid var(--glass-border); background: var(--glass-muted); color: var(--muted-strong); @apply grid h-8 w-8 place-items-center rounded-md transition; }
   .icon-button:hover { color: var(--foreground); border-color: var(--glass-border-strong); }
   .user-menu { border: 1px solid var(--glass-border); background: var(--glass-muted); color: var(--foreground); @apply grid h-8 w-8 place-items-center rounded-full text-xs font-bold; }
