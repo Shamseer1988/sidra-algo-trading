@@ -1,9 +1,10 @@
 "use client";
 
-import { Activity, ChevronDown, ChevronRight, CircleUserRound, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleUserRound, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useState } from "react";
 
 import type { User } from "../api";
+import { BrandIcon, BrandWordmark } from "../brand";
 import { visibleSections, type DeskState } from "../../lib/desks";
 import { navigationSections, type WorkspaceId } from "../../lib/navigation";
 
@@ -30,10 +31,9 @@ export function TerminalSidebar({
   return (
     <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""} ${collapsed ? "sidebar-collapsed" : ""}`}>
       <div className={`flex items-center gap-3 px-5 py-5 ${collapsed ? "lg:justify-center lg:px-3" : ""}`}>
-        <span className="brand-mark"><Activity className="h-5 w-5" /></span>
+        <BrandIcon size={36} />
         <span className={`min-w-0 ${collapsed ? "lg:hidden" : ""}`}>
-          <span className="block text-sm font-bold tracking-[.14em] text-white">SIDRA ALGO</span>
-          <span className="mt-0.5 block text-[9px] font-semibold tracking-[.18em] text-slate-500">TRADING TERMINAL</span>
+          <BrandWordmark compact />
         </span>
       </div>
 
