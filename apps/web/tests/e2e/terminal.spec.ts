@@ -3052,6 +3052,15 @@ const CONNECTIONS = {
     ],
     login_ready: false,
   },
+  zerodha: {
+    fields: [
+      cred("api_key", "API key", "identifier", false, null, null),
+      cred("api_secret", "API secret", "secret", false, null, null),
+      cred("redirect_uri", "Redirect URL", "text", false, null, null),
+    ],
+    login_ready: false,
+    token_valid_until: null as string | null,
+  },
   roles: [
     { job: "Market data (scanner feed)", broker: "Upstox (Account 1)", note: "Candles and live quotes." },
     { job: "Intraday live orders", broker: "Upstox (Account 1)", note: "The live_broker trading setting." },
@@ -3285,6 +3294,12 @@ test.describe("Swing trading settings", () => {
     await expect(page.getByTestId("upstox-modal")).toHaveCount(0);
     await page.getByTestId("broker-firstock").click();
     await expect(page.getByTestId("firstock-modal")).toContainText("Orders through Firstock: only when it is the live broker");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("broker-zerodha")).toContainText("Read-only");
+    await page.getByTestId("broker-zerodha").click();
+    await expect(page.getByTestId("zerodha-modal")).toContainText("no order is ever sent through Zerodha");
+    await expect(page.getByTestId("zerodha-modal").getByRole("button", { name: "Log in to Zerodha" })).toBeDisabled();
+    await expect(page.getByTestId("zerodha-account-button")).toHaveCount(0);
   });
 });
 
