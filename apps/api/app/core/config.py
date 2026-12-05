@@ -59,6 +59,11 @@ class Settings(BaseSettings):
     fyers_client_id: str | None = None
     fyers_pin: str | None = None
     fyers_auto_refresh_enabled: bool = False
+    # Zerodha Kite Connect (Settings > Connections). Read-only: the monthly SIP
+    # desk reads holdings and the day's trades. No order path reads these.
+    zerodha_api_key: str | None = None
+    zerodha_api_secret: str | None = None
+    zerodha_redirect_uri: str | None = None
     firstock_api_key: str | None = None
     firstock_vendor_code: str | None = None
     firstock_user_id: str | None = None
@@ -158,6 +163,15 @@ class Settings(BaseSettings):
     def fyers_oauth_is_configured(self) -> bool:
         return bool(
             self.fyers_app_id and self.fyers_secret_id and self.fyers_redirect_uri and self.upstox_token_encryption_key
+        )
+
+    @property
+    def zerodha_oauth_is_configured(self) -> bool:
+        return bool(
+            self.zerodha_api_key
+            and self.zerodha_api_secret
+            and self.zerodha_redirect_uri
+            and self.upstox_token_encryption_key
         )
 
     @property

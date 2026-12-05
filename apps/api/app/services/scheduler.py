@@ -868,8 +868,25 @@ def _make_portfolio_live_job(settings: Settings, calendar: TradingCalendar):
         except Exception as exc:  # noqa: BLE001 - a failed run is retried in two minutes
             logger.exception("scheduler.portfolio_live_failed", error=str(exc))
             return
-        if step not in {"runtime", "closed", "disabled", "idle"}:
+        if step not in {"runtime", "closed", "disabled", "idle", "open"}:
             logger.info("scheduler.portfolio_live", step=step)
+
+    return _job
+
+
+def _make_sip_reminder_job(settings: Settings, calendar: TradingCalendar):
+    """7:30 PM: tomorrow's SIP plan, and the Zerodha login it needs. Sends a message only."""
+
+    async def _job() -> None:
+        from app.services.portfolio_manual import remind
+
+        try:
+            step = await remind(settings, calendar)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("scheduler.sip_reminder_failed", error=str(exc))
+            return
+        if step == "reminded":
+            logger.info("scheduler.sip_reminder", step=step)
 
     return _job
 
@@ -1028,6 +1045,16 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         name="Live portfolio desk (every 2 min, 09:00-15:59 IST)",
         replace_existing=True,
         misfire_grace_time=60,
+        max_instances=1,
+    )
+    # Manual mode's evening reminder before a plan day. Sends a message only.
+    scheduler.add_job(
+        _make_sip_reminder_job(settings, calendar),
+        trigger=CronTrigger(hour=19, minute=30, timezone="Asia/Kolkata"),
+        id="sip_plan_reminder",
+        name="SIP plan reminder (19:30 IST)",
+        replace_existing=True,
+        misfire_grace_time=1800,
         max_instances=1,
     )
 
