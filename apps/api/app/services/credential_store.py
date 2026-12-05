@@ -133,11 +133,31 @@ FIRSTOCK_FIELDS: tuple[FieldSpec, ...] = (
     FieldSpec("api_key", "firstock_api_key", "API key", "secret", "From the Firstock API key page."),
 )
 
+ZERODHA_APP = "ZERODHA_APP"
+ZERODHA_FIELDS: tuple[FieldSpec, ...] = (
+    FieldSpec("api_key", "zerodha_api_key", "API key", "identifier", "From developers.kite.trade > your Personal app."),
+    FieldSpec(
+        "api_secret",
+        "zerodha_api_secret",
+        "API secret",
+        "secret",
+        "From the same app page. Never shown again once saved.",
+    ),
+    FieldSpec(
+        "redirect_uri",
+        "zerodha_redirect_uri",
+        "Redirect URL",
+        "text",
+        "Must match the app's redirect URL in Kite exactly, e.g. https://192.168.150.50:8443/zerodha/callback.",
+    ),
+)
+
 FIELDS = {
     UPSTOX_APP: UPSTOX_FIELDS,
     UPSTOX_APP_2: UPSTOX_FIELDS,
     FYERS_APP: FYERS_FIELDS,
     FIRSTOCK_APP: FIRSTOCK_FIELDS,
+    ZERODHA_APP: ZERODHA_FIELDS,
 }
 
 
@@ -303,8 +323,8 @@ async def effective_settings(settings: Settings) -> Settings:
             # Account 1 falls back to .env, as it always did; account 2 has no fallback.
             if provider != UPSTOX_APP:
                 settings = without_upstox(settings)
-    # Fyers and Firstock: one account each, layered over .env like account 1.
-    for provider in (FYERS_APP, FIRSTOCK_APP):
+    # Fyers, Firstock and Zerodha: one account each, layered over .env like account 1.
+    for provider in (FYERS_APP, FIRSTOCK_APP, ZERODHA_APP):
         try:
             settings = apply(settings, provider, await load_saved(settings, provider))
         except Exception:  # noqa: BLE001 - .env stays in charge, as before the screen

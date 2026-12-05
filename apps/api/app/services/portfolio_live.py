@@ -40,7 +40,7 @@ from typing import Any
 from uuid import uuid4
 
 import structlog
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
@@ -90,12 +90,22 @@ L_PENDING, L_SENDING, L_SENT, L_REFUSED, L_SKIPPED, L_DONE = (
 
 
 class PortfolioLiveSettings(BaseModel):
-    """Settings > Portfolio desk > Live. Off by default."""
+    """Settings > Portfolio desk > Live. Off by default.
+
+    ``mode`` MANUAL (5 Dec 2026): the app plans and reads fills; Shamseer places
+    the orders himself (``portfolio_manual``). APPROVE_AND_SEND is the 3 Dec flow.
+    ``broker`` ZERODHA is read-only, so it is allowed only with MANUAL; ROUTED
+    sends through the Portfolio desk broker setting, as before.
+    """
 
     enabled: bool = False
     variant: str = "V1_MOM20"
     capital: float = Field(default=500_000, ge=10_000, le=100_000_000)
     limit_band_percent: float = Field(default=0.5, ge=0.1, le=2.0)
+    mode: str = "MANUAL"
+    broker: str = "ZERODHA"
+    monthly_sip: float = Field(default=100_000, ge=0, le=10_000_000)
+    tax_regime: str = "NRI_TDS"
 
     @field_validator("variant")
     @classmethod
@@ -103,6 +113,33 @@ class PortfolioLiveSettings(BaseModel):
         if value not in pd.VARIANTS:
             raise ValueError(f"Unknown portfolio rule: {value}")
         return value
+
+    @field_validator("mode")
+    @classmethod
+    def known_mode(cls, value: str) -> str:
+        if value not in ("MANUAL", "APPROVE_AND_SEND"):
+            raise ValueError("Mode must be MANUAL or APPROVE_AND_SEND.")
+        return value
+
+    @field_validator("broker")
+    @classmethod
+    def known_broker(cls, value: str) -> str:
+        if value not in ("ZERODHA", "ROUTED"):
+            raise ValueError("Broker must be ZERODHA or ROUTED.")
+        return value
+
+    @field_validator("tax_regime")
+    @classmethod
+    def known_regime(cls, value: str) -> str:
+        if value not in ("RESIDENT", "NRI_TDS"):
+            raise ValueError("Tax regime must be RESIDENT or NRI_TDS.")
+        return value
+
+    @model_validator(mode="after")
+    def zerodha_is_read_only(self) -> PortfolioLiveSettings:
+        if self.broker == "ZERODHA" and self.mode != "MANUAL":
+            raise ValueError("Zerodha is connected read-only: Approve & send through Zerodha is not built yet.")
+        return self
 
 
 # ---------------------------------------------------------------- storage
@@ -184,6 +221,9 @@ class PlanInputs:
     peak_value: Decimal
     band: Decimal  # fraction, 0.005 = 0.5%
     broker_holdings: dict[str, int]
+    # Fraction of the day's sale value not usable for buys the same day
+    # (Zerodha's NRI provisional TDS, released at T+2). 0 for a resident.
+    sale_reserve: Decimal = Decimal("0")
 
 
 def _floor(x: Decimal) -> int:
@@ -214,6 +254,24 @@ def build_plan(inputs: PlanInputs, costs) -> dict:  # noqa: ANN001 - swing_backt
     rebalance = pd.plan_rebalance(
         inputs.ranking, held, inputs.refs, inputs.signal_closes, inputs.symbols, inputs.cash, costs, inputs.band
     )
+    if inputs.sale_reserve > 0 and rebalance.sells:
+        # The sells do not depend on cash, so planning again with the held-back
+        # part removed keeps the same sells and only shrinks the buys.
+        reserve = (sum((t.value for t in rebalance.sells), Decimal("0")) * inputs.sale_reserve).quantize(PAISA)
+        rebalance = pd.plan_rebalance(
+            inputs.ranking,
+            held,
+            inputs.refs,
+            inputs.signal_closes,
+            inputs.symbols,
+            inputs.cash - reserve,
+            costs,
+            inputs.band,
+        )
+        warnings.append(
+            f"₹{reserve:,.0f} of today's sale money is held back for Zerodha's provisional TDS "
+            "(usable from T+2); it is invested next month."
+        )
     cap = inputs.capital * ORDER_CAP
     lines: list[dict] = []
 
@@ -325,14 +383,29 @@ async def _broker_holdings(adapter) -> dict[str, int]:  # noqa: ANN001
     return await read()
 
 
-async def propose(session: AsyncSession, settings, calendar, today: date) -> dict:  # noqa: ANN001
-    """Write today's plan (PROPOSED, or REFUSED with the reason). The caller commits."""
+async def _manual_broker_holdings(settings, lots: list[dict], skip_check: bool) -> tuple[dict[str, int], str | None]:  # noqa: ANN001
+    """Zerodha's holdings for a manual plan, or the desk's own lots when he chose to plan without the check."""
+    if skip_check:
+        return holdings(lots), (
+            "Made without reading Zerodha: the desk's holdings were not checked against the account. "
+            "Check them on Kite before placing the orders."
+        )
+    from app.services import zerodha_read as zr
+    from app.services.credential_store import effective_settings
+
+    reader = await zr.KiteReader.connect(await effective_settings(settings))
+    return zr.normalise_holdings(await reader.holdings()), None
+
+
+async def propose(session: AsyncSession, settings, calendar, today: date, *, skip_broker_check: bool = False) -> dict:  # noqa: ANN001
+    """Write today's plan (PROPOSED, OPEN in manual mode, or REJECTED with the reason). The caller commits."""
+    from app.services import portfolio_manual as pm
     from app.services import portfolio_runner as pr
-    from app.services.charges import swing_cost_model
     from app.services.live_execution_gateway import live_order_adapter
     from app.services.swing_universe import nifty200
 
     cfg = await live_settings(session)
+    manual = cfg.mode == pm.MANUAL
     book_value = await book(session)
     month = month_key(today)
     state = book_value["months"].setdefault(month, {"attempts": 0})
@@ -346,6 +419,15 @@ async def propose(session: AsyncSession, settings, calendar, today: date) -> dic
         book_value["cash"] = str(Decimal(book_value["cash"]) + added)
         book_value["peak_value"] = str(Decimal(book_value["peak_value"]) + added)
         book_value["contributed"] = str(capital)
+    # The monthly SIP: every month after the first, once. The first month's
+    # money is the starting capital.
+    first_month = book_value.setdefault("first_month", month)
+    sip = Decimal(str(cfg.monthly_sip))
+    if month != first_month and sip > 0 and "sip_added" not in state:
+        book_value["cash"] = str(Decimal(book_value["cash"]) + sip)
+        book_value["peak_value"] = str(Decimal(book_value["peak_value"]) + sip)
+        book_value["sip_total"] = str(Decimal(book_value.get("sip_total", "0")) + sip)
+        state["sip_added"] = str(sip)
 
     plan: dict[str, Any] = {
         "id": uuid4().hex,
@@ -353,6 +435,7 @@ async def propose(session: AsyncSession, settings, calendar, today: date) -> dic
         "created_at": datetime.now(UTC).isoformat(),
         "month": month,
         "variant": cfg.variant,
+        "mode": cfg.mode,
         "status": PROPOSED,
         "lines": [],
         "warnings": [],
@@ -380,8 +463,13 @@ async def propose(session: AsyncSession, settings, calendar, today: date) -> dic
         tokens = set(holdings(lots)) | {s.token for s in ranking[: pd.N_KEEP]}
         refs = {t: c[0] for t in tokens if (c := market.close_on_or_before(t, today - timedelta(days=1)))}
         closes = {t: c[0] for t in tokens if (c := market.close_on_or_before(t, signal))}
-        adapter = await live_order_adapter(settings, session, desk=SWING_DESK)
-        broker = await _broker_holdings(adapter)
+        if cfg.broker == pm.ZERODHA:
+            broker, note = await _manual_broker_holdings(settings, lots, skip_broker_check)
+            if note:
+                plan["warnings"].append(note)
+        else:
+            adapter = await live_order_adapter(settings, session, desk=SWING_DESK)
+            broker = await _broker_holdings(adapter)
         result = build_plan(
             PlanInputs(
                 variant=cfg.variant,
@@ -395,20 +483,29 @@ async def propose(session: AsyncSession, settings, calendar, today: date) -> dic
                 peak_value=Decimal(book_value["peak_value"]),
                 band=Decimal(str(cfg.limit_band_percent)) / Decimal("100"),
                 broker_holdings=broker,
+                sale_reserve=pm.PROVISIONAL_TDS if cfg.tax_regime == pm.NRI_TDS else Decimal("0"),
             ),
-            await swing_cost_model(session),
+            await pm.desk_costs(session, cfg),
         )
+        result["warnings"] = plan["warnings"] + result.get("warnings", [])
         plan.update(result)
         plan["signal_date"] = signal.isoformat()
+        plan["sell_limits"] = holdings(lots)
         if result.get("peak_value"):
             book_value["peak_value"] = result["peak_value"]
     except Exception as exc:  # noqa: BLE001 - a plan that cannot be built is a refusal, never a guess
         plan["refused"] = f"{type(exc).__name__}: {exc}"
     if plan["refused"]:
         plan["status"] = REJECTED
+        if manual:
+            # A refusal (not logged in, candles late) is retried the same day
+            # and does not use up one of the month's attempts.
+            state["attempts"] = int(state["attempts"]) - 1
     elif not plan["lines"]:
         plan["status"] = CLOSED
         state["done"] = "FILLED"
+    elif manual:
+        plan["status"] = pm.OPEN
     await _put(session, BOOK_KEY, book_value)
     await save_plan(session, plan, "proposed")
     return plan
@@ -660,6 +757,16 @@ async def tick(settings, calendar, now: datetime | None = None) -> str:  # noqa:
 
     now = (now or datetime.now(UTC)).astimezone(MARKET_TIMEZONE)
     today, clock = now.date(), now.time()
+    async with SessionLocal() as session:
+        mode = (await live_settings(session)).mode
+        plan = await current_plan(session)
+    if mode == "MANUAL" and not (plan is not None and plan["status"] in (*ACTIVE, CLOSING)):
+        # Manual mode sends nothing, so it runs whatever the trading runtime is
+        # (Shamseer, 5 Dec 2026). A plan still working at the broker from
+        # Approve & send always finishes on the path below instead.
+        from app.services.portfolio_manual import manual_tick
+
+        return await manual_tick(settings, calendar, now)
     if settings.application_mode != "LIVE" or not settings.live_trading_enabled:
         return "runtime"
     if calendar.session_for(today) is None:

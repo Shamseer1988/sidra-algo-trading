@@ -77,6 +77,12 @@ class FirstockView(BaseModel):
     login_ready: bool
 
 
+class ZerodhaView(BaseModel):
+    fields: list[FieldView]
+    login_ready: bool
+    token_valid_until: datetime | None
+
+
 class BrokerRole(BaseModel):
     job: str
     broker: str
@@ -90,6 +96,7 @@ class ConnectionsView(BaseModel):
     upstox_accounts: UpstoxAccountsView
     fyers: FyersView
     firstock: FirstockView
+    zerodha: ZerodhaView
     # Which broker does which job today. Read-only here: the live broker is a
     # trading setting, changed in Settings, not on this screen.
     roles: list[BrokerRole]
@@ -191,6 +198,7 @@ async def _view(settings) -> ConnectionsView:  # noqa: ANN001
         ),
         fyers=await _fyers_view(settings),
         firstock=await _firstock_view(settings),
+        zerodha=await _zerodha_view(settings),
         roles=await _roles(active_upstox.label),
         telegram=TelegramView(fields=telegram_fields, ready=all(field.configured for field in telegram_fields)),
     )
@@ -214,6 +222,18 @@ async def _firstock_view(settings) -> FirstockView:  # noqa: ANN001
     return FirstockView(
         fields=[FieldView(**row) for row in credential_store.describe(settings, credential_store.FIRSTOCK_APP, saved)],
         login_ready=effective.firstock_is_configured,
+    )
+
+
+async def _zerodha_view(settings) -> ZerodhaView:  # noqa: ANN001
+    from app.services import zerodha_read
+
+    saved = await credential_store.load_saved(settings, credential_store.ZERODHA_APP)
+    effective = credential_store.apply(settings, credential_store.ZERODHA_APP, saved)
+    return ZerodhaView(
+        fields=[FieldView(**row) for row in credential_store.describe(settings, credential_store.ZERODHA_APP, saved)],
+        login_ready=effective.zerodha_oauth_is_configured,
+        token_valid_until=await zerodha_read.valid_until(),
     )
 
 
@@ -246,6 +266,11 @@ async def _roles(upstox_label: str) -> list[BrokerRole]:
             note="The Portfolio desk broker setting (SAME follows Live broker).",
         ),
         BrokerRole(job="Swing desk", broker="Paper only", note="No swing order reaches any broker."),
+        BrokerRole(
+            job="Monthly SIP desk (manual mode)",
+            broker="Zerodha, read-only",
+            note="Holdings and the day's trades are read; you place the orders on Kite yourself.",
+        ),
     ]
 
 
@@ -518,6 +543,106 @@ async def check_firstock(settings: AppSettings, user: User = Depends(require_rol
     await _audit(user, "connections.firstock_checked", {"ok": True})
     suffix = session.user_id[-3:] if session.user_id else "?"
     return CheckResult(ok=True, detail=f"Logged in to Firstock as ••••{suffix}.", checked_at=now)
+
+
+# --- Zerodha: read-only, for the monthly SIP desk ------------------------------------------
+#
+# A daily browser login and a check. The token is read only by
+# ``zerodha_read.KiteReader``, which has no order calls.
+
+ZERODHA_STATE_KEY = "zerodha:oauth:state:"
+
+
+async def _zerodha_settings(settings):  # noqa: ANN001, ANN202
+    saved = await credential_store.load_saved(settings, credential_store.ZERODHA_APP)
+    return credential_store.apply(settings, credential_store.ZERODHA_APP, saved)
+
+
+@router.put("/zerodha", response_model=ConnectionsView)
+async def save_zerodha(
+    request: BrokerSave, settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> ConnectionsView:
+    return await _save_broker(settings, credential_store.ZERODHA_APP, request, user, "connections.zerodha_updated")
+
+
+@router.post("/zerodha/authorize", response_model=OAuthStart)
+async def start_zerodha_login(settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))) -> OAuthStart:
+    import json
+    import secrets
+
+    from app.services import zerodha_read
+
+    state = secrets.token_urlsafe(32)
+    try:
+        url = zerodha_read.login_url(await _zerodha_settings(settings), state)
+    except zerodha_read.ZerodhaError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    redis = await _redis(settings)
+    try:
+        await redis.set(f"{ZERODHA_STATE_KEY}{state}", json.dumps({"user_id": str(user.id)}), ex=600, nx=True)
+    finally:
+        await redis.aclose()
+    return OAuthStart(authorization_url=url)
+
+
+@router.get("/zerodha/callback", response_model=FyersLoginResult)
+async def complete_zerodha_login(
+    settings: AppSettings,
+    request_token: str = Query(min_length=1, max_length=512),
+    state: str = Query(min_length=20, max_length=256),
+) -> FyersLoginResult:
+    """Finish the Kite login. Trusted only through the one-time ``state`` an admin started."""
+    import json
+    from uuid import UUID
+
+    from app.services import zerodha_read
+
+    redis = await _redis(settings)
+    try:
+        raw = await redis.getdel(f"{ZERODHA_STATE_KEY}{state}")
+    finally:
+        await redis.aclose()
+    try:
+        user_id = UUID(str(json.loads(raw)["user_id"])) if raw else None
+    except (ValueError, KeyError, TypeError):
+        user_id = None
+    if user_id is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "Invalid or expired login state. Start the Zerodha login again."
+        )
+    async with SessionLocal() as session:
+        user = await session.get(User, user_id)
+    if user is None or not user.is_active or user.role != UserRole.ADMIN:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Unauthorized or inactive admin user")
+    try:
+        expires_at = await zerodha_read.exchange_request_token(
+            await _zerodha_settings(settings), request_token, user_id
+        )
+    except zerodha_read.ZerodhaError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+    await _audit(user, "connections.zerodha_logged_in", {"expires_at": expires_at.isoformat()})
+    return FyersLoginResult(status="configured", expires_at=expires_at)
+
+
+@router.post("/zerodha/check", response_model=CheckResult)
+async def check_zerodha(settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))) -> CheckResult:
+    """Ask Zerodha who the stored token belongs to, and how many holdings it sees. Read-only."""
+    from app.services import zerodha_read
+
+    now = datetime.now(UTC)
+    try:
+        reader = await zerodha_read.KiteReader.connect(await _zerodha_settings(settings))
+        profile = await reader.profile()
+        held = zerodha_read.normalise_holdings(await reader.holdings())
+    except zerodha_read.ZerodhaError as exc:
+        return CheckResult(ok=False, detail=str(exc), checked_at=now)
+    user_id = str(profile.get("user_id") or "")
+    await _audit(user, "connections.zerodha_checked", {"ok": True})
+    return CheckResult(
+        ok=True,
+        detail=f"Connected to Zerodha client ••••{user_id[-3:] if user_id else '?'}; {len(held)} holding(s) seen.",
+        checked_at=now,
+    )
 
 
 # --- Phase 2: read-only account views ------------------------------------------------------

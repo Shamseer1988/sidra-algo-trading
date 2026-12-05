@@ -478,6 +478,7 @@ export type ConnectionsView = {
   upstox_accounts: { active: "1" | "2"; switch_blocked: string | null; accounts: UpstoxAccountView[]; switches: { account: "1" | "2"; at: string; reason: string }[] };
   fyers: { fields: CredentialField[]; login_ready: boolean; auto_refresh_ready: boolean; token_valid_until: string | null; refresh_valid_until: string | null };
   firstock: { fields: CredentialField[]; login_ready: boolean };
+  zerodha: { fields: CredentialField[]; login_ready: boolean; token_valid_until: string | null };
   roles: { job: string; broker: string; note: string }[];
   telegram: { fields: CredentialField[]; ready: boolean };
 };
@@ -515,10 +516,11 @@ export type MarketRegime = { enabled: boolean; available: boolean; regime: strin
 export type StrategyDefinition = { identifier: string; name: string; prerequisites: string[] };
 export type StrategyMetric = { strategy_id: string; strategy_name: string; strategy_version: number; evaluations: number; accepted: number; rejected: number; watching: number; acceptance_rate: number; sessions: number; first_session: string | null; last_session: string | null };
 export type StrategyDemotion = { rule: { fuse_trades: number; fuse_r: number; test_from: number; expected_r: number; rule_start: string }; since: Record<string, string>; last: Record<string, { trades: number; total_r: number; mean_r: number | null; upper_r: number | null; reason: string; demote: boolean; since: string; checked_on: string }> };
-export type PortfolioLiveSettings = { enabled: boolean; variant: string; capital: number; limit_band_percent: number };
-export type PortfolioLiveLine = { n: number; side: "BUY" | "SELL"; token: string; symbol: string; quantity: number; ref_price: string; limit_price: string; reason: string; status: string; filled: number; average_price: string | null; detail: string };
-export type PortfolioLivePlan = { id: string; created_on: string; month: string; variant: string; status: string; lines: PortfolioLiveLine[]; warnings: string[]; refused: string | null; value?: string; peak_value?: string; drawdown?: string; buys_halted?: boolean; cash?: string; signal_date?: string };
-export type PortfolioLive = { settings: PortfolioLiveSettings; book: { started_on: string; contributed: string; cash: string; peak_value: string; lots: { token: string; symbol: string; quantity: number; buy_date: string; price: string }[] } | null; plan: PortfolioLivePlan | null; today: string; disclaimer: string };
+export type PortfolioLiveSettings = { enabled: boolean; variant: string; capital: number; limit_band_percent: number; mode: "MANUAL" | "APPROVE_AND_SEND"; broker: "ZERODHA" | "ROUTED"; monthly_sip: number; tax_regime: "RESIDENT" | "NRI_TDS" };
+export type PortfolioLiveLine = { n: number; side: "BUY" | "SELL"; token: string; symbol: string; quantity: number; ref_price: string; limit_price: string; reason: string; status: string; filled: number; average_price: string | null; detail: string; applied?: number; fill_source?: string };
+export type FillReading = { source: "KITE" | "CSV" | "MANUAL"; read_at: string; filename?: string; lines: { n: number; filled: number; average_price: string | null }[]; outside: { symbol: string; side: string; quantity: number; average_price: string | null; note: string }[]; warnings: string[] };
+export type PortfolioLivePlan = { id: string; created_on: string; month: string; variant: string; mode?: string; status: string; lines: PortfolioLiveLine[]; warnings: string[]; refused: string | null; value?: string; peak_value?: string; drawdown?: string; buys_halted?: boolean; cash?: string; signal_date?: string; reading?: FillReading | null; confirmations?: { at: string; tds: string; cash_change: string }[] };
+export type PortfolioLive = { settings: PortfolioLiveSettings; book: { started_on: string; contributed: string; cash: string; peak_value: string; sip_total?: string; lots: { token: string; symbol: string; quantity: number; buy_date: string; price: string }[] } | null; plan: PortfolioLivePlan | null; today: string; disclaimer: string; tax: { tds_estimated: string; tds_actual: string; refunds: string }; zerodha: { token_valid_until: string | null }; order_text: string };
 export type SafetyStatus = { paper_tracking_enabled: boolean; application_mode: string; live_trading_enabled: boolean; live_execution_available: boolean; emergency_stop_active: boolean; emergency_stop_reason: string | null; emergency_stop_source: string | null; emergency_stop_at: string | null };
 export type DrawdownBreaker = { level: "OK" | "REDUCED" | "HALTED" | "WEEK_HALTED" | string; blocks_entries: boolean; risk_multiplier: string; detail: string; capital: string; baseline_date: string; cumulative_net: string; peak_net: string; drawdown_rs: string; week_net: string; reduce_at_rs: string; halt_at_rs: string; week_halt_at_rs: string; last_reset_reason: string | null; last_reset_at: string | null };
 export type TelegramStatus = { configured: boolean; webhook_configured: boolean; inbound_enabled: boolean; detail: string };
@@ -699,6 +701,23 @@ export const api = {
     request<PortfolioLivePlan>("/portfolio/live/approve", { method: "POST", body: JSON.stringify({ plan_id: planId }) }),
   rejectPortfolioPlan: (planId: string, reason: string) =>
     request<PortfolioLivePlan>("/portfolio/live/reject", { method: "POST", body: JSON.stringify({ plan_id: planId, reason }) }),
+  startZerodhaLogin: () => request<{ authorization_url: string }>("/connections/zerodha/authorize", { method: "POST" }),
+  completeZerodhaLogin: (requestToken: string, state: string) =>
+    request<{ status: string; expires_at: string }>(`/connections/zerodha/callback?request_token=${encodeURIComponent(requestToken)}&state=${encodeURIComponent(state)}`),
+  manualReplan: (skipBrokerCheck: boolean) =>
+    request<PortfolioLivePlan>("/portfolio/live/manual/replan", { method: "POST", body: JSON.stringify({ skip_broker_check: skipBrokerCheck }) }),
+  manualReadFills: (planId: string) =>
+    request<PortfolioLivePlan>("/portfolio/live/manual/read", { method: "POST", body: JSON.stringify({ plan_id: planId }) }),
+  manualUploadFills: (planId: string, filename: string, text: string) =>
+    request<PortfolioLivePlan>("/portfolio/live/manual/upload", { method: "POST", body: JSON.stringify({ plan_id: planId, filename, text }) }),
+  manualConfirmFills: (planId: string, lines: { n: number; filled: number; average_price: string | null }[]) =>
+    request<PortfolioLivePlan>("/portfolio/live/manual/confirm", { method: "POST", body: JSON.stringify({ plan_id: planId, lines }) }),
+  manualClosePlan: (planId: string, finishMonth: boolean, reason: string) =>
+    request<PortfolioLivePlan>("/portfolio/live/manual/close", { method: "POST", body: JSON.stringify({ plan_id: planId, finish_month: finishMonth, reason }) }),
+  manualActualTds: (day: string, amount: number) =>
+    request<unknown>("/portfolio/live/manual/tds", { method: "POST", body: JSON.stringify({ day, amount }) }),
+  manualRefund: (day: string, amount: number, note: string) =>
+    request<unknown>("/portfolio/live/manual/refund", { method: "POST", body: JSON.stringify({ day, amount, note }) }),
   portfolioSettings: () => request<PortfolioSettings>("/portfolio/settings"),
   savePortfolioSettings: (value: PortfolioSettings & { reason: string | null }) =>
     request<PortfolioSettings>("/portfolio/settings", { method: "PUT", body: JSON.stringify(value) }),
@@ -744,9 +763,9 @@ export const api = {
   saveTelegramConnection: (body: { bot_token: string; chat_id: string; reason: string | null }) =>
     request<ConnectionsView>("/connections/telegram", { method: "PUT", body: JSON.stringify(body) }),
   checkUpstoxConnection: () => request<ConnectionCheck>("/connections/upstox/check", { method: "POST" }),
-  saveBrokerConnection: (broker: "fyers" | "firstock", values: Record<string, string | boolean>, clear: string[], reason: string | null) =>
+  saveBrokerConnection: (broker: "fyers" | "firstock" | "zerodha", values: Record<string, string | boolean>, clear: string[], reason: string | null) =>
     request<ConnectionsView>(`/connections/${broker}`, { method: "PUT", body: JSON.stringify({ values, clear, reason }) }),
-  checkBrokerConnection: (broker: "fyers" | "firstock") => request<ConnectionCheck>(`/connections/${broker}/check`, { method: "POST" }),
+  checkBrokerConnection: (broker: "fyers" | "firstock" | "zerodha") => request<ConnectionCheck>(`/connections/${broker}/check`, { method: "POST" }),
   startFyersLogin: () => request<{ authorization_url: string }>("/connections/fyers/authorize", { method: "POST" }),
   completeFyersLogin: (authCode: string, state: string) =>
     request<{ status: string; expires_at: string }>(`/connections/fyers/callback?auth_code=${encodeURIComponent(authCode)}&state=${encodeURIComponent(state)}`),

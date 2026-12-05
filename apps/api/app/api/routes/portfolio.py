@@ -8,9 +8,10 @@ investment advice.
 """
 
 from datetime import date
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
 from app.db.models import ApplicationSetting, AuditLog, User, UserRole
@@ -104,6 +105,10 @@ class LiveSettingsRequest(BaseModel):
     variant: str
     capital: float
     limit_band_percent: float = 0.5
+    mode: str = "MANUAL"
+    broker: str = "ZERODHA"
+    monthly_sip: float = 100_000
+    tax_regime: str = "NRI_TDS"
     reason: str
 
 
@@ -116,14 +121,29 @@ class PlanDecision(BaseModel):
 async def portfolio_live(session: DbSession, _: CurrentUser) -> dict:
     """The live desk: its settings, its book, and today's plan with every line's state."""
     from app.services import portfolio_live as pl
+    from app.services import portfolio_manual as pm
+    from app.services import zerodha_read
 
+    cfg = await pl.live_settings(session)
+    plan = await pl.current_plan(session)
+    book = await pl.book(session)
+    manual = cfg.mode == pm.MANUAL
     return {
-        "settings": (await pl.live_settings(session)).model_dump(),
-        "book": await pl.book(session),
-        "plan": await pl.current_plan(session),
+        "settings": cfg.model_dump(),
+        "book": book,
+        "plan": plan,
         "today": _today().isoformat(),
-        "disclaimer": "Real money. The mechanical output of the chosen rule, not investment advice. "
-        "Nothing is sent until an administrator approves the plan.",
+        "tax": pm.tax_summary(book),
+        "zerodha": {"token_valid_until": await zerodha_read.valid_until()},
+        "order_text": pm.copy_text(plan) if plan and plan.get("lines") else "",
+        "disclaimer": (
+            "Real money. The mechanical output of the chosen rule, not investment advice. "
+            + (
+                "Manual mode: you place every order yourself on Kite; the app sends nothing."
+                if manual
+                else "Nothing is sent until an administrator approves the plan."
+            )
+        ),
     }
 
 
@@ -144,11 +164,22 @@ async def save_portfolio_live_settings(
             variant=request.variant,
             capital=request.capital,
             limit_band_percent=request.limit_band_percent,
+            mode=request.mode,
+            broker=request.broker,
+            monthly_sip=request.monthly_sip,
+            tax_regime=request.tax_regime,
         )
     except ValidationError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, exc.errors()[0]["msg"]) from exc
     before = (await pl.live_settings(session)).model_dump()
     after = new.model_dump()
+    if (before["mode"], before["broker"]) != (after["mode"], after["broker"]):
+        plan = await pl.current_plan(session)
+        if plan is not None and plan["status"] in (*pl.ACTIVE, pl.CLOSING, pl.PROPOSED, "OPEN"):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"The mode or broker cannot change while a plan is {plan['status']}. Close or finish it first.",
+            )
     row = await session.get(ApplicationSetting, pl.SETTINGS_KEY)
     if row is None:
         session.add(ApplicationSetting(key=pl.SETTINGS_KEY, value=after, updated_by_user_id=user.id))
@@ -192,3 +223,151 @@ async def reject_portfolio_plan(
         return await pl.reject(session, request.plan_id, user.id, request.reason)
     except ValueError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+
+# ---------------------------------------------------------------- manual mode (he places the orders; nothing is sent)
+
+
+class ManualReplan(BaseModel):
+    skip_broker_check: bool = False
+
+
+class ManualUpload(BaseModel):
+    plan_id: str
+    filename: str = Field(default="tradebook.csv", max_length=200)
+    text: str = Field(max_length=1_000_000)
+
+
+class ManualLine(BaseModel):
+    n: int
+    filled: int = Field(ge=0, le=10_000_000)
+    average_price: str | None = None
+
+
+class ManualConfirm(BaseModel):
+    plan_id: str
+    lines: list[ManualLine]
+
+
+class ManualClose(BaseModel):
+    plan_id: str
+    finish_month: bool = False
+    reason: str = Field(min_length=3, max_length=300)
+
+
+class TaxEntry(BaseModel):
+    day: date
+    amount: Decimal = Field(ge=0, le=100_000_000)
+    note: str = Field(default="", max_length=200)
+
+
+def _conflict(exc: Exception) -> HTTPException:
+    return HTTPException(status.HTTP_409_CONFLICT, str(exc))
+
+
+@router.post("/live/manual/replan")
+async def manual_replan(
+    request: ManualReplan,
+    session: DbSession,
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """Make today's plan now: after a refusal, or without reading Zerodha's holdings."""
+    from app.services import portfolio_manual as pm
+    from app.services.trading_calendar import TradingCalendar
+
+    try:
+        return await pm.replan(
+            session,
+            settings,
+            TradingCalendar.from_settings(settings),
+            _today(),
+            skip_broker_check=request.skip_broker_check,
+            user_id=user.id,
+        )
+    except ValueError as exc:
+        raise _conflict(exc) from exc
+
+
+@router.post("/live/manual/read")
+async def manual_read(
+    request: PlanDecision,
+    session: DbSession,
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """Read today's trades from Zerodha and match them to the plan. Books nothing."""
+    from app.services import portfolio_manual as pm
+    from app.services.zerodha_read import ZerodhaError
+
+    try:
+        return await pm.read_from_kite(session, settings, request.plan_id, _today())
+    except (ValueError, ZerodhaError) as exc:
+        raise _conflict(exc) from exc
+
+
+@router.post("/live/manual/upload")
+async def manual_upload(
+    request: ManualUpload, session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> dict:
+    """A tradebook CSV exported from Kite or Console, matched to the plan. Books nothing."""
+    from app.services import portfolio_manual as pm
+
+    try:
+        return await pm.read_from_csv(session, request.plan_id, request.filename, request.text)
+    except ValueError as exc:
+        raise _conflict(exc) from exc
+
+
+@router.post("/live/manual/confirm")
+async def manual_confirm(
+    request: ManualConfirm, session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> dict:
+    """Book the fills as confirmed on screen: lots, cash, charges and estimated TDS."""
+    from app.services import portfolio_manual as pm
+
+    try:
+        return await pm.confirm(
+            session, request.plan_id, [line.model_dump() for line in request.lines], user.id, _today()
+        )
+    except ValueError as exc:
+        raise _conflict(exc) from exc
+
+
+@router.post("/live/manual/close")
+async def manual_close(
+    request: ManualClose, session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> dict:
+    """Close the plan. Unfilled lines are planned again next trading day unless the month is finished."""
+    from app.services import portfolio_manual as pm
+
+    try:
+        return await pm.close_day(session, request.plan_id, request.finish_month, user.id, request.reason)
+    except ValueError as exc:
+        raise _conflict(exc) from exc
+
+
+@router.post("/live/manual/tds")
+async def manual_tds(
+    request: TaxEntry, session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> dict:
+    """Zerodha's actual TDS for a day, from its TDS statement; replaces the desk's estimate."""
+    from app.services import portfolio_manual as pm
+
+    try:
+        return await pm.record_tds(session, request.day, request.amount, user.id)
+    except ValueError as exc:
+        raise _conflict(exc) from exc
+
+
+@router.post("/live/manual/refund")
+async def manual_refund(
+    request: TaxEntry, session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> dict:
+    """A tax refund (for example the LTCG exemption) paid back into the desk's cash."""
+    from app.services import portfolio_manual as pm
+
+    try:
+        return await pm.record_refund(session, request.day, request.amount, request.note, user.id)
+    except ValueError as exc:
+        raise _conflict(exc) from exc

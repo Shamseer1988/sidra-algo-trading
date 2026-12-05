@@ -19,7 +19,7 @@ const COMMON_NOTES = [
   "Never share the API secret, PIN, password or TOTP key. This screen stores them encrypted and never shows them again.",
 ];
 
-export const BROKER_GUIDES: Record<"upstox" | "fyers" | "firstock", Guide> = {
+export const BROKER_GUIDES: Record<"upstox" | "fyers" | "firstock" | "zerodha", Guide> = {
   upstox: {
     title: "Upstox: connect the API",
     steps: [
@@ -73,6 +73,27 @@ export const BROKER_GUIDES: Record<"upstox" | "fyers" | "firstock", Guide> = {
       "Orders go through Firstock only when Live broker (Settings > Trading) is FIRSTOCK. Its order code exists since September 2026 but has never run live: run a 1-share test before relying on it.",
     ],
     links: [{ label: "Firstock API: login", href: "https://firstock.in/api/docs/login" }],
+  },
+  zerodha: {
+    title: "Zerodha: connect Kite Connect (read-only, for the monthly SIP desk)",
+    steps: [
+      "Log in to developers.kite.trade with the NRI (Non-PIS) Zerodha account and create an app on the Personal plan (free). The paid Connect plan is not needed: market data comes from Upstox.",
+      "Redirect URL: https://192.168.150.50:8443/zerodha/callback, exactly as entered here.",
+      "Copy the API key and API secret into this window and Save.",
+      "Press Log in to Zerodha and sign in on Kite (password and TOTP). You come back here with a token for the day.",
+      "Press Check connection: it confirms the client ID's last three characters and how many holdings it sees.",
+    ],
+    notes: [
+      "Read-only. The app reads holdings and the day's trades; it places no order through Zerodha. You place the SIP orders yourself on Kite.",
+      "Zerodha has no refresh token: log in once on each plan day, before 9:00 AM. A Telegram reminder comes at 7:30 PM the evening before.",
+      "If the API is not working, export the day's tradebook as CSV (Console > Reports > Tradebook, or Kite > Orders > Download) and upload it on the Portfolio > Live screen.",
+      "Not yet confirmed: that Kite Connect works for a Non-PIS account. The first login and Check connection settle it; ask Zerodha support if it refuses.",
+    ],
+    links: [
+      { label: "Kite Connect: login flow", href: "https://kite.trade/docs/connect/v3/user/" },
+      { label: "Kite API charges", href: "https://support.zerodha.com/category/trading-and-markets/kite-api/articles/what-are-the-charges-for-kite-apis" },
+      { label: "Zerodha: TDS for Non-PIS", href: "https://support.zerodha.com/category/account-opening/nri-account-opening/oq-nri/articles/tds-calculation-non-pis" },
+    ],
   },
 };
 

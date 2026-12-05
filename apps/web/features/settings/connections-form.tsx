@@ -21,7 +21,7 @@ import { ProviderCard, SettingsSection } from "./settings-ui";
 
 export function ConnectionsForm({ isAdmin, onMessage }: { isAdmin: boolean; onMessage: (message: string) => void }) {
   const [view, setView] = useState<ConnectionsView | null>(null);
-  const [open, setOpen] = useState<"upstox" | "fyers" | "firstock" | "telegram" | null>(null);
+  const [open, setOpen] = useState<"upstox" | "fyers" | "firstock" | "zerodha" | "telegram" | null>(null);
 
   useEffect(() => {
     void api
@@ -88,6 +88,21 @@ export function ConnectionsForm({ isAdmin, onMessage }: { isAdmin: boolean; onMe
             actionLabel="Configure Firstock"
             status={<StatusChip ok={view.firstock.login_ready} yes="Login details set" no="Login details missing" />}
           />
+          <ProviderCard
+            testId="broker-zerodha"
+            name="Zerodha"
+            monogram="ZD"
+            tone="sky"
+            tagline="Read-only: holdings and fills for the monthly SIP desk"
+            onOpen={() => setOpen("zerodha")}
+            actionLabel="Configure Zerodha"
+            status={
+              <>
+                <StatusChip ok={view.zerodha.login_ready} yes="App keys set" no="App keys missing" />
+                <StatusChip ok={Boolean(view.zerodha.token_valid_until)} yes="Logged in today" no="Not logged in" />
+              </>
+            }
+          />
         </div>
       </SettingsSection>
 
@@ -146,6 +161,11 @@ export function ConnectionsForm({ isAdmin, onMessage }: { isAdmin: boolean; onMe
       {open === "firstock" && (
         <Modal wide title="Firstock" eyebrow="Broker · login and checks" testId="firstock-modal" onClose={() => setOpen(null)}>
           <SingleBrokerCard broker="firstock" view={view} isAdmin={isAdmin} onSaved={setView} onMessage={onMessage} />
+        </Modal>
+      )}
+      {open === "zerodha" && (
+        <Modal wide title="Zerodha" eyebrow="Broker · read-only, monthly SIP desk" testId="zerodha-modal" onClose={() => setOpen(null)}>
+          <SingleBrokerCard broker="zerodha" view={view} isAdmin={isAdmin} onSaved={setView} onMessage={onMessage} />
         </Modal>
       )}
       {open === "telegram" && (
@@ -467,7 +487,7 @@ function SingleBrokerCard({
   onSaved,
   onMessage,
 }: {
-  broker: "fyers" | "firstock";
+  broker: "fyers" | "firstock" | "zerodha";
   view: ConnectionsView;
   isAdmin: boolean;
   onSaved: (view: ConnectionsView) => void;
@@ -479,7 +499,7 @@ function SingleBrokerCard({
   const [busy, setBusy] = useState(false);
   const [check, setCheck] = useState<ConnectionCheck | null>(null);
   const [account, setAccount] = useState<BrokerAccount | null>(null);
-  const name = broker === "fyers" ? "Fyers" : "Firstock";
+  const name = broker === "fyers" ? "Fyers" : broker === "zerodha" ? "Zerodha" : "Firstock";
   const fields = view[broker].fields;
   const changes = Object.fromEntries(
     Object.entries(draft).filter(([field, value]) => {
@@ -510,10 +530,10 @@ function SingleBrokerCard({
       onMessage(`${name} saved.`);
     });
   const runCheck = () => run(async () => setCheck(await api.checkBrokerConnection(broker)));
-  const readAccount = () => run(async () => setAccount(await api.brokerAccount(broker)));
+  const readAccount = () => run(async () => setAccount(await api.brokerAccount(broker as "fyers" | "firstock")));
   const login = () =>
     run(async () => {
-      const { authorization_url } = await api.startFyersLogin();
+      const { authorization_url } = broker === "zerodha" ? await api.startZerodhaLogin() : await api.startFyersLogin();
       window.location.assign(authorization_url);
     });
   const refresh = () =>
@@ -541,10 +561,23 @@ function SingleBrokerCard({
               no="No refresh token: log in"
             />
           </>
+        ) : broker === "zerodha" ? (
+          <>
+            <StatusChip ok={view.zerodha.login_ready} yes="App details complete" no="App details incomplete" />
+            <StatusChip
+              ok={Boolean(view.zerodha.token_valid_until)}
+              yes={`Logged in until ${view.zerodha.token_valid_until ? formatIstTimestamp(view.zerodha.token_valid_until) : ""}`}
+              no="Not logged in today"
+            />
+          </>
         ) : (
           <StatusChip ok={view.firstock.login_ready} yes="Login details complete" no="Login details incomplete" />
         )}
-        <span className="status-pill status-watch">Orders through {name}: only when it is the live broker; not yet tested with a real order</span>
+        <span className="status-pill status-watch">
+          {broker === "zerodha"
+            ? "Read-only: no order is ever sent through Zerodha"
+            : `Orders through ${name}: only when it is the live broker; not yet tested with a real order`}
+        </span>
       </div>
 
       <BrokerGuide broker={broker} />
@@ -597,9 +630,17 @@ function SingleBrokerCard({
               <ShieldCheck className="h-4 w-4" />
               Check connection
             </button>
-            <button className="secondary-button" disabled={busy} data-testid={`${broker}-account-button`} onClick={() => void readAccount()}>
-              Show account (read-only)
-            </button>
+            {broker !== "zerodha" && (
+              <button className="secondary-button" disabled={busy} data-testid={`${broker}-account-button`} onClick={() => void readAccount()}>
+                Show account (read-only)
+              </button>
+            )}
+            {broker === "zerodha" && (
+              <button className="secondary-button" disabled={busy || !view.zerodha.login_ready} onClick={() => void login()}>
+                <LogIn className="h-4 w-4" />
+                Log in to Zerodha
+              </button>
+            )}
             {broker === "fyers" && (
               <>
                 <button className="secondary-button" disabled={busy || !view.fyers.login_ready} onClick={() => void login()}>
