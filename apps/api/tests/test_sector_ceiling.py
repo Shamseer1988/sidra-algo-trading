@@ -367,7 +367,25 @@ def test_the_adani_names_are_one_group_though_their_industries_differ():
 
 
 def test_the_psu_financiers_are_one_group():
-    assert members("PSU_FIN") == ["IRFC", "PFC", "RECLTD"]
+    assert members("PSU_FIN") == ["IREDA", "IRFC", "PFC", "RECLTD"]
+
+
+def test_every_nifty_200_member_has_a_group():
+    """The watchlist is the NIFTY 200 since 4 December. A member left out of the
+    map counts as its own group, so the per-sector ceiling would not bound it."""
+    from app.services.swing_universe import nifty200
+
+    assert unmapped([member.symbol for member in nifty200()]) == []
+
+
+def test_private_and_psu_banks_stay_one_group():
+    assert {sector_of(name) for name in ("HDFCBANK", "SBIN", "CANBK", "INDUSINDBK", "YESBANK")} == {"BANK"}
+
+
+def test_oil_marketers_are_not_grouped_with_upstream_energy():
+    """Crude up lifts ONGC and squeezes BPCL: they are not one bet."""
+    assert {sector_of(name) for name in ("BPCL", "HINDPETRO", "IOC")} == {"OMC"}
+    assert sector_of("ONGC") == sector_of("OIL") == "ENERGY"
 
 
 def test_an_unknown_name_gets_a_group_of_its_own():
