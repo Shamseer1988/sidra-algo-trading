@@ -32,7 +32,8 @@ def test_the_thresholds_are_the_pre_registered_ones():
     assert study.MIN_TRADES == {"discovery": 100, "confirmation": 30}
     assert study.MIN_LIFT_R == 0.05
     assert (study.YEAR_MIN_TRADES, study.MIN_YEARS) == (10, 3)
-    assert study.STRATEGIES == ("vwap-pullback-default", "ema-momentum-default")
+    assert len(study.STRATEGIES) == 7
+    assert {"vwap-pullback-default", "ema-momentum-default"} <= set(study.STRATEGIES)
 
 
 def test_all_four_rules_pass():

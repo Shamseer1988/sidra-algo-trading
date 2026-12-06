@@ -12,7 +12,10 @@ Read-only: no order, no setting, no write. Research VM only, outside market
 hours, in the research-worker container (``replay_calendar`` replaces a module
 default and must own its process):
 
-    docker exec -i sidra-research-research-worker-1 python - < regime_filter_study.py
+    docker cp regime_filter_study.py sidra-research-research-worker-1:/tmp/ &&
+    docker exec sidra-research-research-worker-1 python /tmp/regime_filter_study.py
+
+(A file, not stdin: the replay's worker processes re-import the main module.)
 """
 
 from __future__ import annotations
@@ -25,7 +28,15 @@ from datetime import date, timedelta
 from pathlib import Path
 
 DATASET = "watchlist33-1m-2022"
-STRATEGIES = ("vwap-pullback-default", "ema-momentum-default")
+STRATEGIES = (
+    "orb-retest-default",
+    "vwap-pullback-default",
+    "ema-momentum-default",
+    "rs-pullback-default",
+    "cpr-breakout-paper",
+    "baf2fe8c-9d88-44fc-b232-c76be759fd7f",  # My Stocks-in-Play Momentum
+    "2f76d7d3-9625-4f40-814d-e79a62c872d9",  # My Results-day Opening Range Breakout
+)
 PERIODS = {
     "discovery": (date(2022, 1, 1), date(2025, 6, 30)),
     "confirmation": (date(2025, 7, 1), date(2026, 11, 26)),

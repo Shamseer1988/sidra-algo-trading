@@ -60,3 +60,26 @@ Also, the share of OFF trades that the filter would have blocked.
 
 It reads only. It places no order, changes no setting, and does not touch the live
 scanner. It runs on the research VM, outside market hours.
+
+## Amendment A1 (6 Dec 2026, before any result)
+
+At the operator's request, the study covers **every strategy enabled in the app**,
+not only the two that trade live. The rules, periods, data and verdicts above are
+unchanged and apply to each strategy on its own:
+
+| id | name | live orders today |
+|---|---|---|
+| `orb-retest-default` | ORB Retest (Default) | no |
+| `vwap-pullback-default` | VWAP Pullback | yes |
+| `ema-momentum-default` | EMA Momentum | yes |
+| `rs-pullback-default` | RS Pullback | no |
+| `cpr-breakout-paper` | CPR First-Hour Breakout (paper) | no |
+| `baf2fe8c-9d88-44fc-b232-c76be759fd7f` | My Stocks-in-Play Momentum | no |
+| `2f76d7d3-9625-4f40-814d-e79a62c872d9` | My Results-day Opening Range Breakout | no |
+
+A strategy that cannot fire in this replay (for example, one needing a results
+calendar the dataset does not carry) gets TOO FEW TRADES, by rule 1.
+
+The first run, which covered only the two live strategies, stopped on a technical
+error before producing any result. Its multiprocessing workers could not load a
+script that had been fed through stdin. No result was seen.
