@@ -294,8 +294,7 @@ async def _roles(upstox_label: str) -> list[BrokerRole]:
             job="Swing & portfolio desk live orders",
             broker=label(portfolio, swing_label),
             note=(
-                "Settings > General: Swing & portfolio desk broker (SAME follows Live broker) and "
-                "Swing Upstox account."
+                "Settings > General: Swing & portfolio desk broker (SAME follows Live broker) and Swing Upstox account."
             ),
         ),
         BrokerRole(job="Swing desk", broker="Paper only", note="No swing order reaches any broker."),

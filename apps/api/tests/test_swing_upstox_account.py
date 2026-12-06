@@ -44,7 +44,10 @@ def test_naming_the_intraday_account_for_swing_is_refused(intraday, swing, choic
 
 def test_the_setting_defaults_to_same_and_accepts_only_known_accounts():
     assert TradingControls.model_validate(DEFAULT_TRADING_CONTROLS).swing_upstox_account == "SAME"
-    assert TradingControls.model_validate({**DEFAULT_TRADING_CONTROLS, "swing_upstox_account": "2"}).swing_upstox_account == "2"
+    assert (
+        TradingControls.model_validate({**DEFAULT_TRADING_CONTROLS, "swing_upstox_account": "2"}).swing_upstox_account
+        == "2"
+    )
     with pytest.raises(ValidationError):
         TradingControls.model_validate({**DEFAULT_TRADING_CONTROLS, "swing_upstox_account": "3"})
 

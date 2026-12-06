@@ -15,13 +15,13 @@ from sqlalchemy import select
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
 from app.db.models import AuditLog, LiveOrderSubmission, LiveShadowDecision, User, UserRole
+from app.services.desks import normalise_desk
 from app.services.live_activation import (
     LiveActivationError,
     activate_live_trading,
     current_activation,
     revoke_live_activation,
 )
-from app.services.desks import normalise_desk
 from app.services.live_execution_gateway import BrokerNotSelectedError, live_report_adapter, live_report_adapters
 from app.services.live_order_recovery import resolve_submission, unresolved_submissions
 from app.services.live_readiness import inspect_live_readiness

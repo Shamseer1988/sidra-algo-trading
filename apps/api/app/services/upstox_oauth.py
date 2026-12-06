@@ -79,7 +79,9 @@ async def exchange_authorization_code(settings: Settings, code: str) -> str:
     return token
 
 
-async def store_access_token(settings: Settings, token: str, updated_by_user_id, account: str | None = None) -> datetime:
+async def store_access_token(
+    settings: Settings, token: str, updated_by_user_id, account: str | None = None
+) -> datetime:
     """Save a token to ``account``'s row, or the active account's when none is named.
 
     A login for a named account must name it: the active account can change
