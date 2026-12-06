@@ -175,22 +175,27 @@ async def run() -> int:
         )
 
         namespace = _settings_namespace(settings, {})
+        # Two replays, filter off and on, each carrying every strategy: a group's
+        # candles are prepared once for all its strategies, and the portfolio pass
+        # still gives each strategy its own account (research_replay._portfolio_pass).
         groups: list[ReplayGroup] = []
         labels: dict[int, tuple[str, str]] = {}
-        for strategy_id in STRATEGIES:
-            base = configured[strategy_id]
-            for mode, enabled in (("off", False), ("on", True)):
+        for mode, enabled in (("off", False), ("on", True)):
+            variants, index_of = [], {}
+            for strategy_id in STRATEGIES:
                 index = len(labels)
-                variant = base.model_copy(update={"id": f"{strategy_id}#{mode}"})
-                groups.append(
-                    ReplayGroup(
-                        strategies=[variant],
-                        controls={**controls, "regime_filter_enabled": enabled},
-                        settings=namespace,
-                        index_of={variant.id: index},
-                    )
-                )
+                variant = configured[strategy_id].model_copy(update={"id": f"{strategy_id}#{mode}"})
+                variants.append(variant)
+                index_of[variant.id] = index
                 labels[index] = (strategy_id, mode)
+            groups.append(
+                ReplayGroup(
+                    strategies=variants,
+                    controls={**controls, "regime_filter_enabled": enabled},
+                    settings=namespace,
+                    index_of=index_of,
+                )
+            )
 
         warm = start - timedelta(days=max(warmup_days(group.settings) for group in groups))
         days = await benchmark_days(session, dataset, warm, end)
