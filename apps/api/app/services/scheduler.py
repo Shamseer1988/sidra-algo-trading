@@ -63,8 +63,13 @@ async def send_auto_auth_telegram_alert(
     success: bool,
     expires_at: str | datetime | None = None,
     error: str | None = None,
+    account_label: str | None = None,
 ) -> None:
-    """Send a rich Telegram alert with detailed status of Upstox session renewal."""
+    """Send a rich Telegram alert with detailed status of Upstox session renewal.
+
+    ``account_label`` names the account when it is not the active one (the swing
+    desk's own); None means the active account, as before.
+    """
     try:
         from zoneinfo import ZoneInfo
 
@@ -81,7 +86,7 @@ async def send_auto_auth_telegram_alert(
 
         mobile = settings.upstox_mobile_number
         masked_mobile = f"{mobile[:3]}****{mobile[-3:]}" if mobile and len(mobile) >= 6 else "N/A"
-        account_label = await _active_account_label()
+        account_label = account_label or await _active_account_label()
 
         if success:
             exp_str = "Unknown"
@@ -123,12 +128,18 @@ async def send_auto_auth_telegram_alert(
 
 
 async def run_upstox_auto_renewal(
-    settings: Settings, calendar: TradingCalendar, trigger: str = "Scheduled (08:30 AM IST)"
+    settings: Settings,
+    calendar: TradingCalendar,
+    trigger: str = "Scheduled (08:30 AM IST)",
+    account: str | None = None,
 ) -> dict | None:
     """Execute the morning token renewal if today is a trading day.
 
     Returns the renewal metadata dict on success, or None if skipped/failed.
     """
+    from app.services import upstox_accounts
+
+    label = upstox_accounts.LABELS.get(account) if account else None
     now_utc = datetime.now(UTC)
     market_status = calendar.status_at(now_utc)
 
@@ -143,7 +154,7 @@ async def run_upstox_auto_renewal(
     logger.info("scheduler.auto_renewal_starting", trigger=trigger, date=now_utc.date().isoformat())
 
     try:
-        result = await perform_auto_login(settings)
+        result = await perform_auto_login(settings, account)
         await _persist_audit(
             "scheduler.upstox_auto_auth_success",
             {
@@ -154,6 +165,7 @@ async def run_upstox_auto_renewal(
         )
         await send_auto_auth_telegram_alert(
             settings=settings,
+            account_label=label,
             trigger=trigger,
             success=True,
             expires_at=result["expires_at"],
@@ -165,6 +177,7 @@ async def run_upstox_auto_renewal(
         await _persist_audit("scheduler.upstox_auto_auth_failed", {"error": error_msg, "trigger": trigger})
         await send_auto_auth_telegram_alert(
             settings=settings,
+            account_label=label,
             trigger=trigger,
             success=False,
             error=error_msg,
@@ -176,6 +189,7 @@ async def run_upstox_auto_renewal(
         await _persist_audit("scheduler.upstox_auto_auth_error", {"error": error_msg, "trigger": trigger})
         await send_auto_auth_telegram_alert(
             settings=settings,
+            account_label=label,
             trigger=trigger,
             success=False,
             error=error_msg,
@@ -267,17 +281,55 @@ def _make_job_func(settings: Settings, calendar: TradingCalendar):
         effective = await effective_settings(settings)
         if not effective.upstox_auto_auth_is_configured:
             logger.info("scheduler.auto_renewal_not_configured")
-            return
-        result = await run_upstox_auto_renewal(effective, calendar)
-        status_data = {
-            "last_run_at": datetime.now(UTC).isoformat(),
-            "success": result is not None,
-            "expires_at": result["expires_at"] if result else None,
-            "error": None if result else "See audit logs for details",
-        }
-        await _publish_status_to_redis(settings, status_data)
+        else:
+            result = await run_upstox_auto_renewal(effective, calendar)
+            status_data = {
+                "last_run_at": datetime.now(UTC).isoformat(),
+                "success": result is not None,
+                "expires_at": result["expires_at"] if result else None,
+                "error": None if result else "See audit logs for details",
+            }
+            await _publish_status_to_redis(settings, status_data)
+        # The swing desk's own account, when it trades on the one that is not
+        # active. After the active account, and separately: a failure here is
+        # that account's alone and never touches the intraday login above.
+        await _renew_swing_account(settings, calendar)
 
     return _job
+
+
+async def _renew_swing_account(settings: Settings, calendar: TradingCalendar) -> None:
+    """Log in the swing desk's own Upstox account, when it is not the active one. Never raises.
+
+    Runs after the active account's login and apart from it: whatever happens
+    here is this account's alone and cannot touch the intraday desk's login.
+    """
+    from app.services import upstox_accounts
+    from app.services.credential_store import account_settings
+    from app.services.live_execution_gateway import upstox_accounts_in_use
+
+    try:
+        if not calendar.status_at(datetime.now(UTC)).trading_day:
+            return
+        async with SessionLocal() as session:
+            accounts = await upstox_accounts_in_use(session)
+        for account in accounts[1:]:
+            label = upstox_accounts.LABELS[account]
+            trigger = f"Scheduled (08:30 AM IST), swing desk {label}"
+            named = await account_settings(settings, account)
+            if not named.upstox_auto_auth_is_configured:
+                logger.info("scheduler.auto_renewal_not_configured", account=account)
+                await send_auto_auth_telegram_alert(
+                    settings=named,
+                    trigger=trigger,
+                    success=False,
+                    error="Auto-login is not set up for this account (Settings > Connections).",
+                    account_label=label,
+                )
+                continue
+            await run_upstox_auto_renewal(named, calendar, trigger=trigger, account=account)
+    except Exception:  # noqa: BLE001 - the active account's login has already run
+        logger.exception("scheduler.swing_account_renewal_failed")
 
 
 def _make_broker_figures_job(settings: Settings):
@@ -396,6 +448,7 @@ def _make_submission_recovery_job(settings: Settings):
 
     async def _job() -> None:
         from app.db.session import SessionLocal
+        from app.services.desks import normalise_desk
         from app.services.live_execution_gateway import BrokerNotSelectedError, live_report_adapter
         from app.services.live_order_recovery import NEEDS_REVIEW, RESOLVED_PLACED, pending_resolution
         from app.services.live_order_recovery import resolve_submission as resolve
@@ -412,7 +465,9 @@ def _make_submission_recovery_job(settings: Settings):
                 return
             for record in rows:
                 try:
-                    adapter = await live_report_adapter(settings, db, record.broker or None)
+                    adapter = await live_report_adapter(
+                        settings, db, record.broker or None, desk=normalise_desk(record.desk)
+                    )
                 except BrokerNotSelectedError as error:
                     logger.warning("scheduler.recovery_no_broker", error=str(error))
                     continue

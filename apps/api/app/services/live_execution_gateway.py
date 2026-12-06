@@ -67,6 +67,41 @@ async def selected_live_broker(session: AsyncSession, desk: str = INTRADAY_DESK)
     return portfolio if normalise_desk(desk) == SWING_DESK else intraday
 
 
+async def upstox_account_for(session: AsyncSession, desk: str = INTRADAY_DESK) -> str:
+    """Which Upstox account this desk's orders go to: "1" or "2".
+
+    The intraday desk always uses the active account (Settings > Connections),
+    as it always has. The swing desk uses ``swing_upstox_account``: SAME (the
+    default) follows the active account, "1" or "2" names one outright. Raises
+    when the active account cannot be read, rather than guess one.
+    """
+    from app.api.routes.settings import DEFAULT_TRADING_CONTROLS, TRADING_KEY, TradingControls
+    from app.services import upstox_accounts
+
+    active = await upstox_accounts.active_account()
+    if normalise_desk(desk) != SWING_DESK:
+        return active
+    setting = await session.get(ApplicationSetting, TRADING_KEY)
+    controls = TradingControls.model_validate(setting.value if setting else DEFAULT_TRADING_CONTROLS)
+    return upstox_accounts.resolve_swing_account(controls.swing_upstox_account, active)
+
+
+async def upstox_accounts_in_use(session: AsyncSession) -> list[str]:
+    """Every Upstox account a desk sends orders to, the active one first.
+
+    The active account is always listed: it also carries the market-data feed,
+    which every desk depends on whether or not it trades on Upstox.
+    """
+    from app.services import upstox_accounts
+
+    accounts = [await upstox_accounts.active_account()]
+    if (await selected_live_broker(session, SWING_DESK) or "").strip().upper() == BROKER_UPSTOX:
+        swing = await upstox_account_for(session, SWING_DESK)
+        if swing not in accounts:
+            accounts.append(swing)
+    return accounts
+
+
 async def brokers_in_use(session: AsyncSession) -> list[str]:
     """Every broker a desk currently sends orders to, intraday's first, no NONE."""
     out: list[str] = []
@@ -87,13 +122,19 @@ def _require_supported(broker: str) -> str:
     return normalized
 
 
-async def _upstox_client(settings: Settings, *, submitting: bool):  # noqa: ANN202
+async def _upstox_client(settings: Settings, *, submitting: bool, account: str | None = None):  # noqa: ANN202
+    """A client on ``account``'s token, with that account's own settings (the active account when None)."""
+    from app.services import upstox_accounts
+    from app.services.credential_store import account_settings
     from app.services.upstox_oauth import load_access_token
     from app.services.upstox_orders import UpstoxOrderClient, UpstoxReportClient, UpstoxSession
 
-    token = await load_access_token(settings)
+    if account is not None:
+        settings = await account_settings(settings, account)
+    token = await load_access_token(settings, account)
     if not token:
-        raise BrokerNotSelectedError("Upstox has no stored access token; authorise the app before trading.")
+        named = f"Upstox {upstox_accounts.LABELS[account]}" if account else "Upstox"
+        raise BrokerNotSelectedError(f"{named} has no stored access token; log it in before trading.")
     broker_session = UpstoxSession(access_token=token)
     factory = UpstoxOrderClient if submitting else UpstoxReportClient
     return factory(settings, broker_session)
@@ -146,7 +187,18 @@ async def _adapter(
 ) -> BrokerAdapter:
     name = _require_supported(broker if broker is not None else await selected_live_broker(session, desk))
     if name == BROKER_UPSTOX:
-        return UpstoxAdapter(await _upstox_client(settings, submitting=submitting))
+        # The desk's own account: the swing desk may trade on the account that is
+        # not active. The intraday desk resolves to the active account, so its
+        # client is built exactly as before (no account named).
+        named = None
+        if normalise_desk(desk) == SWING_DESK:
+            from app.services import upstox_accounts
+
+            account = await upstox_account_for(session, desk)
+            # On the active account the client is built exactly as the intraday
+            # desk's is; only the other account is named.
+            named = None if account == await upstox_accounts.active_account() else account
+        return UpstoxAdapter(await _upstox_client(settings, submitting=submitting, account=named))
     if name == BROKER_FIRSTOCK:
         return FirstockAdapter(await _firstock_client(settings, submitting=submitting), session)
     if name == BROKER_FYERS:
@@ -202,4 +254,10 @@ async def live_report_adapters(settings: Settings, session: AsyncSession) -> lis
     brokers = await brokers_in_use(session)
     if not brokers:
         _require_supported(await selected_live_broker(session))
-    return [await _adapter(settings, session, broker, submitting=False) for broker in brokers]
+    adapters = [await _adapter(settings, session, broker, submitting=False) for broker in brokers]
+    # Two Upstox accounts are two books: the swing desk's account, when it is not
+    # the active one, is read too, or its orders and positions go unchecked.
+    accounts = await upstox_accounts_in_use(session)
+    if len(accounts) > 1:
+        adapters.append(await _adapter(settings, session, BROKER_UPSTOX, submitting=False, desk=SWING_DESK))
+    return adapters

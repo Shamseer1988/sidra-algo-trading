@@ -7,6 +7,12 @@ import { Hint } from "../../components/hint";
 import type { SettingSpec } from "../../components/api";
 import { formatIstTimestamp } from "../../lib/formatting";
 
+/** Readable names for choices whose stored values are codes. The value saved is unchanged. */
+const CHOICE_LABELS: Record<string, Record<string, string>> = {
+  swing_upstox_account: { SAME: "SAME (the intraday account)", "1": "Upstox Account 1", "2": "Upstox Account 2" },
+  portfolio_live_broker: { SAME: "SAME (as intraday)" },
+};
+
 /**
  * One described control, rendered.
  *
@@ -110,7 +116,7 @@ export function ControlField({
           >
             {spec.choices.map((choice) => (
               <option key={choice} value={choice}>
-                {choice}
+                {CHOICE_LABELS[spec.key]?.[choice] ?? choice}
               </option>
             ))}
           </select>

@@ -232,14 +232,29 @@ TRADING_CONTROL_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="portfolio_live_broker",
         group=ACCOUNT,
-        label="Portfolio desk broker",
+        label="Swing & portfolio desk broker",
         help=(
-            "Where the portfolio (swing) desk's delivery orders go. SAME follows Live broker. "
-            "Changing either broker is refused from 8:15 AM to 3:40 PM on a trading day, while "
-            "live is armed, or while a live trade or order is open; moving to NONE is always allowed."
+            "Where the swing desk's delivery orders go (today the monthly portfolio desk's; the swing "
+            "strategies are paper only). SAME follows the intraday Live broker. Changing either broker is "
+            "refused from 8:15 AM to 3:40 PM on a trading day, while live is armed, or while a live trade "
+            "or order is open; moving to NONE is always allowed."
         ),
         unit=CHOICE,
         choices=("SAME", "NONE", "UPSTOX", "FIRSTOCK", "FYERS"),
+        effect=IMMEDIATE,
+    ),
+    SettingSpec(
+        key="swing_upstox_account",
+        group=ACCOUNT,
+        label="Swing Upstox account",
+        help=(
+            "Which Upstox account the swing desk trades on, when its broker is Upstox. SAME uses the "
+            "intraday desk's account (the active one in Connections). Account 1 or Account 2 keeps the "
+            "two desks on separate accounts; the intraday desk's own account cannot be named here. Both "
+            "accounts in use log in at 8:30 AM. Changing it follows the same rules as changing a broker."
+        ),
+        unit=CHOICE,
+        choices=("SAME", "1", "2"),
         effect=IMMEDIATE,
     ),
     SettingSpec(

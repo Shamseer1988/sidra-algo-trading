@@ -21,6 +21,7 @@ from app.services.live_activation import (
     current_activation,
     revoke_live_activation,
 )
+from app.services.desks import normalise_desk
 from app.services.live_execution_gateway import BrokerNotSelectedError, live_report_adapter, live_report_adapters
 from app.services.live_order_recovery import resolve_submission, unresolved_submissions
 from app.services.live_readiness import inspect_live_readiness
@@ -317,7 +318,7 @@ async def resolve_unknown_submission(
     if record is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such submission")
     try:
-        adapter = await live_report_adapter(settings, session, record.broker or None)
+        adapter = await live_report_adapter(settings, session, record.broker or None, desk=normalise_desk(record.desk))
     except BrokerNotSelectedError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except Exception as exc:

@@ -56,6 +56,8 @@ EXECUTION_APPROVAL_MODES = frozenset({"DISABLED", "TELEGRAM_APPROVAL", "AUTOMATI
 LIVE_BROKERS = frozenset({"NONE", "UPSTOX", "FIRSTOCK", "FYERS"})
 # SAME: the portfolio desk follows live_broker.
 PORTFOLIO_BROKERS = LIVE_BROKERS | {"SAME"}
+# Mirrors upstox_accounts.SWING_ACCOUNT_CHOICES (kept literal: that module imports this one).
+SWING_UPSTOX_ACCOUNTS = frozenset({"SAME", "1", "2"})
 
 # How a live entry is priced. MARKET fills, and pays the spread plus whatever
 # moved while the approval was pending; LIMIT caps the price at the signal's
@@ -104,6 +106,7 @@ DEFAULT_TRADING_CONTROLS = {
     "execution_approval_mode": "DISABLED",
     "live_broker": "NONE",
     "portfolio_live_broker": "SAME",
+    "swing_upstox_account": "SAME",
     "live_entry_order_type": "LIMIT",
     "entry_slippage_cap_percent": 0.25,
     "entry_slippage_cap_r": 0.10,
@@ -204,6 +207,10 @@ class TradingControls(BaseModel):
     # The portfolio (swing) desk's broker. SAME follows live_broker, which is
     # what every deployment did before desks could be routed apart.
     portfolio_live_broker: str = Field(default="SAME")
+    # Which Upstox account the swing desk trades on, when its broker is Upstox.
+    # SAME follows the active account (the intraday desk's), as before; "1" or
+    # "2" names one, so the two desks can trade on separate accounts.
+    swing_upstox_account: str = Field(default="SAME")
     # Read only when a live entry is actually built. Changing it never turns
     # live submission on or off; that is the approval mode and the gates.
     live_entry_order_type: str = Field(default="LIMIT")
@@ -294,6 +301,14 @@ class TradingControls(BaseModel):
         normalized = value.strip().upper()
         if normalized not in PORTFOLIO_BROKERS:
             raise ValueError(f"portfolio_live_broker must be one of {sorted(PORTFOLIO_BROKERS)}")
+        return normalized
+
+    @field_validator("swing_upstox_account")
+    @classmethod
+    def validate_swing_upstox_account(cls, value: str) -> str:
+        normalized = str(value).strip().upper()
+        if normalized not in SWING_UPSTOX_ACCOUNTS:
+            raise ValueError(f"swing_upstox_account must be one of {sorted(SWING_UPSTOX_ACCOUNTS)}")
         return normalized
 
     @field_validator("live_entry_order_type")
@@ -497,6 +512,12 @@ async def broker_change_refusal(session, previous: dict, payload: dict, now=None
     moved = [
         after for before, after in zip(desk_routes(previous), desk_routes(payload), strict=True) if before != after
     ]
+    # A new swing Upstox account moves the swing desk's orders just as a new
+    # broker does, unless the swing desk is not on Upstox at all.
+    account_before = str(previous.get("swing_upstox_account") or "SAME").upper()
+    account_after = str(payload.get("swing_upstox_account") or "SAME").upper()
+    if account_before != account_after:
+        moved.append(desk_routes(payload)[1])
     if not moved or all(broker == "NONE" for broker in moved):
         return None
     from app.core.config import get_settings
@@ -504,6 +525,25 @@ async def broker_change_refusal(session, previous: dict, payload: dict, now=None
 
     reason = await switch_refusal(session, get_settings(), now)
     return f"Broker routing cannot change now. {reason}" if reason else None
+
+
+async def shared_account_save_refusal(payload: dict) -> str | None:
+    """Why this save would put both desks on one named Upstox account, or None.
+
+    Only a change that names an account is judged: an unreadable active-account
+    record refuses such a save rather than let it through unchecked.
+    """
+    from app.services import upstox_accounts
+
+    choice = str(payload.get("swing_upstox_account") or "SAME").upper()
+    if choice == "SAME":
+        return None
+    try:
+        active = await upstox_accounts.active_account()
+    except upstox_accounts.UpstoxAccountError as exc:
+        return f"The swing Upstox account cannot be checked: {exc}"
+    intraday, swing = desk_routes(payload)
+    return upstox_accounts.shared_account_refusal(intraday, swing, choice, active)
 
 
 async def _persist_controls(session: DbSession, controls: TradingControls, user: User) -> TradingControls:
@@ -523,6 +563,9 @@ async def _persist_controls(session: DbSession, controls: TradingControls, user:
     refusal = await broker_change_refusal(session, previous, payload)
     if refusal:
         raise HTTPException(status.HTTP_409_CONFLICT, refusal)
+    shared = await shared_account_save_refusal(payload)
+    if shared:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, shared)
     summary = summarise(previous, payload)
 
     if setting is None:

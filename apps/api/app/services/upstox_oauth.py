@@ -20,10 +20,18 @@ class UpstoxOAuthError(RuntimeError):
     pass
 
 
-async def _active() -> tuple[str, str]:
-    """(active account, its token row). Raises rather than guess an account."""
+async def _active(account: str | None = None) -> tuple[str, str]:
+    """(account, its token row): the one named, or the active one. Raises rather than guess an account.
+
+    Named is how the swing desk reaches the account that is not active; every
+    caller that names none gets the active account, exactly as before.
+    """
     from app.services import upstox_accounts
 
+    if account is not None:
+        if account not in upstox_accounts.ACCOUNTS:
+            raise UpstoxOAuthError(f"Unknown Upstox account: {account!r}")
+        return account, upstox_accounts.TOKEN_ROWS[account]
     try:
         account = await upstox_accounts.active_account()
     except upstox_accounts.UpstoxAccountError as exc:
@@ -71,10 +79,16 @@ async def exchange_authorization_code(settings: Settings, code: str) -> str:
     return token
 
 
-async def store_access_token(settings: Settings, token: str, updated_by_user_id) -> datetime:
+async def store_access_token(settings: Settings, token: str, updated_by_user_id, account: str | None = None) -> datetime:
+    """Save a token to ``account``'s row, or the active account's when none is named.
+
+    A login for a named account must name it: the active account can change
+    between the login starting and the token arriving, and a token written to
+    the wrong row logs the wrong person in for every order after it.
+    """
     expires_at = next_upstox_expiry()
     encrypted = _fernet(settings).encrypt(token.encode("utf-8")).decode("utf-8")
-    _, row = await _active()
+    _, row = await _active(account)
     async with SessionLocal() as session:
         stored = await session.get(BrokerCredential, row)
         if stored is None:
@@ -94,15 +108,15 @@ async def store_access_token(settings: Settings, token: str, updated_by_user_id)
     return expires_at
 
 
-async def load_access_token(settings: Settings) -> str | None:
-    """The active account's token for today, or None.
+async def load_access_token(settings: Settings, account: str | None = None) -> str | None:
+    """``account``'s token for today (the active account's when none is named), or None.
 
     ``.env``'s static ``UPSTOX_ACCESS_TOKEN`` belongs to account 1 and is never
-    returned while account 2 is active.
+    returned for account 2.
     """
     from app.services.upstox_accounts import PRIMARY
 
-    account, row = await _active()
+    account, row = await _active(account)
     if settings.upstox_token_encryption_key:
         async with SessionLocal() as session:
             stored = await session.get(BrokerCredential, row)
