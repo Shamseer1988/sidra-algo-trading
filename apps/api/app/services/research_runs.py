@@ -465,5 +465,10 @@ def _register_experiment_handlers() -> None:
     # Forward paper desks: public data only, files under the worker's data root.
     HANDLERS[research_forward.GAP_FADE_JOB] = research_forward.gap_fade_job
 
+    from app.services import research_study_jobs
+
+    # Pre-registered studies over a finished dataset (Research Lab › Studies › Study runs).
+    HANDLERS[research_study_jobs.STUDY_JOB] = research_study_jobs.study_job
+
 
 _register_experiment_handlers()
