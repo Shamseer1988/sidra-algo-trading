@@ -41,7 +41,7 @@ import os
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -79,6 +79,11 @@ def data_root() -> Path:
 
 class SourceError(RuntimeError):
     """The provider refused a request in a way retrying will not fix."""
+
+
+class UnknownInstrument(SourceError):
+    """The provider does not know this instrument key (HTTP 400): an old ISIN after a split, or a
+    delisted share. A build skips the share and names it, rather than stopping."""
 
 
 @dataclass(frozen=True)
@@ -145,6 +150,8 @@ class UpstoxPublicHistory:
                         raise SourceError(f"{instrument_key} {start}..{end}: HTTP {response.status_code} after retries")
                     await self._sleep(2**attempt)
                     continue
+                if response.status_code == 400:
+                    raise UnknownInstrument(f"{instrument_key} {start}..{end}: HTTP 400")
                 if response.status_code != 200:
                     raise SourceError(f"{instrument_key} {start}..{end}: HTTP {response.status_code}")
                 body = response.json()
@@ -320,6 +327,7 @@ class BackfillReport:
     empty_months: int = 0
     requests: int = 0
     stopped_early: str | None = None
+    unavailable: list[str] = field(default_factory=list)
 
 
 async def backfill(
@@ -361,7 +369,11 @@ async def backfill(
             if known is not None and month < current_month and _file_matches(root / relative, known.sha256):
                 report.files_kept += 1
                 continue
-            bars = await source.fetch(key, dataset.timeframe, first, last)
+            try:
+                bars = await source.fetch(key, dataset.timeframe, first, last)
+            except UnknownInstrument:
+                report.unavailable.append(key)
+                break
             payload = encode_bars(bars)
             digest = hashlib.sha256(payload).hexdigest()
             _write_atomically(root, relative, payload)

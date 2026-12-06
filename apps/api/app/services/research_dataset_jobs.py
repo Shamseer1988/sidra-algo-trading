@@ -43,13 +43,29 @@ Universe = Literal["nifty200", "watchlist", "liquid_nse"]
 # to November 2026, from NSE's daily bhavcopy (scripts/liquid_universe_build.py).
 # Point-in-time membership is the file's first_month..last_month; the build
 # fetches every month for every name, so a study can test the universe as it was.
+# Upstox knows a share only by its current ISIN, which a split or bonus changes; that key carries
+# the whole adjusted history. The file is keyed by the current ISIN and lists every ISIN the
+# bhavcopy used for it (listed_isins), so a study can map point-in-time membership onto it.
+# Shares Upstox no longer lists (merged or delisted) are in the _unavailable file: 16 shares,
+# a survivorship gap every study report must state. scripts/liquid_universe_upstox_keys.py.
 LIQUID_NSE_FILE = Path(__file__).resolve().parents[1] / "data" / "liquid_nse_2023_2026.csv"
+LIQUID_NSE_UNAVAILABLE_FILE = LIQUID_NSE_FILE.with_name("liquid_nse_2023_2026_unavailable.csv")
 
 
 def liquid_nse() -> list[dict[str, str]]:
     """The liquid-NSE universe file's rows."""
     with LIQUID_NSE_FILE.open(encoding="utf-8") as handle:
         return list(csv.DictReader(handle))
+
+
+def liquid_nse_unavailable() -> list[dict[str, str]]:
+    with LIQUID_NSE_UNAVAILABLE_FILE.open(encoding="utf-8") as handle:
+        return list(csv.DictReader(handle))
+
+
+def liquid_nse_aliases() -> dict[str, str]:
+    """Every ISIN the bhavcopy used for a share, mapped to the current ISIN it is fetched by."""
+    return {old: row["isin"] for row in liquid_nse() for old in {row["isin"], *row["listed_isins"].split(";")} if old}
 
 
 class DatasetBuildError(ValueError):

@@ -232,10 +232,19 @@ async def test_the_liquid_nse_universe_is_every_listed_share_as_an_nse_key():
     async with SessionLocal() as session:
         keys = await builds.instruments_for(session, "liquid_nse", get_settings())
     rows = builds.liquid_nse()
-    assert len(keys) == len(rows) == len(set(keys)) == 1182
-    # Indian equity ISINs: INE..., and IN9... for a DVR share (TATAMTRDVR).
-    assert all(key.startswith(("NSE_EQ|INE", "NSE_EQ|IN9")) and len(key) == len("NSE_EQ|") + 12 for key in keys)
-    assert all(row["first_month"] <= row["last_month"] for row in rows)
+    assert len(keys) == len(rows) == len(set(keys)) == 1107
+    assert all(key.startswith("NSE_EQ|INE") and len(key) == len("NSE_EQ|") + 12 for key in keys)
+
+
+def test_a_split_share_is_fetched_by_its_current_isin_and_its_old_one_maps_to_it():
+    """MAZDOCK split in December 2024: its old ISIN is unknown to Upstox, the new one has the whole history."""
+    aliases = builds.liquid_nse_aliases()
+    assert aliases["INE249Z01012"] == aliases["INE249Z01020"] == "INE249Z01020"
+    current = {row["isin"] for row in builds.liquid_nse()}
+    assert set(aliases.values()) == current
+    unavailable = {row["isin"] for row in builds.liquid_nse_unavailable()}
+    assert len(unavailable) == 16 and not unavailable & set(aliases)
+    assert all(row["first_month"] <= row["last_month"] for row in builds.liquid_nse())
 
 
 def _finished(status: str, *, minutes_ago: int = 30, result: dict | None = None, detail: str | None = None) -> ResearchJob:
