@@ -891,6 +891,35 @@ def _make_sip_reminder_job(settings: Settings, calendar: TradingCalendar):
     return _job
 
 
+def _make_forward_desk_job():
+    """Queue the gap-up fade forward desk's evening run on the research VM (Research Lab › Forward tests)."""
+
+    async def _job() -> None:
+        from app.services import research_forward
+
+        async with SessionLocal() as session:
+            job = await research_forward.queue_gap_fade(session, None)
+            await session.commit()
+        logger.info("research.forward_queued", desk=research_forward.DESK, job_id=str(job.id) if job else None)
+
+    return _job
+
+
+def _make_dataset_resume_job():
+    """Queue again every dataset build the research window or its timeout stopped."""
+
+    async def _job() -> None:
+        from app.services import research_dataset_jobs
+
+        async with SessionLocal() as session:
+            resumed = await research_dataset_jobs.resume_stopped_builds(session)
+            await session.commit()
+        if resumed:
+            logger.info("research.dataset_builds_resumed", datasets=resumed)
+
+    return _job
+
+
 def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
     """Create and configure the APScheduler instance.
 
@@ -1045,6 +1074,25 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         name="Live portfolio desk (every 2 min, 09:00-15:59 IST)",
         replace_existing=True,
         misfire_grace_time=60,
+        max_instances=1,
+    )
+    # Research only: queue jobs for the research VM. Neither touches a broker.
+    scheduler.add_job(
+        _make_forward_desk_job(),
+        trigger=CronTrigger(day_of_week="mon-fri", hour=18, minute=30, timezone="Asia/Kolkata"),
+        id="research_forward_gap_fade",
+        name="Forward test: gap-up fade (18:30 IST weekdays)",
+        replace_existing=True,
+        misfire_grace_time=3600,
+        max_instances=1,
+    )
+    scheduler.add_job(
+        _make_dataset_resume_job(),
+        trigger=CronTrigger(hour=15, minute=45, timezone="Asia/Kolkata"),
+        id="research_dataset_resume",
+        name="Resume dataset builds the research window stopped (15:45 IST)",
+        replace_existing=True,
+        misfire_grace_time=3600,
         max_instances=1,
     )
     # Manual mode's evening reminder before a plan day. Sends a message only.
