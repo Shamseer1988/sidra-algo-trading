@@ -14,8 +14,10 @@ a COMPLETE dataset: those are immutable, and a new range needs a new name.
 
 from __future__ import annotations
 
+import csv
 import re
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
@@ -28,12 +30,26 @@ from app.services import research_jobs
 from app.services.market_calculations import MARKET_TIMEZONE
 from app.services.research_runs import BACKFILL
 
-# A full NIFTY 200 one-minute build is about 12,000 requests at 2 a second:
-# well over the default two-hour job timeout.
-BUILD_TIMEOUT_SECONDS = 8 * 60 * 60
+# A full NIFTY 200 one-minute build is about 12,000 requests at 2 a second, and
+# the liquid-NSE one about 55,000: one overnight research window (15:40 to
+# 09:00, 17 hours) is the most a single run can use, so the timeout covers it.
+BUILD_TIMEOUT_SECONDS = 18 * 60 * 60
 NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{2,79}$")
 EARLIEST = date(2015, 1, 1)
-Universe = Literal["nifty200", "watchlist"]
+Universe = Literal["nifty200", "watchlist", "liquid_nse"]
+
+# Every NSE share (ETFs excluded) that was in the top 500 by 20-session median
+# traded value, at least Rs 20 crore a day, at any month start from January 2023
+# to November 2026, from NSE's daily bhavcopy (scripts/liquid_universe_build.py).
+# Point-in-time membership is the file's first_month..last_month; the build
+# fetches every month for every name, so a study can test the universe as it was.
+LIQUID_NSE_FILE = Path(__file__).resolve().parents[1] / "data" / "liquid_nse_2023_2026.csv"
+
+
+def liquid_nse() -> list[dict[str, str]]:
+    """The liquid-NSE universe file's rows."""
+    with LIQUID_NSE_FILE.open(encoding="utf-8") as handle:
+        return list(csv.DictReader(handle))
 
 
 class DatasetBuildError(ValueError):
@@ -67,6 +83,8 @@ async def instruments_for(session: AsyncSession, universe: Universe, settings) -
         from app.services.swing_universe import nifty200
 
         return [member.instrument_token for member in nifty200()]
+    if universe == "liquid_nse":
+        return [f"NSE_EQ|{row['isin']}" for row in liquid_nse()]
     from app.services import watchlist_store
 
     saved = await watchlist_store.load(session)
@@ -161,3 +179,34 @@ def build_state(job: ResearchJob | None, files: int) -> dict | None:
         "queued_at": job.created_at.isoformat() if job.created_at else None,
         "finished_at": job.finished_at.isoformat() if job.finished_at else None,
     }
+
+
+# --- carrying a long build across research windows -----------------------------------------
+
+# A build the research window stopped, or that ran out its timeout, is queued again by the
+# scheduler when the next window opens, so a two-night build needs nobody to press Resume.
+# A cancelled build, or one that failed for any other reason, is left for a person.
+AUTO_RESUME_WITHIN = timedelta(days=4)
+
+
+def should_resume(job: ResearchJob | None, now: datetime) -> bool:
+    """Whether this build's last run stopped for a reason the next window fixes."""
+    if job is None or job.finished_at is None or now - job.finished_at > AUTO_RESUME_WITHIN:
+        return False
+    if job.status == research_jobs.SUCCEEDED:
+        return bool((job.result or {}).get("stopped_early"))
+    if job.status == research_jobs.FAILED:
+        return (job.failure_detail or "").startswith("Timed out")
+    return False
+
+
+async def resume_stopped_builds(session: AsyncSession, now: datetime | None = None) -> list[str]:
+    """Queue every unfinished dataset whose last build the window or the timeout stopped."""
+    now = now or datetime.now(UTC)
+    resumed: list[str] = []
+    datasets = (await session.scalars(select(ResearchDataset).where(ResearchDataset.status != "COMPLETE"))).all()
+    for dataset in datasets:
+        if should_resume(await latest_build(session, dataset.name), now):
+            await queue_resume(session, dataset.id, None)
+            resumed.append(dataset.name)
+    return resumed

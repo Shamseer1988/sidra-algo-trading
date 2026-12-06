@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   api,
+  type ForwardDesk,
   type NewDataset,
   type NewExperiment,
   type PaperStrategy,
@@ -67,6 +68,7 @@ const pct = (part: number, whole: number) => (whole ? `${((part / whole) * 100).
 
 export function ResearchLab({ tab, isAdmin, onMessage }: Props) {
   if (tab === "studies") return <Studies onMessage={onMessage} />;
+  if (tab === "forward") return <ForwardTests isAdmin={isAdmin} onMessage={onMessage} />;
   if (tab === "datasets") return <Datasets isAdmin={isAdmin} onMessage={onMessage} />;
   if (tab === "jobs") return <Jobs isAdmin={isAdmin} onMessage={onMessage} />;
   if (tab === "experiments") return <Experiments isAdmin={isAdmin} onMessage={onMessage} />;
@@ -311,7 +313,7 @@ function NewDatasetForm({ onQueued, onMessage }: { onQueued: () => void; onMessa
       <p className="mt-1 text-sm text-slate-400">Fetched by the research VM from the public Upstox history (no login), never from the live tables. A finished dataset never changes; a new range needs a new name.</p>
       <div className="mt-4 grid gap-3 md:grid-cols-5">
         <label className="field-label">Name<input className="field-input mt-1" value={draft.name} onChange={set("name")} placeholder="nifty200-5m-2022" data-testid="dataset-name" /></label>
-        <label className="field-label">Shares<select className="field-input mt-1" value={draft.universe} onChange={set("universe")}><option value="nifty200">NIFTY 200</option><option value="watchlist">Saved watchlist</option></select></label>
+        <label className="field-label">Shares<select className="field-input mt-1" value={draft.universe} onChange={set("universe")}><option value="nifty200">NIFTY 200</option><option value="watchlist">Saved watchlist</option><option value="liquid_nse">Liquid NSE 2023-26 (1,182 shares)</option></select></label>
         <label className="field-label">Bars<select className="field-input mt-1" value={draft.timeframe} onChange={set("timeframe")}><option value="1minute">1 minute</option><option value="5minute">5 minute</option><option value="day">Daily</option></select></label>
         <label className="field-label">From<input type="date" className="field-input mt-1" value={draft.start} onChange={set("start")} /></label>
         <label className="field-label">To<input type="date" className="field-input mt-1" value={draft.end} onChange={set("end")} /></label>
@@ -391,7 +393,7 @@ function Jobs({ isAdmin, onMessage }: { isAdmin: boolean; onMessage: (message: s
   };
   return (
     <section>
-      <Header eyebrow="Research worker" title="Jobs" copy="Backtests, sweeps, backfills and experiment stages, run by the research worker and never by the API." onRefresh={refresh} loading={loading} />
+      <Header eyebrow="Research worker" title="Jobs" copy="Backtests, sweeps, dataset builds, experiment stages and forward tests, run by the research worker and never by the API." onRefresh={refresh} loading={loading} />
       <article className="panel mt-6 overflow-hidden">
         <div className="table-scroll">
           <table className="terminal-table">
@@ -672,6 +674,106 @@ function NewExperimentForm({ hypotheses, datasets, strategies, onMessage, onCrea
         <button className="primary-button" onClick={() => void create()} disabled={!draft.hypothesis_id || !draft.dataset_id || !draft.strategy_id || draft.name.length < 3}>Save draft</button>
         <button className="secondary-button" onClick={() => setOpen(false)}>Close</button>
       </div>
+    </article>
+  );
+}
+
+// --- forward tests ---------------------------------------------------------------------------
+
+const signedR = (value: number | null | undefined) => (value === null || value === undefined ? "—" : `${value >= 0 ? "+" : ""}${value.toFixed(3)}R`);
+
+function ForwardTests({ isAdmin, onMessage }: { isAdmin: boolean; onMessage: (message: string) => void }) {
+  const load = useCallback(() => api.researchForward(), []);
+  const { data, loading, refresh } = useLoad(load, onMessage);
+  const run = async () => {
+    try {
+      await api.runForwardGapFade();
+      onMessage("Queued. The research worker runs it outside market hours; follow it in Jobs.");
+      refresh();
+    } catch (error) {
+      onMessage(error instanceof Error ? error.message : "Could not queue the run");
+    }
+  };
+  return (
+    <section>
+      <Header eyebrow="Backtest said one thing; what does the market say now?" title="Forward tests" copy="Rules applied every evening to the session just traded, on paper, by the research worker. A forward ledger is the only evidence that was not available when the rule was chosen. Nothing here trades." onRefresh={refresh} loading={loading} />
+      <div className="mt-6 space-y-6">
+        {(data ?? []).map((desk) => <ForwardCard key={desk.desk} desk={desk} isAdmin={isAdmin} onRun={() => void run()} />)}
+        {!loading && !(data ?? []).length && <p className="text-sm text-slate-500">No forward desks.</p>}
+      </div>
+    </section>
+  );
+}
+
+function ForwardCard({ desk, isAdmin, onRun }: { desk: ForwardDesk; isAdmin: boolean; onRun: () => void }) {
+  const result = desk.result;
+  const job = desk.latest_job;
+  const busy = job !== null && (job.status === "QUEUED" || job.status === "RUNNING");
+  const trades = result ? [...result.trades].reverse() : [];
+  return (
+    <article className="panel p-5" data-testid={`forward-${desk.desk}`}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="max-w-3xl">
+          <p className="eyebrow">Forward test</p>
+          <h3 className="text-lg font-semibold text-white">{desk.title}</h3>
+          <p className="mt-1 text-sm text-slate-400">{desk.rule}</p>
+          {result && <p className="mt-1 text-sm text-slate-400">{result.decision_rule}</p>}
+        </div>
+        {isAdmin && <button className="secondary-button" onClick={onRun} disabled={busy}><Play className="h-4 w-4" />{busy ? "Run queued" : "Run now"}</button>}
+      </div>
+      <div className="mt-4 grid gap-3 text-sm sm:grid-cols-3">
+        <div><span className="field-label">Schedule</span><p className="text-slate-300">{desk.schedule}</p></div>
+        <div data-testid="forward-last-job"><span className="field-label">Latest job</span><p className="text-slate-300">{job ? `${titleCase(job.status.toLowerCase())} · ${formatIstTimestamp(job.finished_at ?? job.created_at)}` : "None yet"}</p>{job?.failure_detail && <p className="text-xs text-rose-300">{job.failure_detail}</p>}</div>
+        <div><span className="field-label">Sessions processed</span><p className="text-slate-300">{result ? `${result.sessions} since ${result.forward_start}${result.last_session ? `, last ${result.last_session}` : ""}` : "—"}</p></div>
+      </div>
+      {result && (
+        <>
+          <div className="table-scroll mt-5">
+            <table className="terminal-table" data-testid="forward-summary">
+              <thead><tr><th>Variant</th><th className="numeric">Trades</th><th className="numeric">Days</th><th className="numeric">Mean net R</th><th className="numeric">Mean − 2 SE</th><th className="numeric">Win</th><th className="numeric">₹</th><th>Decision</th></tr></thead>
+              <tbody>
+                {Object.entries(result.summary).map(([name, v]) => (
+                  <tr key={name}>
+                    <td><strong>{name}</strong>{name === result.primary && <span className="text-xs text-slate-400"> primary · decides after {result.decision_trades}</span>}</td>
+                    <td className="numeric">{v.trades}</td>
+                    <td className="numeric">{v.days}</td>
+                    <td className="numeric">{signedR(v.mean_net_r)}</td>
+                    <td className="numeric">{signedR(v.mean_minus_2se)}</td>
+                    <td className="numeric">{v.win_rate === null ? "—" : `${(v.win_rate * 100).toFixed(0)}%`}</td>
+                    <td className="numeric">{v.rupees.toLocaleString("en-IN", { maximumFractionDigits: 0 })}</td>
+                    <td>{v.decision}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <details className="mt-4">
+            <summary className="cursor-pointer text-sm text-slate-300">Trades ({result.trades.length}{result.trades.length >= 300 ? ", latest 300" : ""})</summary>
+            {trades.length ? (
+              <div className="table-scroll mt-2">
+                <table className="terminal-table">
+                  <thead><tr><th>Day</th><th>Variant</th><th>Share</th><th>Entry</th><th className="numeric">Entry ₹</th><th className="numeric">Exit ₹</th><th>Exit</th><th className="numeric">Net R</th><th className="numeric">₹</th></tr></thead>
+                  <tbody>
+                    {trades.map((t, i) => (
+                      <tr key={`${t.day}-${t.variant}-${t.symbol}-${i}`}>
+                        <td>{t.day}</td><td>{t.variant}</td><td><strong>{t.symbol}</strong></td><td>{t.entry_time}</td>
+                        <td className="numeric">{t.entry}</td><td className="numeric">{t.exit}</td><td>{t.reason}</td>
+                        <td className="numeric">{t.net_r}</td><td className="numeric">{t.pnl_rs}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <p className="mt-2 text-sm text-slate-500">No trades yet.</p>}
+          </details>
+          {result.log.length > 0 && (
+            <details className="mt-3">
+              <summary className="cursor-pointer text-sm text-slate-300">Log of the last run</summary>
+              <pre className="mt-2 whitespace-pre-wrap text-xs text-slate-400">{result.log.join("\n")}</pre>
+            </details>
+          )}
+        </>
+      )}
     </article>
   );
 }

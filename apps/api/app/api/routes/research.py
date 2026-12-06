@@ -25,7 +25,7 @@ from app.db.models import (
     User,
     UserRole,
 )
-from app.services import research_dataset_jobs, research_experiments, research_jobs, research_studies
+from app.services import research_dataset_jobs, research_experiments, research_forward, research_jobs, research_studies
 from app.services.build_info import build_commit
 from app.services.research_worker_status import WORKER_HEARTBEAT_KEY, parse_heartbeat
 from app.services.trading_calendar import TradingCalendar
@@ -505,3 +505,49 @@ async def list_studies(_: CurrentUser, session: DbSession) -> list[research_stud
     rows = (await session.scalars(select(ResearchExperiment))).all()
     studies = list(research_studies.registry()) + [research_studies.from_experiment(row) for row in rows]
     return sorted(studies, key=lambda study: (study.decided_on, study.id), reverse=True)
+
+
+# --- forward tests ----------------------------------------------------------------------
+
+
+class ForwardDesk(BaseModel):
+    """A forward paper desk: its fixed terms, its latest run, and the result of the latest good run."""
+
+    desk: str
+    title: str
+    rule: str
+    schedule: str
+    latest_job: ResearchJobResponse | None
+    result: dict | None
+    result_job_id: UUID | None
+    result_finished_at: datetime | None
+
+
+@router.get("/forward", response_model=list[ForwardDesk])
+async def forward_tests(_: CurrentUser, session: DbSession) -> list[ForwardDesk]:
+    """Read-only: the forward desks' ledgers as their last research job stored them."""
+    newest, good = await research_forward.latest(session)
+    result = good.result if good is not None else None
+    return [
+        ForwardDesk(
+            desk=research_forward.DESK,
+            title="Gap-up fade",
+            rule=(result or {}).get("rule") or "Runs on the research VM each weekday evening; the first run fills this in.",
+            schedule="Queued 6:30 PM IST on weekdays; runs on the research VM",
+            latest_job=_job(newest) if newest is not None else None,
+            result=result,
+            result_job_id=good.id if good is not None else None,
+            result_finished_at=good.finished_at if good is not None else None,
+        )
+    ]
+
+
+@router.post("/forward/gap-fade/run", response_model=ResearchJobResponse, status_code=status.HTTP_202_ACCEPTED)
+async def run_forward_gap_fade(session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))) -> ResearchJobResponse:
+    """Queue the gap-up fade desk now (it catches up every session it has not processed)."""
+    job = await research_forward.queue_gap_fade(session, user.id)
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A run is already queued or running.")
+    session.add(AuditLog(user_id=user.id, event_type="research.forward_queued", metadata_json={"desk": research_forward.DESK}))
+    await session.commit()
+    return _job(job)

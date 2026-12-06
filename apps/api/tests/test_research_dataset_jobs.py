@@ -223,3 +223,53 @@ def test_end_must_be_before_today_in_india():
     tomorrow = date.today() + timedelta(days=1)
     with pytest.raises(ValidationError):
         _request("good-name", end=tomorrow.isoformat())
+
+
+# --- the liquid-NSE universe and resuming across research windows ----------------------------
+
+
+async def test_the_liquid_nse_universe_is_every_listed_share_as_an_nse_key():
+    async with SessionLocal() as session:
+        keys = await builds.instruments_for(session, "liquid_nse", get_settings())
+    rows = builds.liquid_nse()
+    assert len(keys) == len(rows) == len(set(keys)) == 1182
+    # Indian equity ISINs: INE..., and IN9... for a DVR share (TATAMTRDVR).
+    assert all(key.startswith(("NSE_EQ|INE", "NSE_EQ|IN9")) and len(key) == len("NSE_EQ|") + 12 for key in keys)
+    assert all(row["first_month"] <= row["last_month"] for row in rows)
+
+
+def _finished(status: str, *, minutes_ago: int = 30, result: dict | None = None, detail: str | None = None) -> ResearchJob:
+    now = datetime.now(builds.UTC)
+    return ResearchJob(status=status, result=result, failure_detail=detail, finished_at=now - timedelta(minutes=minutes_ago))
+
+
+def test_only_a_window_stop_or_a_timeout_is_resumed_by_itself():
+    now = datetime.now(builds.UTC)
+    window = {"stopped_early": "The research window closed; run the backfill again to continue."}
+    assert builds.should_resume(_finished(research_jobs.SUCCEEDED, result=window), now)
+    assert builds.should_resume(_finished(research_jobs.FAILED, detail="Timed out after 64800 seconds"), now)
+    assert not builds.should_resume(_finished(research_jobs.SUCCEEDED, result={"stopped_early": None}), now)
+    assert not builds.should_resume(_finished(research_jobs.FAILED, detail="Upstox refused NSE_EQ|X"), now)
+    assert not builds.should_resume(_finished(research_jobs.CANCELLED), now)
+    assert not builds.should_resume(_finished(research_jobs.SUCCEEDED, result=window, minutes_ago=5 * 24 * 60), now)
+    assert not builds.should_resume(None, now)
+
+
+async def test_the_scheduler_resumes_a_build_the_window_stopped(names):
+    name = _name()
+    names.append(name)
+    async with SessionLocal() as session:
+        job = await builds.queue_build(session, _request(name), get_settings(), None)
+        await _unfinished(session, name)
+        await session.commit()
+        job.status = research_jobs.SUCCEEDED
+        job.result = {"stopped_early": "The research window closed; run the backfill again to continue."}
+        job.finished_at = datetime.now(builds.UTC)
+        await session.commit()
+        resumed = await builds.resume_stopped_builds(session)
+        await session.commit()
+        again = await builds.latest_build(session, name)
+        assert name in resumed
+        assert again is not None and again.id != job.id and again.status == research_jobs.QUEUED
+        # Queued already: the next pass leaves it alone.
+        assert name not in await builds.resume_stopped_builds(session)

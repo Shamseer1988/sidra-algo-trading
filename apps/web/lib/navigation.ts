@@ -183,6 +183,7 @@ export const workspaceTabs: Partial<Record<WorkspaceId, WorkspaceTab[]>> = {
   research: [
     { id: "overview", label: "Overview" },
     { id: "studies", label: "Studies" },
+    { id: "forward", label: "Forward tests" },
     { id: "experiments", label: "Experiments" },
     { id: "backtesting", label: "Backtesting" },
     { id: "datasets", label: "Datasets" },

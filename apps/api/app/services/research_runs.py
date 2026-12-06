@@ -460,5 +460,10 @@ def _register_experiment_handlers() -> None:
     # fetch writes market_candles, which this role may not, so it stays on the NAS.)
     HANDLERS[swing_tools.BACKTEST_JOB] = swing_tools.backtest_job
 
+    from app.services import research_forward
+
+    # Forward paper desks: public data only, files under the worker's data root.
+    HANDLERS[research_forward.GAP_FADE_JOB] = research_forward.gap_fade_job
+
 
 _register_experiment_handlers()
