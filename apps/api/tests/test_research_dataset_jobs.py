@@ -233,7 +233,8 @@ async def test_the_liquid_nse_universe_is_every_listed_share_as_an_nse_key():
         keys = await builds.instruments_for(session, "liquid_nse", get_settings())
     rows = builds.liquid_nse()
     assert len(keys) == len(rows) == len(set(keys)) == 1182
-    assert all(key.startswith("NSE_EQ|INE") and len(key) == len("NSE_EQ|") + 12 for key in keys)
+    # Indian equity ISINs: INE..., and IN9... for a DVR share (TATAMTRDVR).
+    assert all(key.startswith(("NSE_EQ|INE", "NSE_EQ|IN9")) and len(key) == len("NSE_EQ|") + 12 for key in keys)
     assert all(row["first_month"] <= row["last_month"] for row in rows)
 
 
