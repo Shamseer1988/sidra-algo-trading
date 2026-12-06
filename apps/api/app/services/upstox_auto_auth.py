@@ -60,8 +60,12 @@ def _build_headers(request_id: str) -> dict[str, str]:
     }
 
 
-async def perform_auto_login(settings: Settings) -> dict:
+async def perform_auto_login(settings: Settings, account: str | None = None) -> dict:
     """Run the full headless Upstox login and return renewal metadata.
+
+    ``settings`` must carry the credentials of the account being logged in, and
+    ``account`` names it, so the token lands in that account's row. None means
+    the active account, as before.
 
     Returns a dict with:
         access_token – the new plain-text token
@@ -201,7 +205,7 @@ async def perform_auto_login(settings: Settings) -> dict:
 
         # ── Step 6 & 7: Exchange code for token and save encrypted in DB ──
         access_token = await exchange_authorization_code(settings, auth_code)
-        expires_at = await store_access_token(settings, access_token, updated_by_user_id=None)
+        expires_at = await store_access_token(settings, access_token, updated_by_user_id=None, account=account)
 
         renewed_at = datetime.now(UTC)
         logger.info(

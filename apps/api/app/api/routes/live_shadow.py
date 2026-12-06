@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
 from app.db.models import AuditLog, LiveOrderSubmission, LiveShadowDecision, User, UserRole
+from app.services.desks import normalise_desk
 from app.services.live_activation import (
     LiveActivationError,
     activate_live_trading,
@@ -317,7 +318,7 @@ async def resolve_unknown_submission(
     if record is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such submission")
     try:
-        adapter = await live_report_adapter(settings, session, record.broker or None)
+        adapter = await live_report_adapter(settings, session, record.broker or None, desk=normalise_desk(record.desk))
     except BrokerNotSelectedError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except Exception as exc:

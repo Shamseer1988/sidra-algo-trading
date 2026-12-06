@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 
 import httpx
+import structlog
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
 
@@ -18,6 +19,8 @@ from app.db.session import SessionLocal
 from app.services import credential_store, fyers_auth, upstox_accounts
 from app.services.telegram_config import load_telegram_config, save_telegram_config
 from app.services.upstox_oauth import UpstoxOAuthError, load_access_token
+
+logger = structlog.get_logger("connections")
 
 router = APIRouter(prefix="/connections", tags=["Connections"])
 
@@ -43,6 +46,8 @@ class UpstoxView(BaseModel):
     account: str = upstox_accounts.PRIMARY
     label: str = upstox_accounts.LABELS[upstox_accounts.PRIMARY]
     active: bool = True
+    # What this account does today: "Intraday", "Market data", "Swing & portfolio".
+    roles: list[str] = []
 
 
 class SwitchView(BaseModel):
@@ -160,7 +165,7 @@ def _telegram_fields(settings, saved: dict[str, str]) -> list[FieldView]:  # noq
     return rows
 
 
-async def _account_view(settings, account: str, active: str) -> UpstoxView:  # noqa: ANN001
+async def _account_view(settings, account: str, active: str, roles: list[str] | None = None) -> UpstoxView:  # noqa: ANN001
     provider = upstox_accounts.CREDENTIAL_ROWS[account]
     saved = await credential_store.load_saved(settings, provider)
     effective = credential_store.apply(settings, provider, saved)
@@ -175,12 +180,33 @@ async def _account_view(settings, account: str, active: str) -> UpstoxView:  # n
         account=account,
         label=upstox_accounts.LABELS[account],
         active=account == active,
+        roles=roles or [],
     )
+
+
+async def _account_roles(active: str) -> dict[str, list[str]]:
+    """Each Upstox account's jobs today, for its badge. Never raises: a screen must still render."""
+    from app.services.desks import SWING_DESK
+    from app.services.live_execution_gateway import selected_live_broker, upstox_account_for
+
+    roles: dict[str, list[str]] = {active: ["Market data"]}
+    try:
+        async with SessionLocal() as session:
+            if (await selected_live_broker(session) or "").upper() == "UPSTOX":
+                roles[active].insert(0, "Intraday")
+            if (await selected_live_broker(session, SWING_DESK) or "").upper() == "UPSTOX":
+                roles.setdefault(await upstox_account_for(session, SWING_DESK), []).append("Swing & portfolio")
+    except Exception:  # noqa: BLE001
+        logger.warning("connections.roles_unreadable")
+    return roles
 
 
 async def _view(settings) -> ConnectionsView:  # noqa: ANN001
     state = await upstox_accounts.load_state()
-    accounts = [await _account_view(settings, account, state.active) for account in upstox_accounts.ACCOUNTS]
+    roles = await _account_roles(state.active)
+    accounts = [
+        await _account_view(settings, account, state.active, roles.get(account)) for account in upstox_accounts.ACCOUNTS
+    ]
     async with SessionLocal() as session:
         blocked = await upstox_accounts.switch_refusal(session, settings)
     switches = [
@@ -239,14 +265,18 @@ async def _zerodha_view(settings) -> ZerodhaView:  # noqa: ANN001
 
 async def _roles(upstox_label: str) -> list[BrokerRole]:
     from app.services.desks import SWING_DESK
-    from app.services.live_execution_gateway import selected_live_broker
+    from app.services.live_execution_gateway import selected_live_broker, upstox_account_for
 
     async with SessionLocal() as session:
         live = (await selected_live_broker(session) or "NONE").upper()
         portfolio = (await selected_live_broker(session, SWING_DESK) or "NONE").upper()
+        try:
+            swing_label = upstox_accounts.LABELS[await upstox_account_for(session, SWING_DESK)]
+        except Exception:  # noqa: BLE001 - a screen must still render
+            swing_label = "account unreadable"
 
-    def label(broker: str) -> str:
-        return f"Upstox ({upstox_label})" if broker == "UPSTOX" else broker.title()
+    def label(broker: str, account_label: str = upstox_label) -> str:
+        return f"Upstox ({account_label})" if broker == "UPSTOX" else broker.title()
 
     return [
         BrokerRole(
@@ -261,9 +291,11 @@ async def _roles(upstox_label: str) -> list[BrokerRole]:
             ),
         ),
         BrokerRole(
-            job="Portfolio desk live orders",
-            broker=label(portfolio),
-            note="The Portfolio desk broker setting (SAME follows Live broker).",
+            job="Swing & portfolio desk live orders",
+            broker=label(portfolio, swing_label),
+            note=(
+                "Settings > General: Swing & portfolio desk broker (SAME follows Live broker) and Swing Upstox account."
+            ),
         ),
         BrokerRole(job="Swing desk", broker="Paper only", note="No swing order reaches any broker."),
         BrokerRole(
@@ -352,13 +384,19 @@ async def save_telegram(
 
 
 @router.post("/upstox/check", response_model=CheckResult)
-async def check_upstox(settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))) -> CheckResult:
-    """Ask Upstox who the current token belongs to. Read-only: places and changes nothing."""
+async def check_upstox(
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+    account: Annotated[str | None, Query(pattern=r"^[12]$")] = None,
+) -> CheckResult:
+    """Ask Upstox who an account's token belongs to: ``account``'s, or the active one's. Read-only."""
     now = datetime.now(UTC)
     try:
-        token = await load_access_token(settings)
-    except UpstoxOAuthError as exc:
+        active = await upstox_accounts.active_account()
+        token = await load_access_token(settings, account)
+    except (UpstoxOAuthError, upstox_accounts.UpstoxAccountError) as exc:
         return CheckResult(ok=False, detail=str(exc), checked_at=now)
+    checked = account or active
     if not token:
         return CheckResult(
             ok=False,
@@ -384,12 +422,12 @@ async def check_upstox(settings: AppSettings, user: User = Depends(require_roles
         data = {}
     user_id = str(data.get("user_id") or "")
     exchanges = ", ".join(data.get("exchanges") or []) or "unknown"
-    active = await upstox_accounts.active_account()
-    await _audit(user, "connections.upstox_checked", {"ok": True, "account": active})
+    await _audit(user, "connections.upstox_checked", {"ok": True, "account": checked})
+    which = " (active)" if checked == active else ""
     return CheckResult(
         ok=True,
         detail=(
-            f"{upstox_accounts.LABELS[active]} (active) is connected to Upstox client "
+            f"{upstox_accounts.LABELS[checked]}{which} is connected to Upstox client "
             f"••••{user_id[-3:] if user_id else '?'} (exchanges: {exchanges})."
         ),
         checked_at=now,

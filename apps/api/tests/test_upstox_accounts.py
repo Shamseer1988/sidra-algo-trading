@@ -287,3 +287,30 @@ async def test_the_renewal_alert_names_the_active_account(monkeypatch):
     assert "Upstox account:</b> Account 1" in sent[0]
     assert "Upstox account:</b> Account 2" in sent[1]
     assert "Mobile:</b> 900****001" in sent[0]
+
+
+# --- a named account (the swing desk's own, 7 Dec 2026) -------------------------------------
+
+
+async def test_a_named_accounts_token_is_its_own_whichever_account_is_active():
+    settings = env()
+    await upstox_oauth.store_access_token(settings, "token-of-account-2", None, account=SECOND)
+    # account 1 is active; its reader does not see account 2's token
+    assert await upstox_oauth.load_access_token(settings) == "env-static-token-of-account-1"
+    assert await upstox_oauth.load_access_token(settings, SECOND) == "token-of-account-2"
+    # and account 2 named never falls back to account 1's .env token
+    async with SessionLocal() as session:
+        await session.execute(delete(BrokerCredential).where(BrokerCredential.provider == TOKEN_ROWS[SECOND]))
+        await session.commit()
+    assert await upstox_oauth.load_access_token(settings, SECOND) is None
+
+
+async def test_an_unknown_named_account_is_refused():
+    with pytest.raises(upstox_oauth.UpstoxOAuthError):
+        await upstox_oauth.load_access_token(env(), "3")
+
+
+async def test_account_settings_never_lend_account_1_values_to_account_2():
+    named = await credential_store.account_settings(env(), SECOND)
+    assert named.upstox_api_key is None and named.upstox_access_token is None
+    assert named.upstox_redirect_uri is not None  # names this server, shared on purpose

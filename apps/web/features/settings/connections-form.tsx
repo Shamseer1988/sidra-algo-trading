@@ -263,6 +263,10 @@ function UpstoxCard({
   const disabled = !isAdmin || !view.encryption_ready;
   const dirty = Object.keys(changes).length > 0 || clear.length > 0;
   const other = accounts.accounts.find((item) => !item.active);
+  // The account that is not active logs in and is checked only when the swing
+  // desk trades on it (Settings > General > Swing Upstox account).
+  const inUse = upstox.active || (upstox.roles ?? []).length > 0;
+  const named = upstox.active ? undefined : upstox.account;
 
   function choose(account: "1" | "2") {
     setSelected(account);
@@ -309,7 +313,7 @@ function UpstoxCard({
   async function runCheck() {
     setBusy(true);
     try {
-      setCheck(await api.checkUpstoxConnection());
+      setCheck(await api.checkUpstoxConnection(named));
     } catch (error) {
       onMessage(error instanceof Error ? error.message : "Could not check the connection");
     } finally {
@@ -319,7 +323,7 @@ function UpstoxCard({
 
   async function login() {
     try {
-      const { authorization_url } = await api.startUpstoxOAuth();
+      const { authorization_url } = await api.startUpstoxOAuth(named);
       window.location.assign(authorization_url);
     } catch (error) {
       onMessage(error instanceof Error ? error.message : "Could not start the Upstox login");
@@ -340,10 +344,16 @@ function UpstoxCard({
           >
             {item.label}
             {item.active && <span className="status-pill status-good ml-2">Active</span>}
+            {(item.roles ?? []).map((role) => (
+              <span key={role} className="status-pill status-watch ml-2" data-testid={`upstox-role-${item.account}`}>
+                {role}
+              </span>
+            ))}
           </button>
         ))}
         <span className="ml-auto text-xs text-slate-400">
-          Only the active account logs in and places orders. The other is kept, untouched.
+          The active account is the intraday desk&apos;s and carries market data. The other logs in and trades only when the swing desk is
+          set to it (Settings &gt; General &gt; Swing Upstox account).
         </span>
       </div>
 
@@ -409,14 +419,19 @@ function UpstoxCard({
             <input className="field-input mt-1" maxLength={300} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="e.g. new Upstox app" />
           </label>
           <div className="flex flex-wrap gap-2">
-            <button className="secondary-button" disabled={busy || !upstox.active} title={upstox.active ? undefined : "Only the active account can be checked"} onClick={() => void runCheck()}>
+            <button
+              className="secondary-button"
+              disabled={busy || !inUse}
+              title={inUse ? undefined : "Not in use: make it active, or set the swing desk to it, first"}
+              onClick={() => void runCheck()}
+            >
               <ShieldCheck className="h-4 w-4" />
               Check connection
             </button>
             <button
               className="secondary-button"
-              disabled={busy || !upstox.login_ready || !upstox.active}
-              title={upstox.active ? undefined : "Make this account active before logging in"}
+              disabled={busy || !upstox.login_ready || !inUse}
+              title={inUse ? undefined : "Not in use: make it active, or set the swing desk to it, first"}
               onClick={() => void login()}
             >
               <LogIn className="h-4 w-4" />
@@ -437,7 +452,9 @@ function UpstoxCard({
             Active account: {accounts.accounts.find((item) => item.active)?.label}
           </p>
           <p className="mt-1 text-xs leading-5 text-slate-300">
-            Switching moves live orders, market data and the 8:30 AM login to {other.label}. It is allowed only outside 8:15 AM - 3:40 PM IST
+            Switching moves intraday live orders, market data and the 8:30 AM login to {other.label}. A swing desk set to
+            &quot;SAME&quot; moves with it; one set to an account by name stays where it is, and a switch onto the swing desk&apos;s own
+            account is refused. It is allowed only outside 8:15 AM - 3:40 PM IST
             on a trading day, with live submission disarmed and no live trade or order open. {other.label} has no token until it logs in.
           </p>
           {accounts.switch_blocked ? (

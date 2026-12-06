@@ -30,8 +30,11 @@ import {
 const DESKS_GROUP = "TRADING_DESKS";
 const DESK_KEYS: Record<string, Desk> = { intraday_desk_enabled: "intraday", swing_desk_enabled: "swing" };
 
-/** Account-wide: which broker live orders go to, and whether a person approves each one. */
-const COMMON_KEYS = ["live_broker", "execution_approval_mode"];
+/** Where each desk's live orders go: shown side by side on the General tab. */
+const INTRADAY_ROUTE_KEYS = ["live_broker"];
+const SWING_ROUTE_KEYS = ["portfolio_live_broker", "swing_upstox_account"];
+/** Account-wide: where live orders go, and whether a person approves each one. */
+const COMMON_KEYS = [...INTRADAY_ROUTE_KEYS, ...SWING_ROUTE_KEYS, "execution_approval_mode"];
 /** How an intraday live entry is sent. */
 const ORDER_KEYS = ["live_entry_order_type", "entry_slippage_cap_percent", "entry_slippage_cap_r"];
 
@@ -186,7 +189,10 @@ export function GeneralSettingsForm({
   if (!catalog) return <div className="panel mt-6 max-w-6xl p-5"><div className="skeleton h-40" /></div>;
 
   const deskSpecs = catalog.settings.filter((item) => item.group === DESKS_GROUP && item.key in DESK_KEYS);
-  const common = catalog.settings.filter((item) => COMMON_KEYS.includes(item.key));
+  const pick = (keys: string[]) => keys.map((key) => catalog.settings.find((item) => item.key === key)).filter((item): item is SettingSpec => Boolean(item));
+  const intradayRoute = pick(INTRADAY_ROUTE_KEYS);
+  const swingRoute = pick(SWING_ROUTE_KEYS);
+  const approval = pick(["execution_approval_mode"]);
   const on = (desk: Desk) => deskSpecs.find((spec) => DESK_KEYS[spec.key] === desk)?.value === true;
   const effective = catalog.effective;
 
@@ -197,13 +203,33 @@ export function GeneralSettingsForm({
       <SettingsSection
         eyebrow="Both desks"
         title="Live orders"
-        hint="Account-wide. Which broker a live order is sent to, and whether each one waits for a person to approve it. The swing desk is paper only and never sends an order."
+        hint="Where each desk's live orders go, and whether each one waits for a person to approve it. Put the swing desk on the other Upstox account to keep the two desks' books apart; both accounts in use log in at 8:30 AM. Where orders go cannot change from 8:15 AM to 3:40 PM on a trading day, or while a live trade or order is open. The swing strategies themselves are still paper only; today only the monthly portfolio desk sends swing-desk orders."
       >
-        <FieldGrid>
-          {common.map((spec) => (
-            <Field key={spec.key} spec={spec} state={state} isAdmin={isAdmin} />
-          ))}
-        </FieldGrid>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div data-testid="routing-intraday">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Intraday desk</p>
+            <FieldGrid>
+              {intradayRoute.map((spec) => (
+                <Field key={spec.key} spec={spec} state={state} isAdmin={isAdmin} />
+              ))}
+            </FieldGrid>
+          </div>
+          <div data-testid="routing-swing">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Swing &amp; portfolio desk</p>
+            <FieldGrid>
+              {swingRoute.map((spec) => (
+                <Field key={spec.key} spec={spec} state={state} isAdmin={isAdmin} />
+              ))}
+            </FieldGrid>
+          </div>
+        </div>
+        <div className="mt-4">
+          <FieldGrid>
+            {approval.map((spec) => (
+              <Field key={spec.key} spec={spec} state={state} isAdmin={isAdmin} />
+            ))}
+          </FieldGrid>
+        </div>
       </SettingsSection>
 
       <div className="grid gap-5 lg:grid-cols-2">

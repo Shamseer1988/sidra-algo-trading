@@ -15,9 +15,14 @@ are kept, so moving back is a switch and not a re-entry of every secret.
   blank, never account 1's value: a fallback there would log the wrong person
   in, and every order after it would go to the wrong account.
 
-Exactly one account is **active**. Only the active account logs in (by hand or
-at 8:30 AM), and only its token is read by order placement, market data,
-reconciliation and every broker report. The inactive account is not touched.
+Exactly one account is **active**: the intraday desk's. It carries the
+market-data feed, intraday orders, reconciliation and the broker reports.
+
+The swing desk can be put on the other account (Settings > General, "Swing
+Upstox account", from 7 Dec 2026). That account then also logs in at 8:30 AM,
+and only the swing desk's orders -- and the reads of them -- use its token.
+With the setting at SAME (the default) the inactive account is not touched,
+exactly as before.
 
 Which account is active is stored as plain JSON in the ``broker_credentials``
 row ``UPSTOX_ACTIVE_ACCOUNT``. It is not a secret and is not encrypted, so it
@@ -60,6 +65,48 @@ HISTORY_KEPT = 50
 
 class UpstoxAccountError(RuntimeError):
     pass
+
+
+# --- which account each desk trades on (Settings > Swing trading) -----------------
+#
+# The intraday desk trades on the active account. The swing desk's account is
+# the trading control ``swing_upstox_account``: SAME follows the active account
+# (what every deployment did before this existed), "1" or "2" names one, so the
+# swing desk can trade on the account the intraday desk does not.
+
+SAME = "SAME"
+SWING_ACCOUNT_CHOICES = (SAME, PRIMARY, SECOND)
+
+
+def resolve_swing_account(choice: str | None, active: str) -> str:
+    """The account the swing desk's Upstox orders go to. Pure."""
+    value = (choice or SAME).strip().upper()
+    if value == SAME:
+        return active
+    if value not in ACCOUNTS:
+        raise UpstoxAccountError(f"Unknown swing Upstox account: {choice!r}")
+    return value
+
+
+def shared_account_refusal(intraday_broker: str, swing_broker: str, choice: str | None, active: str) -> str | None:
+    """Why this routing must not be saved, or None. Pure.
+
+    Naming an account for the swing desk is how the two desks are kept apart.
+    Naming the very account the intraday desk trades on defeats that while
+    looking as if it did not, so it is refused; SAME is the honest way to say
+    "one account for both" and stays allowed.
+    """
+    value = (choice or SAME).strip().upper()
+    if value == SAME:
+        return None
+    if intraday_broker.upper() != "UPSTOX" or swing_broker.upper() != "UPSTOX":
+        return None
+    if value == active:
+        return (
+            f"The swing desk cannot be put on Upstox {LABELS[value]}: the intraday desk trades on it. "
+            "Choose the other account, or SAME to share one on purpose."
+        )
+    return None
 
 
 @dataclass(frozen=True)
@@ -173,6 +220,28 @@ async def switch_refusal(session: AsyncSession, settings: Settings, now: datetim
     return None
 
 
+async def _swing_clash(session: AsyncSession, account: str) -> str | None:
+    """Why making ``account`` active would put both desks on it, or None.
+
+    The swing desk named that account outright, so making it the intraday
+    desk's account too would merge the two books without either setting saying
+    so. The operator changes the swing desk's account first.
+    """
+    from app.api.routes.settings import DEFAULT_TRADING_CONTROLS, TRADING_KEY, TradingControls, desk_routes
+    from app.db.models import ApplicationSetting
+
+    row = await session.get(ApplicationSetting, TRADING_KEY)
+    controls = TradingControls.model_validate(row.value if row else DEFAULT_TRADING_CONTROLS).model_dump()
+    intraday, swing = desk_routes(controls)
+    clash = shared_account_refusal(intraday, swing, controls.get("swing_upstox_account"), account)
+    if clash:
+        return (
+            f"The swing desk is set to trade on Upstox {LABELS[account]}. "
+            "Change Settings > Swing trading > Swing Upstox account before making it the intraday account."
+        )
+    return None
+
+
 async def switch_to(
     settings: Settings,
     account: str,
@@ -190,6 +259,9 @@ async def switch_to(
         state = parse_state(None if row is None else row.encrypted_access_token)
         if state.active == account:
             raise UpstoxAccountError(f"{LABELS[account]} is already active.")
+        clash = await _swing_clash(session, account)
+        if clash:
+            raise UpstoxAccountError(clash)
         refusal = await switch_refusal(session, settings, now)
         if refusal:
             raise UpstoxAccountError(refusal)

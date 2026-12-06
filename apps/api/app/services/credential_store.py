@@ -295,6 +295,26 @@ def without_upstox(settings: Settings) -> Settings:
     return settings.model_copy(update=update)
 
 
+async def account_settings(settings: Settings, account: str) -> Settings:
+    """``settings`` with one named Upstox account's credentials layered in.
+
+    The same layering ``effective_settings`` gives the active account, for an
+    account named outright: the swing desk can trade on the account that is not
+    active, and its login and orders must use that account's own key, secret and
+    TOTP -- never the active account's. Account 2 is isolated (no ``.env``
+    fallback); a load failure for it returns no Upstox login rather than account
+    1's. Raises on an unknown account.
+    """
+    from app.services import upstox_accounts
+
+    provider = upstox_accounts.CREDENTIAL_ROWS[account]
+    try:
+        return apply(settings, provider, await load_saved(settings, provider))
+    except Exception:  # noqa: BLE001 - fail closed for the isolated account
+        logger.warning("credentials.load_failed", provider=provider)
+        return settings if provider == UPSTOX_APP else without_upstox(settings)
+
+
 async def effective_settings(settings: Settings) -> Settings:
     """``settings`` with every credential saved on the Connections screen layered over ``.env``.
 

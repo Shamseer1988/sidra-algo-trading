@@ -59,15 +59,24 @@ def test_a_split_routes_each_desk_and_bad_values_are_refused():
 @pytest.fixture
 def routes(monkeypatch):
     """Point the gateway at a given (intraday, portfolio) pair without the database."""
-    state = {"routes": ("UPSTOX", "UPSTOX")}
+    # "active": the intraday desk's Upstox account; "swing": the swing desk's.
+    state = {"routes": ("UPSTOX", "UPSTOX"), "active": "1", "swing": "1"}
 
     async def selected(_session, desk=INTRADAY_DESK):
         intraday, portfolio = state["routes"]
         return portfolio if desk == SWING_DESK else intraday
 
-    async def client(_settings, *, submitting):
-        return SimpleNamespace(submitting=submitting)
+    async def client(_settings, *, submitting, account=None):
+        return SimpleNamespace(submitting=submitting, account=account)
 
+    async def account_for(_session, desk=INTRADAY_DESK):
+        return state["swing"] if desk == SWING_DESK else state["active"]
+
+    async def active():
+        return state["active"]
+
+    monkeypatch.setattr(gateway, "upstox_account_for", account_for)
+    monkeypatch.setattr("app.services.upstox_accounts.active_account", active)
     monkeypatch.setattr(gateway, "selected_live_broker", selected)
     monkeypatch.setattr(gateway, "_upstox_client", client)
     monkeypatch.setattr(gateway, "_fyers_client", client)
@@ -108,9 +117,9 @@ async def test_a_desk_on_none_is_not_read_and_no_broker_at_all_refuses(routes):
 
 async def test_fills_are_read_from_the_broker_each_order_was_sent_to(monkeypatch):
     rows = [
-        SimpleNamespace(broker="UPSTOX", name="a"),
-        SimpleNamespace(broker="FYERS", name="b"),
-        SimpleNamespace(broker="", name="c"),
+        SimpleNamespace(broker="UPSTOX", name="a", desk="INTRADAY"),
+        SimpleNamespace(broker="FYERS", name="b", desk="SWING"),
+        SimpleNamespace(broker="", name="c", desk=None),
     ]
 
     class Result:
@@ -252,3 +261,34 @@ def test_the_setting_is_on_the_settings_screen():
     spec = next(item for item in TRADING_CONTROL_SPECS if item.key == "portfolio_live_broker")
     assert spec.choices[0] == "SAME" and "NONE" in spec.choices
     assert settings_routes.PORTFOLIO_BROKERS == settings_routes.LIVE_BROKERS | {"SAME"}
+
+
+# --- 3. the swing desk on its own Upstox account (7 Dec 2026) ------------------------------
+
+
+async def test_the_swing_desk_on_the_other_upstox_account_gets_that_accounts_client(routes):
+    routes.update(routes=("UPSTOX", "UPSTOX"), active="1", swing="2")
+    intraday = await gateway.live_order_adapter(None, None)
+    swing = await gateway.live_order_adapter(None, None, desk=SWING_DESK)
+    # the intraday client is built exactly as before: no account named, so the active one
+    assert intraday._client.account is None
+    assert swing._client.account == "2"
+
+
+async def test_a_swing_desk_sharing_the_active_account_is_built_as_before(routes):
+    routes.update(routes=("UPSTOX", "UPSTOX"), active="2", swing="2")
+    assert (await gateway.live_order_adapter(None, None, desk=SWING_DESK))._client.account is None
+
+
+async def test_two_upstox_accounts_are_both_reconciled_read_only(routes):
+    routes.update(routes=("UPSTOX", "UPSTOX"), active="1", swing="2")
+    adapters = await gateway.live_report_adapters(None, None)
+    assert [(a.name, a._client.account) for a in adapters] == [("UPSTOX", None), ("UPSTOX", "2")]
+    assert all(a._client.submitting is False for a in adapters)
+    assert await gateway.upstox_accounts_in_use(None) == ["1", "2"]
+
+
+async def test_a_swing_desk_off_upstox_adds_no_account(routes):
+    routes.update(routes=("UPSTOX", "FYERS"), active="1", swing="2")
+    assert await gateway.upstox_accounts_in_use(None) == ["1"]
+    assert [a.name for a in await gateway.live_report_adapters(None, None)] == ["UPSTOX", "FYERS"]
