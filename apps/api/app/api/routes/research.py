@@ -25,7 +25,14 @@ from app.db.models import (
     User,
     UserRole,
 )
-from app.services import research_dataset_jobs, research_experiments, research_forward, research_jobs, research_studies
+from app.services import (
+    research_dataset_jobs,
+    research_experiments,
+    research_forward,
+    research_jobs,
+    research_studies,
+    research_study_jobs,
+)
 from app.services.build_info import build_commit
 from app.services.research_worker_status import WORKER_HEARTBEAT_KEY, parse_heartbeat
 from app.services.trading_calendar import TradingCalendar
@@ -549,5 +556,41 @@ async def run_forward_gap_fade(session: DbSession, user: User = Depends(require_
     if job is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A run is already queued or running.")
     session.add(AuditLog(user_id=user.id, event_type="research.forward_queued", metadata_json={"desk": research_forward.DESK}))
+    await session.commit()
+    return _job(job)
+
+
+# --- pre-registered study runs ------------------------------------------------------------
+
+
+class StudyRun(BaseModel):
+    study: str
+    title: str
+    prereg: str
+    job: ResearchJobResponse
+
+
+@router.get("/study-runs", response_model=list[StudyRun])
+async def study_runs(_: CurrentUser, session: DbSession) -> list[StudyRun]:
+    """Read-only: every run of every registered study, newest first, with its progress or result."""
+    out: list[StudyRun] = []
+    for study, spec in research_study_jobs.STUDIES.items():
+        for job in await research_study_jobs.runs(session, study):
+            out.append(StudyRun(study=study, title=spec["title"], prereg=spec["prereg"], job=_job(job)))
+    return out
+
+
+@router.post("/study-runs", response_model=ResearchJobResponse, status_code=status.HTTP_202_ACCEPTED)
+async def queue_study_run(
+    request: research_study_jobs.StudyRequest,
+    session: DbSession,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> ResearchJobResponse:
+    """Queue a study's selection run, or score its holdout once (refused unless selection qualified)."""
+    try:
+        job = await research_study_jobs.queue(session, request, user.id)
+    except research_study_jobs.StudyRefused as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    session.add(AuditLog(user_id=user.id, event_type="research.study_queued", metadata_json=request.model_dump()))
     await session.commit()
     return _job(job)

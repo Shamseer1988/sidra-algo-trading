@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   api,
   type ForwardDesk,
+  type StudyRun,
   type NewDataset,
   type NewExperiment,
   type PaperStrategy,
@@ -67,7 +68,7 @@ const r = (value: number | null | undefined, digits = 3) => (value === null || v
 const pct = (part: number, whole: number) => (whole ? `${((part / whole) * 100).toFixed(1)}%` : "—");
 
 export function ResearchLab({ tab, isAdmin, onMessage }: Props) {
-  if (tab === "studies") return <Studies onMessage={onMessage} />;
+  if (tab === "studies") return <Studies isAdmin={isAdmin} onMessage={onMessage} />;
   if (tab === "forward") return <ForwardTests isAdmin={isAdmin} onMessage={onMessage} />;
   if (tab === "datasets") return <Datasets isAdmin={isAdmin} onMessage={onMessage} />;
   if (tab === "jobs") return <Jobs isAdmin={isAdmin} onMessage={onMessage} />;
@@ -125,7 +126,7 @@ const DESK_WORDS: Record<ResearchStudy["desk"], string> = { intraday: "Intraday"
  * The point is the question before a new idea: has this already been tested,
  * what did it find, and is its holdout still unopened? Read-only.
  */
-function Studies({ onMessage }: { onMessage: (message: string) => void }) {
+function Studies({ isAdmin, onMessage }: { isAdmin: boolean; onMessage: (message: string) => void }) {
   const load = useCallback(() => api.researchStudies(), []);
   const { data, loading, refresh } = useLoad(load, onMessage);
   const [query, setQuery] = useState("");
@@ -146,6 +147,7 @@ function Studies({ onMessage }: { onMessage: (message: string) => void }) {
   return (
     <section>
       <Header eyebrow="Has this been tested already?" title="Studies" copy="Every research question so far — scripts run on the research VM and the Lab's own experiments — with what it found and whether its holdout is spent. Check here before testing a new idea." onRefresh={refresh} loading={loading} />
+      <StudyRuns isAdmin={isAdmin} onMessage={onMessage} />
       <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Studies" value={String(studies.length)} detail={`${studies.filter((s) => s.source === "app").length} from Lab experiments`} />
         <Stat label="Passed" value={String(count("PASS"))} detail="Passed the pre-registered rule, holdout included" />
@@ -775,5 +777,110 @@ function ForwardCard({ desk, isAdmin, onRun }: { desk: ForwardDesk; isAdmin: boo
         </>
       )}
     </article>
+  );
+}
+
+// --- study runs ------------------------------------------------------------------------------
+
+type StudyStat = { trades: number; mean: number | null; se: number | null; t: number | null; win: number | null };
+type StudyVariant = StudyStat & { gross: number | null; mean_cost_r: number | null; at_1_5x: number | null; at_2x: number | null; long: StudyStat; short: StudyStat; by_year: Record<string, StudyStat>; exits: Record<string, number> };
+type StudyResult = {
+  phase?: string;
+  period?: [string, string];
+  sessions?: number;
+  candidates?: number;
+  stopped_early?: string;
+  progress?: { stage: string; done: number; total: number; at: string };
+  prediction?: { picks: number; in_top10: number; hit_rate: number | null; chance_rate: number | null; direction_right: number | null };
+  summary?: Record<string, StudyVariant>;
+  choice?: { variant: string | null; qualifies: boolean; reasons: string[] };
+  verdict?: { verdict: string; reasons: string[] };
+  trades_total?: number;
+};
+const share = (value: number | null | undefined) => (value === null || value === undefined ? "—" : `${(value * 100).toFixed(1)}%`);
+
+function StudyRuns({ isAdmin, onMessage }: { isAdmin: boolean; onMessage: (message: string) => void }) {
+  const load = useCallback(() => api.studyRuns(), []);
+  const { data, loading, refresh } = useLoad(load, onMessage);
+  const runs = useMemo(() => data ?? [], [data]);
+  const active = runs.some((run) => run.job.status === "QUEUED" || run.job.status === "RUNNING");
+  useEffect(() => {
+    if (!active) return undefined;
+    const timer = window.setInterval(refresh, 15000);
+    return () => window.clearInterval(timer);
+  }, [active, refresh]);
+  const queue = async (phase: "selection" | "holdout") => {
+    try {
+      await api.queueStudyRun("top_movers", phase);
+      onMessage(phase === "holdout" ? "Holdout queued. It can be scored only once." : "Selection run queued. It runs outside market hours.");
+      refresh();
+    } catch (error) {
+      onMessage(error instanceof Error ? error.message : "Could not queue the study");
+    }
+  };
+  return (
+    <article className="panel mt-6 p-5" data-testid="study-runs">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="max-w-3xl">
+          <p className="eyebrow">Pre-registered, run by the research worker</p>
+          <h3 className="text-lg font-semibold text-white">Study runs</h3>
+          <p className="mt-1 text-sm text-slate-400">Top movers at 9:30 (docs/research/top-movers-prereg-2026-12-07.md): selection on 2023-25, a sealed 2026 holdout scored once, only if selection qualifies.</p>
+        </div>
+        {isAdmin && (
+          <div className="flex gap-2">
+            <button className="secondary-button" disabled={active} onClick={() => void queue("selection")}><Play className="h-4 w-4" />Run selection</button>
+            <button className="secondary-button" disabled={active} onClick={() => void queue("holdout")}><Lock className="h-4 w-4" />Score holdout</button>
+          </div>
+        )}
+      </div>
+      {!loading && !runs.length && <p className="mt-4 text-sm text-slate-500">No runs yet. The study runs once its dataset (liquid-nse-1m-2023) is complete.</p>}
+      <div className="mt-4 space-y-4">
+        {runs.map((run) => <StudyRunCard key={run.job.id} run={run} />)}
+      </div>
+    </article>
+  );
+}
+
+function StudyRunCard({ run }: { run: StudyRun }) {
+  const result = (run.job.result ?? {}) as StudyResult;
+  const phase = String((run.job.result as StudyResult | null)?.phase ?? "");
+  const progress = result.progress;
+  return (
+    <div className="rounded-lg border border-slate-700 p-4" data-testid={`study-run-${run.job.id}`}>
+      <p className="text-sm text-slate-300"><strong>{run.title}</strong> · {phase || "run"} · <span className={`status-pill ${statusTone(run.job.status === "SUCCEEDED" ? "healthy" : run.job.status === "FAILED" ? "failed" : "degraded")}`}>{titleCase(run.job.status.toLowerCase())}</span> · {formatIstTimestamp(run.job.finished_at ?? run.job.created_at)}</p>
+      {progress && run.job.status === "RUNNING" && (
+        <div className="mt-2" data-testid="study-progress">
+          <p className="text-xs text-slate-400">{progress.stage}: {progress.done} of {progress.total}</p>
+          <div className="mt-1 h-2 rounded bg-slate-800"><div className="h-2 rounded bg-emerald-500" style={{ width: `${progress.total ? Math.round((progress.done / progress.total) * 100) : 0}%` }} /></div>
+        </div>
+      )}
+      {run.job.failure_detail && <p className="mt-2 text-xs text-rose-300">{run.job.failure_detail}</p>}
+      {result.stopped_early && <p className="mt-2 text-xs text-amber-300">{result.stopped_early}</p>}
+      {result.choice && <p className="mt-2 text-sm text-slate-200" data-testid="study-choice">Selection: best {result.choice.variant ?? "—"} — {result.choice.qualifies ? "qualifies for the holdout" : `does not qualify (${result.choice.reasons.join("; ")}); the holdout stays sealed`}</p>}
+      {result.verdict && <p className="mt-2 text-sm text-slate-200" data-testid="study-verdict">Holdout: {result.verdict.verdict}{result.verdict.reasons.length ? ` (${result.verdict.reasons.join("; ")})` : ""}</p>}
+      {result.prediction && <p className="mt-2 text-xs text-slate-400">9:30 picks among the day&apos;s actual top 10 movers: {share(result.prediction.hit_rate)} (chance {share(result.prediction.chance_rate)}); direction right {share(result.prediction.direction_right)}. {result.sessions} sessions, {result.candidates} candidates.</p>}
+      {result.summary && (
+        <div className="table-scroll mt-3">
+          <table className="terminal-table">
+            <thead><tr><th>Variant</th><th className="numeric">Trades</th><th className="numeric">Gross R</th><th className="numeric">Net R</th><th className="numeric">t</th><th className="numeric">Win</th><th className="numeric">At 1.5× cost</th><th className="numeric">At 2× cost</th><th>By year (net R)</th></tr></thead>
+            <tbody>
+              {Object.entries(result.summary).map(([name, v]) => (
+                <tr key={name}>
+                  <td><strong>{name}</strong></td>
+                  <td className="numeric">{v.trades}</td>
+                  <td className="numeric">{signedR(v.gross)}</td>
+                  <td className="numeric">{signedR(v.mean)}</td>
+                  <td className="numeric">{v.t === null ? "—" : v.t.toFixed(2)}</td>
+                  <td className="numeric">{share(v.win)}</td>
+                  <td className="numeric">{signedR(v.at_1_5x)}</td>
+                  <td className="numeric">{signedR(v.at_2x)}</td>
+                  <td className="text-xs">{Object.entries(v.by_year).map(([year, s]) => `${year} ${signedR(s.mean)} (${s.trades})`).join(" · ")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   );
 }
