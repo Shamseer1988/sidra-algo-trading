@@ -98,11 +98,70 @@ same rules run on paper and live, so the paper desk remains its comparison.
 These defaults are deliberately smaller than the paper desk's (₹1 lakh, 0.75%,
 5 positions). They are the operator's to change.
 
+## Amendment B1 (7 Dec 2026): one Upstox account for each desk
+
+Shamseer: use **Upstox Account 2 for swing**, so the two desks never share an
+account. The broker selection moves to each desk's own settings, and the
+Connections screen shows both accounts.
+
+**What the code does today** (`upstox_accounts`):
+- Exactly one Upstox account is *active*, today Account 1.
+- Only the active account logs in at 8:30 AM.
+- Only the active account's token is read by orders, market data,
+  reconciliation and reports.
+- `live_broker` (intraday) and `portfolio_live_broker` (the SWING desk, default
+  SAME) both resolve `UPSTOX` to that active account.
+- Account 2's credentials are saved (4 Dec), and its token row exists but has
+  expired.
+
+**What changes:**
+
+1. **A broker per desk, with the Upstox account named.**
+   - The broker choices become `UPSTOX_1` and `UPSTOX_2`, alongside
+     NONE / FYERS / FIRSTOCK.
+   - A stored `UPSTOX` keeps meaning "the active account", so nothing moves
+     until the operator changes it.
+   - Settings, Intraday section: **Intraday broker**.
+   - Settings, Swing section: **Swing & portfolio desk broker**. It replaces
+     "Portfolio desk broker", and both swing desks route through it.
+   - The "Live orders, both desks" card keeps only the approval mode.
+2. **No shared account.**
+   - A save that puts both desks on the same Upstox account is refused, with
+     the reason shown.
+   - The existing refusal window still applies: 8:15 AM to 3:40 PM, while
+     armed, or with an open trade or order.
+3. **Both accounts log in.**
+   - At 8:30 AM every Upstox account that a desk uses logs in, each with its
+     own TOTP.
+   - A failed login stops only that account's desk.
+4. **The order gateway reads the desk's account.**
+   - `selected_live_broker(desk)` returns the account.
+   - `_upstox_client` loads that account's token row.
+   - Reconciliation, broker books and the charges catch-up run per account.
+5. **Market data stays on the intraday account.** It is one feed, and the
+   scanner is the only reader that needs it in market hours.
+6. **Connections screen.**
+   - Both Upstox accounts are shown side by side, each with a role badge
+     ("Intraday" or "Swing & portfolio"), Login, Check connection (client
+     suffix and token expiry) and the auto-login status.
+   - The old Active switch is replaced by the per-desk selection in Settings.
+7. **Migration:** none. Routing lives in `trading_controls` and the token rows
+   already exist.
+
+**The operator's decision (not the system's).** Account 1's owner is an NRI and
+may not trade intraday in the cash segment. That rule is why Account 2 was
+added. Putting swing on Account 2 leaves intraday on Account 1. The defaults
+change nothing, and the operator picks each desk's account.
+
+This is phase **P1** below. It changes which account an order goes to, so it
+needs its own go.
+
 ## Phases
 
 | Phase | What | Touches the order path? |
 |---|---|---|
-| **P1** | Live settings and live book: the pure limit checks; the settings screen and API; the live mode stays off and nothing can send | No |
+| **P1** | Broker per desk (Amendment B1): Upstox Account 1/2 per desk, both log in, gateway per account, Connections and Settings screens | **Yes (routing): needs its own go** |
+| **P1b** | Live settings and live book: the pure limit checks; the settings screen and API; the live mode stays off and nothing can send | No |
 | **P2** | Evening live plan; Approve and Reject on the screen; Telegram; plan expiry | No (plan only) |
 | **P3** | Entry orders: SL BUY at the trigger, gap skip, 3:00 PM cancel. The risk gate admits a swing order only on an approved swing plan line (extends `plan_line_check`). The intraday desk is blocked on swing holdings | **Yes: needs its own go** |
 | **P4** | Protective stops each morning and after a fill; the 2R half-sell; trail and holding-limit exits at the open; reconciliation stop | **Yes: needs its own go** |
