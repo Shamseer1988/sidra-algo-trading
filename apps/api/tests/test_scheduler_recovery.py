@@ -51,6 +51,7 @@ def row(symbol: str = "RVNL", broker: str = "UPSTOX", status: str = "UNKNOWN"):
         status=status,
         client_order_id="sidra-1",
         created_at=datetime.now(UTC) - timedelta(minutes=10),
+        desk="INTRADAY",
     )
 
 
@@ -83,7 +84,7 @@ def wiring(monkeypatch: pytest.MonkeyPatch):
         state.asked.append((adapter, record))
         return state.results.pop(0) if state.results else result("UNKNOWN")
 
-    async def report_adapter(_settings, _session, broker=None):  # noqa: ANN001
+    async def report_adapter(_settings, _session, broker=None, **_kw):  # noqa: ANN001, ANN003
         if state.login_error is not None:
             raise state.login_error
         return state.adapter
@@ -155,7 +156,7 @@ async def test_one_unreachable_broker_does_not_stop_the_others(wiring) -> None:
     wiring.rows = [row(symbol="RVNL", broker="FIRSTOCK"), row(symbol="TATASTEEL", broker="UPSTOX")]
     wiring.results = [result("RESOLVED_PLACED", "Found.", ["88"])]
 
-    async def flaky(_settings, _session, broker=None):  # noqa: ANN001
+    async def flaky(_settings, _session, broker=None, **_kw):  # noqa: ANN001, ANN003
         counter.calls += 1
         if counter.calls == 1:
             raise RuntimeError("firstock down")
