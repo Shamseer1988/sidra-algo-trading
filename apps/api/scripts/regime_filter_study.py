@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from collections import defaultdict
 from datetime import date, timedelta
 from pathlib import Path
 
-DATASET = "watchlist33-1m-2022"
+DATASET = os.environ.get("REGIME_DATASET", "watchlist33-1m-2022")
+DATASETS = ("watchlist33-1m-2022", "nifty200-1m-2022")  # pre-registered (amendment A2)
 STRATEGIES = (
     "orb-retest-default",
     "vwap-pullback-default",
@@ -149,6 +151,8 @@ async def run() -> int:
     from app.services.research_replay import ReplayGroup, replay_taken, warmup_days
     from app.services.strategy_registry import STRATEGIES_KEY, StrategyConfiguration
 
+    if DATASET not in DATASETS:
+        raise SystemExit(f"{DATASET} is not a pre-registered dataset: {DATASETS}")
     start = min(first for first, _ in PERIODS.values())
     end = max(last for _, last in PERIODS.values())
 

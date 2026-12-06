@@ -83,3 +83,21 @@ calendar the dataset does not carry) gets TOO FEW TRADES, by rule 1.
 The first run, which covered only the two live strategies, stopped on a technical
 error before producing any result. Its multiprocessing workers could not load a
 script that had been fed through stdin. No result was seen.
+
+## Amendment A2 (6 Dec 2026, about 11:30 PM IST, before any result of either run)
+
+At the operator's request, the same study also runs on research dataset
+`nifty200-1m-2022` (201 shares, same dates). It starts after the watchlist33 run
+finishes, so the two runs do not compete for the VM.
+
+The rules, periods, strategies and verdicts are unchanged. The two universes answer
+different questions:
+
+- **watchlist33** is the universe the live strategies trade (`live_instruments`). Its
+  verdict is the one that bears on a live setting.
+- **nifty200** is the universe the paper strategies scan. Its verdict bears on them,
+  and it shows whether a watchlist33 result holds in a wider market.
+
+Each dataset gets its own verdict. Neither run overrides the other. A strategy
+whose verdicts disagree between the two is reported as disagreeing; nothing is
+averaged.
