@@ -47,7 +47,9 @@ def net_r(gross: float, fees: float, risk: float, multiplier: float) -> float:
     return (gross - fees * multiplier) / risk
 
 
-def verdict(periods: dict[str, dict[str, list[float]]], years: dict[int, dict[str, list[float]]]) -> tuple[str, list[str]]:
+def verdict(
+    periods: dict[str, dict[str, list[float]]], years: dict[int, dict[str, list[float]]]
+) -> tuple[str, list[str]]:
     """The pre-registered verdict and the reason for each rule.
 
     ``periods[name]`` holds "off" and "on" net R at 1x charges and "on_15" at 1.5x.
@@ -227,9 +229,7 @@ async def run() -> int:
         report["strategies"][strategy_id] = {
             "verdict": outcome,
             "rules": notes,
-            "periods": {
-                name: {key: _describe(values) for key, values in row.items()} for name, row in periods.items()
-            },
+            "periods": {name: {key: _describe(values) for key, values in row.items()} for name, row in periods.items()},
             "years": {
                 year: {"off": _describe(row["off"]), "on": _describe(row["on"])} for year, row in sorted(years.items())
             },
