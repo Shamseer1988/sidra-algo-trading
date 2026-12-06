@@ -244,7 +244,7 @@ def test_a_split_share_is_fetched_by_its_current_isin_and_its_old_one_maps_to_it
     assert set(aliases.values()) == current
     unavailable = {row["isin"] for row in builds.liquid_nse_unavailable()}
     assert len(unavailable) == 16 and not unavailable & set(aliases)
-    assert all(row["first_month"] <= row["last_month"] for row in rows)
+    assert all(row["first_month"] <= row["last_month"] for row in builds.liquid_nse())
 
 
 def _finished(status: str, *, minutes_ago: int = 30, result: dict | None = None, detail: str | None = None) -> ResearchJob:
