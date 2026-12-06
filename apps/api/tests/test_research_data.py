@@ -189,6 +189,28 @@ async def test_backfill_writes_benchmark_first_and_resumes(clean_datasets, tmp_p
     assert third.asked == [(STOCK, date(2022, 1, 1), date(2022, 1, 31))]  # only the damaged file is fetched again
 
 
+async def test_a_share_the_provider_does_not_know_is_skipped_and_named(clean_datasets, tmp_path):
+    """An old ISIN after a split answers HTTP 400; the build goes on without it."""
+    days = [date(2022, 1, 3), date(2022, 2, 1)]
+    gone = "NSE_EQ|INE249Z01012"
+
+    class Source(FakeSource):
+        async def fetch(self, key, timeframe, start, end):
+            if key == gone:
+                self.requests += 1
+                raise rd.UnknownInstrument(f"{key}: HTTP 400")
+            return await super().fetch(key, timeframe, start, end)
+
+    source = Source({rd.NIFTY_50: [b for d in days for b in _session(d)], STOCK: [b for d in days for b in _session(d)]})
+    dataset_id = await _dataset()
+    async with SessionLocal() as session:
+        dataset = await session.get(ResearchDataset, dataset_id)
+        report = await rd.backfill(session, dataset, [gone, STOCK], source, root=tmp_path, today=date(2026, 11, 27))
+    assert report.unavailable == [gone]
+    assert report.files_written == 4  # benchmark and STOCK, two months each
+    assert source.requests == 5  # one refused request, not one per month
+
+
 async def test_the_current_month_is_always_fetched_again(clean_datasets, tmp_path):
     source = FakeSource({})
     dataset_id = await _dataset(start=date(2026, 11, 1), end=date(2026, 11, 26))

@@ -140,6 +140,9 @@ async def study_job(session: AsyncSession, payload: dict, settings: Any, user_id
     root = Path(data_root())
     on_progress("eligibility from the bhavcopy", 0, 1)
     eligible = await asyncio.to_thread(tm.eligibility, tm.bhav_files(root / "reference" / "bhavcopy"))
+    # The bhavcopy names a share by the ISIN of the day; the dataset by its current one.
+    aliases = research_dataset_jobs.liquid_nse_aliases()
+    eligible = {day: {aliases.get(isin, isin) for isin in isins} for day, isins in eligible.items()}
     keys = [f"NSE_EQ|{row['isin']}" for row in research_dataset_jobs.liquid_nse()]
     holdout = payload["phase"] == "holdout"
     period = tm.HOLDOUT if holdout else tm.SELECTION
@@ -178,6 +181,7 @@ async def study_job(session: AsyncSession, payload: dict, settings: Any, user_id
         "finished": date.today().isoformat(),
         "trades_sample": [_trade_row(t) for t in trades[-TRADES_KEPT:]],
         "trades_total": len(trades),
+        "unavailable_shares": [row["symbol"] for row in research_dataset_jobs.liquid_nse_unavailable()],
     }
     if holdout:
         result["verdict"] = tm.verdict(outcome["summary"][payload["variant"]])
