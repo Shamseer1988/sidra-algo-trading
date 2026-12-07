@@ -1,6 +1,5 @@
 from datetime import UTC, datetime
 from functools import lru_cache
-
 from typing import Any
 
 from fastapi import APIRouter
