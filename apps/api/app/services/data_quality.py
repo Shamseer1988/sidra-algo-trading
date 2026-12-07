@@ -10,12 +10,15 @@ from typing import Protocol
 from redis.asyncio import Redis
 
 from app.core.config import Settings
-from app.services.firstock.market_data import CONNECTION_STATE_KEY, LAST_TICK_KEY
 from app.services.market_calculations import CompletedCandle
 from app.services.trading_calendar import MARKET_TIMEZONE, MarketPhase, TradingCalendar
 
 DATA_QUALITY_PREFIX = "market:data_quality:"
 DATA_QUALITY_TTL_SECONDS = 60 * 60 * 18
+# Same Redis keys written by UpstoxMarketDataService and FirstockMarketDataService
+# (defined as literals here to avoid importing firstock.market_data -> candle_aggregation).
+CONNECTION_STATE_KEY = "firstock:connection_state"
+LAST_TICK_KEY = "firstock:last_tick_at"
 
 
 class DataQualityState(StrEnum):
