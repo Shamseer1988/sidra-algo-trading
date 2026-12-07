@@ -15,6 +15,7 @@ from app.api.routes.settings import DEFAULT_TRADING_CONTROLS, TradingControls
 from app.services import build_info
 from app.services.charges import SwingChargeSettings
 from app.services.cost_gate import capital_scaling_matrix, evaluate_cost_gate
+from app.services.data_quality import DATA_QUALITY_PREFIX
 from app.services.infra_telemetry import (
     INFRA_HOST_PREFIX,
     INFRA_UPS_KEY,
@@ -233,7 +234,7 @@ async def test_infra_telemetry_aggregates_workers_dq_and_ups() -> None:
                     "updated_at": now_iso,
                 }
             ),
-            "data_quality:NSE_EQ|1": json.dumps(
+            f"{DATA_QUALITY_PREFIX}NSE_EQ|1": json.dumps(
                 {
                     "state": "GOOD",
                     "allows_signals": True,
@@ -244,7 +245,7 @@ async def test_infra_telemetry_aggregates_workers_dq_and_ups() -> None:
                     "invalid_candles": 0,
                 }
             ),
-            "data_quality:NSE_EQ|2": json.dumps(
+            f"{DATA_QUALITY_PREFIX}NSE_EQ|2": json.dumps(
                 {
                     "state": "DEGRADED",
                     "allows_signals": True,

@@ -239,6 +239,20 @@ HEARTBEAT_SECONDS = 60
 HEARTBEAT_EXPIRY_SECONDS = 180
 
 
+async def _host_telemetry(settings) -> None:  # noqa: ANN001
+    """Publish VM host resource telemetry separately so heartbeat() stays single-purpose."""
+    from app.services.build_info import build_commit
+    from app.services.infra_telemetry import publish_host_snapshot
+
+    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    try:
+        while True:
+            await publish_host_snapshot(redis, "compute-swing", "Proxmox VM 161 · Swing", commit=build_commit())
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+    finally:
+        await redis.aclose()
+
+
 async def heartbeat(settings, logger) -> None:  # noqa: ANN001
     """Say "still running" every minute, for /health/workers and the monitor that polls it.
 
@@ -252,12 +266,6 @@ async def heartbeat(settings, logger) -> None:  # noqa: ANN001
         while True:
             try:
                 await redis.set(HEARTBEAT_KEY, datetime.now(UTC).isoformat(), ex=HEARTBEAT_EXPIRY_SECONDS)
-                from app.services.build_info import build_commit
-                from app.services.infra_telemetry import publish_host_snapshot
-
-                await publish_host_snapshot(
-                    redis, "compute-swing", "Proxmox VM 161 · Swing", commit=build_commit()
-                )
             except Exception:
                 logger.warning("swing.heartbeat_failed")
             await asyncio.sleep(HEARTBEAT_SECONDS)
@@ -272,7 +280,8 @@ async def run() -> None:
     logger.info("swing.worker_started", paper_only=True)
     # Held in a local for the life of run(): an unreferenced task can be garbage-collected.
     beat = asyncio.create_task(heartbeat(settings, logger))
-    logger.debug("swing.heartbeat_started", task=beat.get_name())
+    telemetry_task = asyncio.create_task(_host_telemetry(settings))
+    logger.debug("swing.heartbeat_started", task=beat.get_name(), telemetry_task=telemetry_task.get_name())
     last_fetch: float | None = None  # None: fetch at the next look
     loop = asyncio.get_running_loop()
     while True:
