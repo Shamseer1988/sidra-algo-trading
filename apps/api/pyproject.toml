@@ -37,6 +37,10 @@ dev = [
   "pytest-asyncio>=0.24,<1",
   "ruff>=0.6,<1"
 ]
+research = [
+  "duckdb>=1.1,<2",
+  "pyarrow>=18,<21"
+]
 
 [project.scripts]
 intraday-sentinel = "app.cli:main"

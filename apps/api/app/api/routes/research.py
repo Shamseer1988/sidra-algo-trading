@@ -594,3 +594,37 @@ async def queue_study_run(
     session.add(AuditLog(user_id=user.id, event_type="research.study_queued", metadata_json=request.model_dump()))
     await session.commit()
     return _job(job)
+
+
+# --- versioned Parquet data lake & corporate-actions audit --------------------------------
+
+
+@router.get("/lake")
+async def research_lake_status(_: CurrentUser, settings: AppSettings) -> dict:
+    """Read-only snapshot of the VM 160 Parquet data lake, DuckDB benchmarks & PIT audit."""
+    import json
+
+    from app.services import research_parquet
+
+    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    cached: dict | None = None
+    try:
+        raw = await redis.get(research_parquet.RESEARCH_LAKE_SUMMARY_KEY)
+        if raw:
+            cached = json.loads(raw)
+    except Exception:  # noqa: BLE001 - a status read must not fail the page
+        cached = None
+    finally:
+        await redis.aclose()
+
+    if cached is not None:
+        return cached
+    local_datasets = research_parquet.list_parquet_datasets()
+    return {
+        "available": bool(local_datasets),
+        "source": "local" if local_datasets else "uninitialized",
+        "parquet_root": str(research_parquet.parquet_root()),
+        "datasets": local_datasets,
+        "benchmarks": [],
+        "pit_corporate_actions_audit": None,
+    }
