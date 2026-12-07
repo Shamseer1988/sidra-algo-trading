@@ -686,6 +686,32 @@ TRADING_CONTROL_SPECS: tuple[SettingSpec, ...] = (
         effect=NEXT_SIGNAL,
         is_ceiling=True,
     ),
+    SettingSpec(
+        key="max_entry_spread_bps",
+        group=EXECUTION,
+        label="Maximum bid-ask spread (bps)",
+        help=(
+            "Rejects paper entries when the live top-of-book bid-ask spread from the Upstox full "
+            "feed exceeds this many basis points. Protects against illiquid wide-spread fills where "
+            "crossing the spread destroys expectancy. Set to 0 to disable."
+        ),
+        unit=POINTS,
+        effect=NEXT_SIGNAL,
+        is_ceiling=True,
+    ),
+    SettingSpec(
+        key="min_orderbook_depth_multiple",
+        group=EXECUTION,
+        label="Minimum top-5 depth multiple",
+        help=(
+            "Requires top-5 aggressive-side order-book depth (asks for longs, bids for shorts) to be "
+            "at least this multiple of the trade notional before taking a paper entry. Prevents "
+            "slippage in thin order books. Set to 0 to disable."
+        ),
+        unit=MULTIPLE,
+        effect=NEXT_SIGNAL,
+        is_ceiling=True,
+    ),
 )
 
 # --- indicator periods ----------------------------------------------------
