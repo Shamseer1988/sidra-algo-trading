@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Activity, BellRing, Database, Radio, RefreshCw, Wifi } from "lucide-react";
 
@@ -96,6 +96,8 @@ export function AppShell() {
   const [dayType, setDayType] = useState<DayType | null>(null);
   const [scannerRevision, setScannerRevision] = useState(0);
   const [glanceRevision, setGlanceRevision] = useState(0);
+  const lastEvalBumpRef = useRef(0);
+  const signalReloadTimerRef = useRef<number | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -130,8 +132,36 @@ export function AppShell() {
     if (!user) return;
     const protocol = window.location.protocol === "https:" ? "wss" : "ws";
     const socket = new WebSocket(`${protocol}://${window.location.host}/api/v1/events/scanner`);
-    socket.onmessage = (event) => { try { const payload = JSON.parse(event.data) as { type?: string }; if (payload.type === "paper_signal" || payload.type === "scanner_evaluation") { setScannerRevision((value) => value + 1); void load(); } } catch { /* polling remains the safe fallback */ } };
-    return () => socket.close();
+    socket.onmessage = (event) => {
+      try {
+        const payload = JSON.parse(event.data) as { type?: string };
+        if (payload.type === "paper_signal") {
+          setScannerRevision((value) => value + 1);
+          // Debounce full shell reloads on burst signals so multiple stocks signalling in one minute collapse cleanly.
+          if (signalReloadTimerRef.current !== null) window.clearTimeout(signalReloadTimerRef.current);
+          signalReloadTimerRef.current = window.setTimeout(() => {
+            signalReloadTimerRef.current = null;
+            void load();
+          }, 750);
+        } else if (payload.type === "scanner_evaluation") {
+          // Throttle evaluation table refresh to at most once every 5s and never trigger a 7-endpoint shell reload storm.
+          const now = Date.now();
+          if (now - lastEvalBumpRef.current >= 5000) {
+            lastEvalBumpRef.current = now;
+            setScannerRevision((value) => value + 1);
+          }
+        }
+      } catch {
+        /* polling remains the safe fallback */
+      }
+    };
+    return () => {
+      if (signalReloadTimerRef.current !== null) {
+        window.clearTimeout(signalReloadTimerRef.current);
+        signalReloadTimerRef.current = null;
+      }
+      socket.close();
+    };
   }, [load, user]);
 
   const canOperate = user?.role === "ADMIN" || user?.role === "TRADER";

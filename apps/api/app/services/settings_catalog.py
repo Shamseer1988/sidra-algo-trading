@@ -673,6 +673,19 @@ TRADING_CONTROL_SPECS: tuple[SettingSpec, ...] = (
         unit=PERCENT,
         effect=NEXT_SIGNAL,
     ),
+    SettingSpec(
+        key="max_cost_to_risk_percent",
+        group=EXECUTION,
+        label="Maximum cost-to-risk drag",
+        help=(
+            "Rejects paper setups whose estimated round-trip statutory charges plus modeled slippage "
+            "exceed this percentage of planned 1R risk. Tight stops inflate notional and push cost "
+            "drag past 15-30% of R; 12% blocks cost traps automatically. Set to 0 to disable."
+        ),
+        unit=PERCENT,
+        effect=NEXT_SIGNAL,
+        is_ceiling=True,
+    ),
 )
 
 # --- indicator periods ----------------------------------------------------

@@ -348,6 +348,9 @@ async def run(*, once: bool = False) -> None:
             state = "schema" if mismatch else ("open" if gate.open else "closed")
             with contextlib.suppress(Exception):
                 await redis.set(WORKER_HEARTBEAT_KEY, f"{now.isoformat()}|{state}|{worker_id}|{commit}", ex=120)
+                from app.services.infra_telemetry import publish_host_snapshot
+
+                await publish_host_snapshot(redis, "research-vm", "Proxmox VM 160 · Research", commit=commit)
             if mismatch:
                 if once:
                     return

@@ -252,6 +252,12 @@ async def heartbeat(settings, logger) -> None:  # noqa: ANN001
         while True:
             try:
                 await redis.set(HEARTBEAT_KEY, datetime.now(UTC).isoformat(), ex=HEARTBEAT_EXPIRY_SECONDS)
+                from app.services.build_info import build_commit
+                from app.services.infra_telemetry import publish_host_snapshot
+
+                await publish_host_snapshot(
+                    redis, "compute-swing", "Proxmox VM 161 · Swing", commit=build_commit()
+                )
             except Exception:
                 logger.warning("swing.heartbeat_failed")
             await asyncio.sleep(HEARTBEAT_SECONDS)

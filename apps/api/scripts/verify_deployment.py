@@ -44,6 +44,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -154,6 +155,7 @@ def evaluate(
     runner: Runner,
     build_info,  # noqa: ANN001 - the module loaded by path
     services: tuple[str, ...] = APPLICATION_SERVICES,
+    optional_services: tuple[str, ...] = OPTIONAL_SERVICES,
 ) -> Verdict:
     """Ask each service what it runs and compare it with the checkout. Pure apart from ``runner``."""
     checks: list[ServiceCheck] = []
@@ -165,8 +167,8 @@ def evaluate(
             # the fallback computes the same fingerprint inline.
             reported = _parse(runner(service, PYTHON_PROBE)) or _parse(runner(service, PYTHON_FALLBACK_PROBE))
         if reported is None:
-            if service in OPTIONAL_SERVICES:
-                checks.append(ServiceCheck(service, OK, notes=["not running on this host (runs on the research VM)"]))
+            if service in optional_services:
+                checks.append(ServiceCheck(service, OK, notes=["not running on this host (runs on a remote VM)"]))
                 continue
             checks.append(ServiceCheck(service, FAIL, notes=["not running, or did not answer the version probe"]))
             continue
@@ -186,10 +188,10 @@ def evaluate(
         elif expected_commit != build_info.UNKNOWN and check.commit != expected_commit:
             check.state = FAIL
             check.notes.append("built from a different commit than the checkout")
-        if service in OPTIONAL_SERVICES:
+        if service in optional_services:
             if check.state == OK:
                 check.state = WARN
-            check.notes.append("running on the NAS; research is meant to run on the research VM")
+            check.notes.append("running on the NAS; expected to run on a remote VM")
         checks.append(check)
 
     # When the checkout could not be fingerprinted, every container "differs from
@@ -269,7 +271,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[3], help="Repository root.")
     parser.add_argument("--docker", default=None, help="Docker binary (default: /usr/local/bin/docker, else docker).")
     parser.add_argument("--json", action="store_true", help="Print the verdict as JSON.")
+    parser.add_argument(
+        "--remote-workers",
+        default=os.environ.get("SIDRA_REMOTE_WORKERS", ""),
+        help="Comma-separated worker services offloaded to remote VMs (treated as optional on this host).",
+    )
     args = parser.parse_args(argv)
+
+    remote = tuple(item.strip() for item in args.remote_workers.split(",") if item.strip())
+    optional = tuple(dict.fromkeys((*OPTIONAL_SERVICES, *remote)))
 
     repo_root = args.repo.resolve()
     try:
@@ -286,7 +296,9 @@ def main(argv: list[str] | None = None) -> int:
         print("Docker was not found.", file=sys.stderr)
         return 2
 
-    verdict = evaluate(expected_commit, expected_source, docker_runner(docker, repo_root), build_info)
+    verdict = evaluate(
+        expected_commit, expected_source, docker_runner(docker, repo_root), build_info, optional_services=optional
+    )
     if args.json:
         print(json.dumps({"state": verdict.state, **asdict(verdict)}, indent=2))
     else:

@@ -47,6 +47,11 @@ class DataQualityResponse(BaseModel):
     last_received_timestamp: datetime | None
     observed_at: datetime
     allows_signals: bool
+    no_trade_minutes: int = 0
+    missing_data_minutes: int = 0
+    synthetic_candles: int = 0
+    stale_feed_minutes: int = 0
+    invalid_candles: int = 0
 
 
 class PaperSignalResponse(BaseModel):
