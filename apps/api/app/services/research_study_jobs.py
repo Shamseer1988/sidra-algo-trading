@@ -108,7 +108,8 @@ def _trade_row(trade: Any) -> dict:
 async def study_job(session: AsyncSession, payload: dict, settings: Any, user_id: UUID | None) -> dict:
     """Run one phase of a registered study; progress goes on the job row while it runs."""
     from app.db.session import SessionLocal
-    from app.services import research_dataset_jobs, study_top_movers as tm
+    from app.services import research_dataset_jobs
+    from app.services import study_top_movers as tm
     from app.services.research_data import data_root
     from app.services.research_jobs import research_allowed
     from app.services.trading_calendar import TradingCalendar
