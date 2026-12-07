@@ -38,6 +38,7 @@ class CompletedCandle:
     close: Decimal
     volume: int
     tick_count: int
+    is_synthetic: bool = False
 
     @property
     def session_date(self) -> date:

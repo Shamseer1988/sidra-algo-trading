@@ -1054,6 +1054,7 @@ GFV_LAST_CLOSE = "11:00"
 GFV_MIN_GAP_PERCENT = Decimal("2.0")
 GFV_MAX_GAP_PERCENT = Decimal("9.5")
 GFV_MIN_OPENING_RVOL = Decimal("1.5")
+GFV_MIN_STOP_PERCENT = Decimal("1.5")
 GFV_MAX_STOP_PERCENT = Decimal("5.0")
 GFV_STOP_BUFFER = Decimal("1.001")
 
@@ -1128,6 +1129,15 @@ def evaluate_gap_fade_vwap(
                 next_state=GFV_ARMED,
                 reason=f"Armed at 09:30: gap {gap_percent:+.2f}%, 15m RVOL {opening_rvol:.2f}x; awaiting close below VWAP",
             )
+        # Hardening against mid-session Redis state loss: if we only see AWAITING
+        # after 09:30 and price is already below VWAP, we cannot distinguish a fresh
+        # breakdown from an earlier missed/disqualified breakdown — stand aside safely.
+        vwap_check = _number(indicators, "vwap")
+        if vwap_check is not None and vwap_check > 0 and candle.close < vwap_check:
+            return StrategyDecision(
+                next_state=GFV_DONE,
+                reason="Missed 09:30 arming window after VWAP breakdown; standing aside",
+            )
 
     vwap = _number(indicators, "vwap")
     session_high = _number(indicators, "session_high")
@@ -1152,7 +1162,24 @@ def evaluate_gap_fade_vwap(
             reason=f"VWAP breakdown found, but stop would be {stop_percent:.2f}% away (more than 5%); no trade",
         )
 
-    plan = plan_trade("SHORT", candle.close, structural_stop, indicators, controls)
+    # Enforce the study's 1.5% stop floor inside the evaluator regardless of
+    # whether the strategy was instantiated from Strategy Builder or manually.
+    raw_exit_rules = controls.get("exit_rules")
+    merged_exit_rules = dict(raw_exit_rules) if isinstance(raw_exit_rules, dict) else {}
+    existing_floor = merged_exit_rules.get("min_stop_distance_percent")
+    account_floor = controls.get("min_stop_distance_percent")
+    effective_floor = max(
+        GFV_MIN_STOP_PERCENT,
+        Decimal(str(existing_floor)) if existing_floor is not None else Decimal("0"),
+        Decimal(str(account_floor)) if existing_floor is None and account_floor is not None else Decimal("0"),
+    )
+    merged_exit_rules["min_stop_distance_percent"] = float(effective_floor)
+    gfv_controls = {
+        **controls,
+        "min_stop_distance_percent": float(effective_floor),
+        "exit_rules": merged_exit_rules,
+    }
+    plan = plan_trade("SHORT", candle.close, structural_stop, indicators, gfv_controls)
     if plan is None:
         return StrategyDecision(next_state=GFV_DONE, reason="Risk plan is invalid")
 

@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 
 from sqlalchemy import select, text
 
@@ -180,10 +181,29 @@ class PaperRiskEngine:
                 # moving, and whichever notices first owns recording it.
                 if not own_book:
                     await daily_limits.record_halt(session, signal.session_date, daily_limits.PAPER, verdict)
-            elif (banded := outside_price_band(signal.entry_price, controls)) is not None:
-                # Before the allocation checks: this is a fact about the share,
-                # not about the day, and "we are not trading this stock" is a
-                # clearer thing to read than "the budget is full".
+            elif not own_book and (banded := outside_price_band(signal.entry_price, controls)) is not None:
+                # Global share-price cap (e.g. ₹2,000 for ₹50k live capital) protects
+                # live/shared books. Paper-only books scan the full 200-stock paper
+                # universe unless the strategy itself configures a price band below.
+                reason = banded
+            elif (
+                own_book
+                and isinstance(cfg := (signal.strategy_snapshot or {}).get("configuration"), dict)
+                and (
+                    cfg.get("min_share_price")
+                    or cfg.get("max_share_price")
+                )
+                and (
+                    banded := outside_price_band(
+                        signal.entry_price,
+                        SimpleNamespace(
+                            universe_min_share_price=cfg.get("min_share_price") or 0.0,
+                            universe_max_share_price=cfg.get("max_share_price") or 0.0,
+                        ),  # type: ignore[arg-type]
+                    )
+                )
+                is not None
+            ):
                 reason = banded
             elif reserved + risk_amount > daily_limit:
                 reason = "Daily paper-risk allocation limit reached"
