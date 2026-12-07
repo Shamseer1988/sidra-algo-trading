@@ -71,6 +71,10 @@ DEFAULT_REQUIRED_INPUTS = {
     # what plan_trade sizes its (tiny, 0.1x) volatility floor against, and
     # fourteen 1-minute candles exist long before the first 9:35 decision.
     "results-orb-v1": [ATR],
+    # Gap (+2% to +9.5%), 15m opening RVOL (>= 1.5) and session high are
+    # checked inside the strategy; VWAP triggers the breakdown and ATR is
+    # passed to plan_trade (pinned to 0.1x so the 1.5% floor governs).
+    "gap-fade-vwap-v1": [ATR, VWAP],
 }
 
 

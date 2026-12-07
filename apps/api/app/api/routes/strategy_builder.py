@@ -71,6 +71,10 @@ ABOUT: dict[str, str] = {
         "Only on shares whose quarterly results came out overnight: enters on the first 5-minute close beyond the "
         "9:15-9:30 range, stop at its other side (0.8% to 4%), held to 3 PM. Paper only."
     ),
+    "gap-fade-vwap-v1": (
+        "Fades overextended morning gap-ups (+2% to +9.5%, 15m RVOL >= 1.5) on the first 1-minute close below "
+        "VWAP (09:30-11:00), stop at day high floored at 1.5% (max 5%), target 1.5R, flat at 3 PM. Paper only."
+    ),
 }
 
 # Starting values that differ from the generic defaults, per type. The SIP
@@ -101,6 +105,21 @@ TEMPLATE_OVERRIDES: dict[str, dict] = {
             "target_rr": 10,
             "square_off_time": "15:00",
             "min_stop_distance_percent": 0.8,
+            "stop_atr_multiple": 0.1,
+        },
+    },
+    # V1_GAP_FADE_VWAP as backtested: short-only, 1.5% stop floor to keep
+    # round-trip cost <= ~0.09R, 1.5R target, 0.1x 1m ATR so the structural
+    # day-high or 1.5% floor governs, max 3 trades/day.
+    "gap-fade-vwap-v1": {
+        "allowed_sides": ["SHORT"],
+        "max_trades_per_day": 3,
+        "minimum_score": 0,
+        "minimum_rr": 1.5,
+        "exit_rules": {
+            "target_rr": 1.5,
+            "square_off_time": "15:00",
+            "min_stop_distance_percent": 1.5,
             "stop_atr_multiple": 0.1,
         },
     },
