@@ -780,11 +780,14 @@ class PaperScannerOrchestrator:
         # are closed by the exit sweep, which does not run through here.
         if not desk_enabled(controls, INTRADAY_DESK):
             return
-        if not await self._tracking_active():
-            return
         # Live dynamic universe (e.g. top-33 live subset) gates live strategies;
         # paper-only strategies scan the full paper watchlist (up to 200 shares).
         in_live_universe = await self._in_active_universe(candle, controls)
+        strategies = await self._enabled_strategies()
+        if not in_live_universe and all(strategy.live_orders for strategy in strategies):
+            return
+        if not await self._tracking_active():
+            return
         nifty = await self._nifty_snapshot()
         if not nifty and not self._benchmark_warned:
             self._benchmark_warned = True
@@ -797,7 +800,6 @@ class PaperScannerOrchestrator:
                 ),
             )
         regime = await self._market_regime()
-        strategies = await self._enabled_strategies()
         live_scope = await self._live_scope(candle.session_date)
         deferred_evaluations: list[dict[str, object]] = []
         for strategy in strategies:

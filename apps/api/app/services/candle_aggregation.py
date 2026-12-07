@@ -340,11 +340,11 @@ class MarketCalculationPersistenceService:
         self._daily_cache: dict[tuple[str, date], list[CompletedCandle]] = {}
         self._session_loaded: set[tuple[str, date]] = set()
         self._rolling = RollingIndicatorEngine(
-            opening_range_minutes=settings.opening_range_minutes,
-            fast_ema_period=settings.ema_fast_period,
-            slow_ema_period=settings.ema_slow_period,
-            volume_lookback=settings.volume_lookback_candles,
-            atr_period=settings.atr_period,
+            opening_range_minutes=getattr(settings, "opening_range_minutes", 15),
+            fast_ema_period=getattr(settings, "ema_fast_period", 9),
+            slow_ema_period=getattr(settings, "ema_slow_period", 21),
+            volume_lookback=getattr(settings, "volume_lookback_candles", 20),
+            atr_period=getattr(settings, "atr_period", 14),
             benchmark_token=self._benchmark_token,
         )
         self._last_telemetry_publish: float = 0.0

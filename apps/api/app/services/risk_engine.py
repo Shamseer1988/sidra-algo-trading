@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 
 from sqlalchemy import select, text
 
@@ -195,10 +196,10 @@ class PaperRiskEngine:
                 and (
                     banded := outside_price_band(
                         signal.entry_price,
-                        {
-                            "universe_min_share_price": cfg.get("min_share_price") or 0.0,
-                            "universe_max_share_price": cfg.get("max_share_price") or 0.0,
-                        },
+                        SimpleNamespace(
+                            universe_min_share_price=cfg.get("min_share_price") or 0.0,
+                            universe_max_share_price=cfg.get("max_share_price") or 0.0,
+                        ),  # type: ignore[arg-type]
                     )
                 )
                 is not None
