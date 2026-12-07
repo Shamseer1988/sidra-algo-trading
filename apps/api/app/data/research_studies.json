@@ -1,5 +1,20 @@
 [
   {
+    "id": "gap-fade-vwap-2026-12-07",
+    "title": "Cost-filtered Gap-Up Fade on VWAP Breakdown (V1_GAP_FADE_VWAP)",
+    "decided_on": "2026-12-07",
+    "desk": "intraday",
+    "question": "Does shorting high-RVOL gap-up stocks (+2.0% to +9.5%) on a 1-minute VWAP breakdown with a >=1.5% stop floor beat random shorting and costs out of sample?",
+    "data": "liquid-nse-1m-2023 (1,107 NSE EQ ISINs) + point-in-time Top-500 bhavcopy; Selection Jan 2023 - Jun 2025 (618 sessions); Holdout Jul 2025 - Nov 2026 (349 sessions); 14 bps costs",
+    "result": "Selection passed every gate: 1,315 trades, +0.0746R net (t=3.04, 99% CI [+0.011, +0.135], DSR 0.968, 3/3 years positive, +0.0167R at 2x costs). Sealed Holdout: 740 trades, +0.0087R net (t=0.27, gross +0.0663R, cost 0.0576R, -0.0200R at 1.5x costs), beating random shorting (-0.0178R) by +0.0265R.",
+    "verdict": "CONSISTENT",
+    "holdout": "spent",
+    "lesson": "The 1.5% stop floor cut cost_R from ~0.11R to 0.058R, but holdout gross edge halved from +0.1326R to +0.0663R. Implemented as gap-fade-vwap-v1 (paper only); live needs 100+ forward paper trades with mean - 2 SE > 0.",
+    "docs": [
+      {"label": "Pre-registration & Results", "path": "docs/research/gap-fade-vwap-2026-12-07.md"}
+    ]
+  },
+  {
     "id": "cpr-breakout-2026-11-18",
     "title": "CPR breakout (G Stock rules)",
     "decided_on": "2026-11-18",

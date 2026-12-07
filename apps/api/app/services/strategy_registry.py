@@ -12,12 +12,14 @@ from app.services.exit_rules import ExitRules
 from app.services.extra_strategies import (
     CPR_BREAKOUT_VERSION,
     EMA_MOMENTUM_VERSION,
+    GAP_FADE_VWAP_VERSION,
     RESULTS_ORB_VERSION,
     RS_PULLBACK_VERSION,
     SIP_MOMENTUM_VERSION,
     VWAP_PULLBACK_VERSION,
     evaluate_cpr_breakout,
     evaluate_ema_momentum,
+    evaluate_gap_fade_vwap,
     evaluate_results_orb,
     evaluate_rs_pullback,
     evaluate_sip_momentum,
@@ -282,6 +284,20 @@ class ResultsOrbDefinition:
         )
 
 
+class GapFadeVwapDefinition:
+    metadata = StrategyMetadata(
+        identifier=GAP_FADE_VWAP_VERSION,
+        name="Gap-Up Fade VWAP",
+        implementation_version=GAP_FADE_VWAP_VERSION,
+        prerequisites=("completed candle", "prior daily close", "15m opening RVOL", "VWAP", "session high"),
+    )
+
+    def evaluate(self, candle, indicators, benchmark, controls, configuration, prior_state) -> StrategyDecision:
+        return _direction_gated(
+            evaluate_gap_fade_vwap(candle, indicators, benchmark, controls, prior_state), configuration
+        )
+
+
 def _direction_gated(decision: StrategyDecision, configuration: "StrategyConfiguration") -> StrategyDecision:
     if decision.side and decision.side not in configuration.allowed_sides:
         return StrategyDecision(next_state=AWAITING, reason=f"{decision.side.title()} signals are disabled")
@@ -302,6 +318,7 @@ class StrategyRegistry:
         CPR_BREAKOUT_VERSION: CprBreakoutDefinition(),
         SIP_MOMENTUM_VERSION: SipMomentumDefinition(),
         RESULTS_ORB_VERSION: ResultsOrbDefinition(),
+        GAP_FADE_VWAP_VERSION: GapFadeVwapDefinition(),
     }
 
     @classmethod

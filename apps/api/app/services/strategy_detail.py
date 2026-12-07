@@ -194,6 +194,26 @@ PROFILES: dict[str, StrategyProfile] = {
             "the backtest."
         ),
     ),
+    "gap-fade-vwap-v1": StrategyProfile(
+        purpose=(
+            "Captures morning gap-up exhaustion only once buyers fail below VWAP, using a 1.5% minimum stop "
+            "floor to keep retail charges small relative to R. Selection (2023-2025 H1, 1,315 trades): +0.0746R "
+            "net (t=3.04, DSR 0.968); Sealed Holdout (2025 H2-2026, 740 trades): +0.0087R net. Consistent, paper only."
+        ),
+        regime=(
+            "Works across high-liquidity NSE shares on active gap-up mornings (+2.0% to +9.5%, 15m RVOL >= 1.5). "
+            "In the sealed holdout gross edge narrowed from +0.1326R to +0.0663R, leaving it near breakeven after costs."
+        ),
+        entry=(
+            "Evaluates at 09:30 AM for +2.0% to +9.5% gap and 15m RVOL >= 1.5, then shorts on the first "
+            "1-minute candle closing below intraday VWAP between 09:30 and 11:00 AM. Stop at day high + 0.1% "
+            "(floored at 1.5%, skipped above 5.0%), target 1.5R, squared off at 3 PM."
+        ),
+        does_not=(
+            "It never buys gap-downs, never shorts without VWAP breakdown confirmation, and never sends live "
+            "orders without passing a 100-trade forward paper gate."
+        ),
+    ),
 }
 
 GENERIC_PROFILE = StrategyProfile(
