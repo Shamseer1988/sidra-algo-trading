@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import { api, type PaperStrategy, type StrategyMetric } from "../../components/api";
 import { StrategyControlCenter } from "./control-center";
+import { GovernanceMatrix } from "./governance-matrix";
 import { StrategyDetailView } from "./strategy-detail";
 
 
@@ -75,6 +76,8 @@ export function StrategiesPanel({
       </div>
 
       {loading ? <StrategySkeleton /> : <div className="mt-5"><StrategyControlCenter strategies={items} isAdmin={isAdmin} onIntradayChanged={setItems} onMessage={onMessage} onDetails={setOpened} /></div>}
+
+      <GovernanceMatrix refreshKey={items} />
 
       {metrics.length > 0 && <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{metrics.map((metric) => <StrategyMetricCard key={`${metric.strategy_id}-${metric.strategy_version}`} metric={metric} />)}</div>}
 

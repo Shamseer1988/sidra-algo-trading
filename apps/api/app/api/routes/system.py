@@ -1,17 +1,20 @@
 from datetime import UTC, datetime
 from functools import lru_cache
+from typing import Any
 
 from fastapi import APIRouter
 from pydantic import BaseModel
 from redis.asyncio import Redis
 from sqlalchemy import text
 
-from app.api.deps import CurrentUser
+from app.api.deps import AppSettings, CurrentUser, DbSession
 from app.api.routes.scanner import get_scanner_status
 from app.core.config import get_settings
 from app.db.session import engine
 from app.services import build_info as build
 from app.services.firstock.market_data import CONNECTION_STATE_KEY
+from app.services.infra_telemetry import read_infrastructure_snapshot
+from app.services.strategy_governance import build_strategy_governance
 from app.services.trading_calendar import MARKET_TIMEZONE, CalendarCoverageState, TradingCalendar
 
 router = APIRouter(prefix="/system", tags=["System"])
@@ -168,3 +171,24 @@ async def overview(_: CurrentUser) -> SystemOverview:
         calendar=calendar_status(checked_at),
         build=BuildStatus(**_this_build()),
     )
+
+
+@router.get("/infrastructure")
+async def infrastructure(settings: AppSettings, _: CurrentUser, session: DbSession) -> dict[str, Any]:
+    """Live NAS, Proxmox compute/research hosts, scanner latency, data-quality, and UPS telemetry."""
+    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    try:
+        try:
+            await redis.ping()
+            active_redis: Redis | None = redis
+        except Exception:
+            active_redis = None
+        return await read_infrastructure_snapshot(active_redis, session)
+    finally:
+        await redis.aclose()
+
+
+@router.get("/strategy-governance")
+async def strategy_governance(settings: AppSettings, _: CurrentUser, session: DbSession) -> dict[str, Any]:
+    """Part 4/5/12/13 strategy audit matrix: Backtest vs Holdout vs Forward Paper vs Actual Live."""
+    return await build_strategy_governance(session, settings)

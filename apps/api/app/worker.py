@@ -16,6 +16,7 @@ from app.core.logging import configure_logging
 from app.db.session import SessionLocal
 from app.services import watchlist_store
 from app.services.broker_controls import load_broker_controls
+from app.services.build_info import build_commit
 from app.services.candle_aggregation import (
     CandleAggregationService,
     MarketCalculationPersistenceService,
@@ -24,6 +25,7 @@ from app.services.data_quality import MarketDataQualityService
 from app.services.firstock.market_data import FirstockMarketDataService
 from app.services.indicator_settings import IndicatorSettings, overlay
 from app.services.indicator_settings import load as load_indicators
+from app.services.infra_telemetry import publish_host_snapshot
 from app.services.paper_execution import PaperOrderManager
 from app.services.scanner_orchestration import PaperScannerOrchestrator
 from app.services.trading_calendar import MARKET_TIMEZONE, TradingCalendar
@@ -145,6 +147,9 @@ async def run() -> None:
                 now = time.monotonic()
                 if now - last_heartbeat >= 30:
                     await redis.set("scanner:heartbeat", datetime.now(UTC).isoformat(), ex=90)
+                    await publish_host_snapshot(
+                        redis, "compute-scanner", "Proxmox VM 161 · Scanner", commit=build_commit()
+                    )
                     last_heartbeat = now
 
                 requested_state = await redis.get("scanner:control_state") or "STOPPED"

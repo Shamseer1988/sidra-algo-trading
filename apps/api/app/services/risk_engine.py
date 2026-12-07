@@ -11,6 +11,8 @@ from app.api.routes.settings import DEFAULT_TRADING_CONTROLS, TRADING_KEY, Tradi
 from app.db.models import ApplicationSetting, PaperPosition, PaperSignal, RiskReservation
 from app.db.session import SessionLocal
 from app.services import daily_limits
+from app.services.charges import intraday_charges
+from app.services.cost_gate import evaluate_cost_gate
 
 # Lives in its own module so the live path can enforce the same band without
 # importing this engine. Re-exported here because every existing caller asks
@@ -211,6 +213,17 @@ class PaperRiskEngine:
                 reason = "Maximum concurrent paper positions reached"
             elif current_exposure + candidate_exposure > exposure_limit:
                 reason = "Maximum paper exposure limit reached"
+            elif controls.max_cost_to_risk_percent > 0:
+                execution_controls = await intraday_charges(session)
+                cost_verdict = evaluate_cost_gate(
+                    signal.entry_price,
+                    signal.quantity,
+                    risk_amount,
+                    execution_controls,
+                    controls.max_cost_to_risk_percent,
+                )
+                if not cost_verdict.allowed and cost_verdict.reason:
+                    reason = cost_verdict.reason
             accepted = reason == "Paper risk reserved"
             reservation = RiskReservation(
                 paper_signal_id=signal.id,

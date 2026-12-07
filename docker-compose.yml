@@ -5,6 +5,7 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     mem_limit: 1536m
+    shm_size: 256m
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}

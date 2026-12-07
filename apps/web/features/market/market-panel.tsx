@@ -36,6 +36,29 @@ export function MarketPanel({
   const [page, setPage] = useState(1);
 
   const qualityGood = quality.filter((item) => item.allows_signals).length;
+  const qualitySummary = useMemo(() => {
+    let good = 0;
+    let degraded = 0;
+    let stale = 0;
+    let invalid = 0;
+    let noTrade = 0;
+    let missing = 0;
+    let synthetic = 0;
+    let staleMin = 0;
+    let invalidBars = 0;
+    for (const item of quality) {
+      if (item.state === "GOOD") good += 1;
+      else if (item.state === "DEGRADED") degraded += 1;
+      else if (item.state === "STALE") stale += 1;
+      else if (item.state === "INVALID") invalid += 1;
+      noTrade += item.no_trade_minutes ?? 0;
+      missing += item.missing_data_minutes ?? 0;
+      synthetic += item.synthetic_candles ?? 0;
+      staleMin += item.stale_feed_minutes ?? 0;
+      invalidBars += item.invalid_candles ?? 0;
+    }
+    return { good, degraded, stale, invalid, noTrade, missing, synthetic, staleMin, invalidBars };
+  }, [quality]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -144,6 +167,29 @@ export function MarketPanel({
           </div>
         </article>
       </div>
+
+      {/* Aggregate Data Quality Summary Strip (Part 8 & Part 13) */}
+      <article className="panel p-4 sm:p-5" data-testid="data-quality-summary-strip">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="eyebrow">Data quality telemetry</p>
+            <h3 className="text-sm font-semibold">Aggregate Feed Integrity Across {quality.length} Shares</h3>
+          </div>
+          <div className="flex flex-wrap gap-2 text-xs">
+            <span className="status-pill status-good">GOOD {qualitySummary.good}</span>
+            <span className="status-pill status-watch">DEGRADED {qualitySummary.degraded}</span>
+            <span className="status-pill status-bad">STALE {qualitySummary.stale}</span>
+            <span className="status-pill status-bad">INVALID {qualitySummary.invalid}</span>
+          </div>
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-5">
+          <Metric label="No-trade min" value={qualitySummary.noTrade.toLocaleString("en-IN")} />
+          <Metric label="Synthetic bars" value={qualitySummary.synthetic.toLocaleString("en-IN")} />
+          <Metric label="Missing data min" value={qualitySummary.missing.toLocaleString("en-IN")} />
+          <Metric label="Stale feed min" value={qualitySummary.staleMin.toLocaleString("en-IN")} />
+          <Metric label="Invalid candles" value={qualitySummary.invalidBars.toLocaleString("en-IN")} />
+        </div>
+      </article>
 
       {/* Premium Theme-Adaptive Instrument Table */}
       <section className="panel overflow-hidden">
