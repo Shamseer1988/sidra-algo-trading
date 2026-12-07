@@ -235,7 +235,8 @@ def test_corporate_actions_detector_and_pit_survivorship_validator():
             # 2:1 split ex-date: NSE prevclose drops from 1000 -> 500
             bars.append(DailyBhavBar(day, sym, "INE999A01001", 502.0, 510.0, 498.0, 505.0, 500.0, 2e8))
         else:
-            bars.append(DailyBhavBar(day, sym, "INE999A01001", 505.0, 515.0, 500.0, 510.0, 505.0, 2e8))
+            prev_c = 505.0 if i == 6 else 510.0
+            bars.append(DailyBhavBar(day, sym, "INE999A01001", 505.0, 515.0, 500.0, 510.0, prev_c, 2e8))
 
     # Add a delisted stock that disappears after day 6 (must still appear in PIT before day 6!)
     delisted = [
