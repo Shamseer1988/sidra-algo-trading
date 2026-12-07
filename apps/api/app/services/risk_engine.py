@@ -8,11 +8,13 @@ from types import SimpleNamespace
 from sqlalchemy import select, text
 
 from app.api.routes.settings import DEFAULT_TRADING_CONTROLS, TRADING_KEY, TradingControls
+from app.core.config import get_settings
 from app.db.models import ApplicationSetting, PaperPosition, PaperSignal, RiskReservation
 from app.db.session import SessionLocal
 from app.services import daily_limits
 from app.services.charges import intraday_charges
 from app.services.cost_gate import evaluate_cost_gate
+from app.services.orderbook_liquidity import evaluate_liquidity, load_orderbook
 
 # Lives in its own module so the live path can enforce the same band without
 # importing this engine. Re-exported here because every existing caller asks
@@ -224,6 +226,31 @@ class PaperRiskEngine:
                 )
                 if not cost_verdict.allowed and cost_verdict.reason:
                     reason = cost_verdict.reason
+            if reason == "Paper risk reserved" and (
+                controls.max_entry_spread_bps > 0 or controls.min_orderbook_depth_multiple > 0
+            ):
+                from redis.asyncio import Redis
+
+                depth_snapshot = None
+                try:
+                    redis = Redis.from_url(str(get_settings().redis_url), decode_responses=True)
+                    try:
+                        depth_snapshot = await load_orderbook(redis, signal.instrument_token)
+                    finally:
+                        await redis.aclose()
+                except Exception:
+                    depth_snapshot = None
+                if depth_snapshot is not None:
+                    liq = evaluate_liquidity(
+                        depth_snapshot,
+                        side=signal.side,
+                        quantity=signal.quantity,
+                        entry_price=signal.entry_price,
+                        max_spread_bps=controls.max_entry_spread_bps,
+                        min_depth_multiple=controls.min_orderbook_depth_multiple,
+                    )
+                    if not liq.allowed and liq.reason:
+                        reason = liq.reason
             accepted = reason == "Paper risk reserved"
             reservation = RiskReservation(
                 paper_signal_id=signal.id,

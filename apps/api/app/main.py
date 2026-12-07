@@ -49,6 +49,7 @@ from app.db.base import Base
 from app.db.session import SessionLocal, engine
 from app.services.oms import reconcile_paper_oms
 from app.services.scheduler import check_and_renew_on_startup, init_upstox_scheduler
+from app.services.upstox_portfolio_streamer import UpstoxPortfolioStreamerService
 
 settings = get_settings()
 configure_logging(settings.log_level)
@@ -102,8 +103,18 @@ async def lifespan(_: FastAPI):
         except Exception as exc:
             logger.warning("startup.auto_renewal_check_failed", error=str(exc))
 
+    # ── Upstox Portfolio Streamer (read-only observer, Part 6.1) ─────
+    portfolio_streamer: UpstoxPortfolioStreamerService | None = None
+    if settings.upstox_portfolio_stream_enabled:
+        portfolio_streamer = UpstoxPortfolioStreamerService(settings)
+        portfolio_streamer.start()
+        logger.info("startup.portfolio_streamer_started")
+
     yield
 
+    if portfolio_streamer:
+        await portfolio_streamer.stop()
+        logger.info("shutdown.portfolio_streamer_stopped")
     if scheduler:
         scheduler.shutdown(wait=False)
         logger.info("shutdown.scheduler_stopped")

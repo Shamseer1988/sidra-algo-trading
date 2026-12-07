@@ -18,6 +18,7 @@ from redis.asyncio import Redis
 from app.core.config import Settings
 from app.services.candle_aggregation import MarketTick, normalize_market_timestamp
 from app.services.firstock.market_data import CONNECTION_STATE_KEY, LAST_TICK_KEY
+from app.services.orderbook_liquidity import DEPTH_TTL_SECONDS, MARKET_DEPTH_PREFIX, extract_orderbook
 
 
 def configured_subscriptions(settings: Settings) -> list[str]:
@@ -125,6 +126,9 @@ class UpstoxMarketDataService:
                 continue
             volume = _volume(full_feed)
             exchange_timestamp = normalize_market_timestamp(ltpc.get("ltt") or payload.get("currentTs"), received_at)
+            depth = extract_orderbook(instrument_key, full_feed, price, received_at)
+            if depth is not None:
+                pipe.set(f"{MARKET_DEPTH_PREFIX}{instrument_key}", json.dumps(depth.as_dict()), ex=DEPTH_TTL_SECONDS)
             pipe.set(
                 f"market:tick:{instrument_key}",
                 json.dumps(
