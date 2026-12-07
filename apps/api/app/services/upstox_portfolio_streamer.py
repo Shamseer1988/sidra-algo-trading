@@ -297,15 +297,13 @@ def is_out_of_order(previous: dict[str, Any] | None, incoming: PortfolioStreamEv
         return True
     # 3. Earlier exchange timestamp with no progress in fill or status is stale.
     prev_ts = previous.get("exchange_timestamp")
-    if (
+    return bool(
         prev_ts
         and incoming.exchange_timestamp
         and incoming.exchange_timestamp < str(prev_ts)
         and incoming.filled_quantity == prev_filled
         and incoming.canonical_status == prev_status
-    ):
-        return True
-    return False
+    )
 
 
 @dataclass(frozen=True)
@@ -434,6 +432,93 @@ class UpstoxPortfolioStreamerService:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop_event.wait(), timeout=HEARTBEAT_INTERVAL_SECONDS)
 
+    async def _run_session(
+        self,
+        redis: Redis,
+        ingestor: PortfolioStreamIngestor,
+        token: str,
+        upstox_client: Any,
+    ) -> None:
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=1024)
+        session_stop = asyncio.Event()
+        hb_task = asyncio.create_task(self._heartbeat_loop(redis, session_stop))
+
+        def _enqueue(msg: Any) -> None:
+            try:
+                queue.put_nowait(msg)
+            except asyncio.QueueFull:
+                self._logger.warning("portfolio_stream.queue_full")
+
+        def _on_message(msg: Any) -> None:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(_enqueue, msg)
+
+        def _on_open() -> None:
+            if not loop.is_closed():
+                asyncio.run_coroutine_threadsafe(
+                    self._set_state(redis, "CONNECTED", "Connected to Upstox /v2/feed/portfolio-stream-feed"),
+                    loop,
+                )
+
+        def _on_close(*_args: Any) -> None:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(session_stop.set)
+
+        def _on_error(err: Any) -> None:
+            self._logger.warning("portfolio_stream.error", error=str(err))
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(session_stop.set)
+
+        async def _consume() -> None:
+            while not session_stop.is_set() or not queue.empty():
+                try:
+                    raw = await asyncio.wait_for(queue.get(), timeout=0.5)
+                except TimeoutError:
+                    continue
+                try:
+                    for ev in normalize_portfolio_message(raw):
+                        await ingestor.ingest(ev)
+                except Exception:  # noqa: BLE001
+                    self._logger.exception("portfolio_stream.ingest_failed")
+                finally:
+                    queue.task_done()
+
+        consumer = asyncio.create_task(_consume())
+        cfg = upstox_client.Configuration()
+        cfg.access_token = token
+        streamer = upstox_client.PortfolioDataStreamer(
+            upstox_client.ApiClient(cfg),
+            order_update=True,
+            position_update=True,
+            holding_update=False,
+            gtt_update=False,
+        )
+        streamer.on("open", _on_open)
+        streamer.on("message", _on_message)
+        streamer.on("close", _on_close)
+        streamer.on("error", _on_error)
+        streamer.on("autoReconnectStopped", _on_close)
+
+        await self._set_state(redis, "CONNECTING", "Opening Upstox Portfolio Streamer")
+        try:
+            streamer.connect()
+            while not session_stop.is_set() and not self._stop.is_set():
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(session_stop.wait(), timeout=2.0)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._logger.warning("portfolio_stream.disconnected", error=f"{type(exc).__name__}: {exc}")
+        finally:
+            session_stop.set()
+            with contextlib.suppress(Exception):
+                streamer.disconnect()
+            for t in (consumer, hb_task):
+                t.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await t
+
     async def _supervise(self) -> None:
         redis = Redis.from_url(str(self._settings.redis_url), decode_responses=True)
         ingestor = PortfolioStreamIngestor(redis)
@@ -456,86 +541,8 @@ class UpstoxPortfolioStreamerService:
                     await self._set_state(redis, "UNAVAILABLE", "upstox_client SDK unavailable")
                     return
 
-                loop = asyncio.get_running_loop()
-                queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=1024)
-                session_stop = asyncio.Event()
-                hb_task = asyncio.create_task(self._heartbeat_loop(redis, session_stop))
-
-                def _enqueue(msg: Any) -> None:
-                    try:
-                        queue.put_nowait(msg)
-                    except asyncio.QueueFull:
-                        self._logger.warning("portfolio_stream.queue_full")
-
-                def _on_message(msg: Any) -> None:
-                    if not loop.is_closed():
-                        loop.call_soon_threadsafe(_enqueue, msg)
-
-                def _on_open() -> None:
-                    if not loop.is_closed():
-                        asyncio.run_coroutine_threadsafe(
-                            self._set_state(redis, "CONNECTED", "Connected to Upstox /v2/feed/portfolio-stream-feed"),
-                            loop,
-                        )
-
-                def _on_close(*_args: Any) -> None:
-                    if not loop.is_closed():
-                        loop.call_soon_threadsafe(session_stop.set)
-
-                def _on_error(err: Any) -> None:
-                    self._logger.warning("portfolio_stream.error", error=str(err))
-                    if not loop.is_closed():
-                        loop.call_soon_threadsafe(session_stop.set)
-
-                async def _consume() -> None:
-                    while not session_stop.is_set() or not queue.empty():
-                        try:
-                            raw = await asyncio.wait_for(queue.get(), timeout=0.5)
-                        except TimeoutError:
-                            continue
-                        try:
-                            for ev in normalize_portfolio_message(raw):
-                                await ingestor.ingest(ev)
-                        except Exception:  # noqa: BLE001
-                            self._logger.exception("portfolio_stream.ingest_failed")
-                        finally:
-                            queue.task_done()
-
-                consumer = asyncio.create_task(_consume())
-                cfg = upstox_client.Configuration()
-                cfg.access_token = token
-                streamer = upstox_client.PortfolioDataStreamer(
-                    upstox_client.ApiClient(cfg),
-                    order_update=True,
-                    position_update=True,
-                    holding_update=False,
-                    gtt_update=False,
-                )
-                streamer.on("open", _on_open)
-                streamer.on("message", _on_message)
-                streamer.on("close", _on_close)
-                streamer.on("error", _on_error)
-                streamer.on("autoReconnectStopped", _on_close)
-
-                await self._set_state(redis, "CONNECTING", "Opening Upstox Portfolio Streamer")
-                try:
-                    streamer.connect()
-                    backoff = 5
-                    while not session_stop.is_set() and not self._stop.is_set():
-                        with contextlib.suppress(TimeoutError):
-                            await asyncio.wait_for(session_stop.wait(), timeout=2.0)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:  # noqa: BLE001
-                    self._logger.warning("portfolio_stream.disconnected", error=f"{type(exc).__name__}: {exc}")
-                finally:
-                    session_stop.set()
-                    with contextlib.suppress(Exception):
-                        streamer.disconnect()
-                    for t in (consumer, hb_task):
-                        t.cancel()
-                        with contextlib.suppress(asyncio.CancelledError, Exception):
-                            await t
+                await self._run_session(redis, ingestor, token, upstox_client)
+                backoff = 5 if self._stop.is_set() else backoff
 
                 if not self._stop.is_set():
                     await self._set_state(redis, "RECONNECTING", f"Reconnecting in {backoff}s")
