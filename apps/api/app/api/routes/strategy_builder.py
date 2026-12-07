@@ -116,6 +116,7 @@ TEMPLATE_OVERRIDES: dict[str, dict] = {
         "max_trades_per_day": 3,
         "minimum_score": 0,
         "minimum_rr": 1.5,
+        "min_share_price": 50.0,
         "exit_rules": {
             "target_rr": 1.5,
             "square_off_time": "15:00",

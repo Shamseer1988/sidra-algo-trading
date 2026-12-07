@@ -94,6 +94,10 @@ class StrategyConfiguration(BaseModel):
     sip_min_session_rvol: float | None = Field(default=None, ge=1, le=20)
     sip_min_move_percent: float | None = Field(default=None, ge=0.1, le=10)
     sip_stop_daily_atr: float | None = Field(default=None, ge=0.1, le=3)
+    # Optional strategy-specific share-price band (e.g., Rs 50 floor for paper
+    # strategies decoupled from the live account's Rs 2,000 capital cap).
+    min_share_price: float | None = Field(default=None, ge=0, le=1_000_000)
+    max_share_price: float | None = Field(default=None, ge=0, le=1_000_000)
     # Indicator inputs this strategy depends on. A required input that is
     # missing blocks the signal outright rather than scoring it lower: a
     # breakout-retest without volume confirmation is not a weaker version of

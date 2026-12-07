@@ -32,7 +32,7 @@ from app.services.universe import refresh_time as universe_refresh_time
 from app.services.universe import refresh_universe
 from app.services.upstox_backfill import backfill_daily_history, backfill_today_candles
 from app.services.upstox_instruments import InstrumentRefreshError, refresh_is_due, refresh_upstox_instruments
-from app.services.upstox_market_data import UpstoxMarketDataService
+from app.services.upstox_market_data import UpstoxMarketDataService, feed_subscriptions
 from app.services.upstox_oauth import UpstoxOAuthError, load_access_token
 from app.services.worker_alerts import (
     ALERT_AFTER_FAILURES,
@@ -271,7 +271,7 @@ async def run() -> None:
                         else settings.nifty_benchmark_token
                     )
                     data_quality = MarketDataQualityService(settings, redis, calendar)
-                    scanner = PaperScannerOrchestrator(settings, redis, benchmark)
+                    scanner = PaperScannerOrchestrator(settings, redis, benchmark, settings_cache_ttl_seconds=2.0)
                     persistence = MarketCalculationPersistenceService(
                         settings,
                         redis,
@@ -285,6 +285,13 @@ async def run() -> None:
                         calendar=calendar,
                         data_quality=data_quality,
                     )
+
+                    # Warm up rolling indicator engine in 3 batched SQL queries before live ticks arrive.
+                    try:
+                        today_session = datetime.now(UTC).astimezone(MARKET_TIMEZONE).date()
+                        await persistence.warmup_session(today_session, feed_subscriptions(settings))
+                    except Exception as exc:
+                        logger.warning("scanner.rolling_warmup_failed", error=str(exc))
 
                     if selected_broker == "UPSTOX":
                         # Backfill today's intraday history so Opening Range & Indicators are ready immediately

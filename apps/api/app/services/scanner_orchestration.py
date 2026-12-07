@@ -1,6 +1,7 @@
 """Paper scanner orchestration: state, duplicate prevention, persistence and alerts."""
 
 import json
+import time
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -8,6 +9,7 @@ from datetime import UTC, datetime
 import structlog
 from redis.asyncio import Redis
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
 from app.api.routes.events import SCANNER_EVENTS_CHANNEL
@@ -54,7 +56,14 @@ class PaperOutcome:
 class PaperScannerOrchestrator:
     """Converts qualified completed candles into auditable paper signals only."""
 
-    def __init__(self, settings: Settings, redis: Redis, benchmark_token: str | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        redis: Redis,
+        benchmark_token: str | None = None,
+        *,
+        settings_cache_ttl_seconds: float = 0.0,
+    ) -> None:
         self._settings = settings
         self._redis = redis
         self._logger = structlog.get_logger("scanner.paper")
@@ -63,6 +72,9 @@ class PaperScannerOrchestrator:
         self._universe: dict[str, object] = {"date": None, "tokens": frozenset()}
         self._live: dict[str, object] = {"date": None, "tokens": None}
         self._results: dict[str, object] = {"date": None, "tokens": frozenset(), "checked": None}
+        self._settings_cache_ttl = max(settings_cache_ttl_seconds, 0.0)
+        self._cached_controls: tuple[float, dict] | None = None
+        self._cached_strategies: tuple[float, list[StrategyConfiguration]] | None = None
 
     def _state_key(self, candle: CompletedCandle, strategy: StrategyConfiguration) -> str:
         return (
@@ -71,9 +83,27 @@ class PaperScannerOrchestrator:
         )
 
     async def _controls(self) -> dict:
+        if self._settings_cache_ttl > 0 and self._cached_controls is not None:
+            ts, cached = self._cached_controls
+            if time.monotonic() - ts < self._settings_cache_ttl:
+                return dict(cached)
         async with SessionLocal() as session:
             setting = await session.get(ApplicationSetting, TRADING_KEY)
-            return TradingControls.model_validate(setting.value if setting else DEFAULT_TRADING_CONTROLS).model_dump()
+            resolved = TradingControls.model_validate(setting.value if setting else DEFAULT_TRADING_CONTROLS).model_dump()
+        if self._settings_cache_ttl > 0:
+            self._cached_controls = (time.monotonic(), resolved)
+        return dict(resolved)
+
+    async def _enabled_strategies(self) -> list[StrategyConfiguration]:
+        if self._settings_cache_ttl > 0 and self._cached_strategies is not None:
+            ts, cached = self._cached_strategies
+            if time.monotonic() - ts < self._settings_cache_ttl:
+                return list(cached)
+        async with SessionLocal() as session:
+            strategies = await StrategyRegistry.enabled(session)
+        if self._settings_cache_ttl > 0:
+            self._cached_strategies = (time.monotonic(), strategies)
+        return list(strategies)
 
     async def _nifty_snapshot(self) -> dict:
         raw = await self._redis.get(f"market:indicator:{self._benchmark_token}")
@@ -409,6 +439,66 @@ class PaperScannerOrchestrator:
         )
         return list(dict.fromkeys(failed))
 
+    def _build_evaluation_row(
+        self,
+        candle: CompletedCandle,
+        indicators: dict,
+        strategy: StrategyConfiguration,
+        decision,
+        strategy_snapshot: dict,
+    ) -> dict[str, object]:
+        quality = indicators.get("data_quality") if isinstance(indicators.get("data_quality"), dict) else {}
+        return {
+            "evaluation_key": (
+                f"{strategy.id}:v{strategy.version}:{candle.session_date.isoformat()}:"
+                f"{candle.instrument_token}:{candle.opened_at.isoformat()}"
+            ),
+            "instrument_token": candle.instrument_token,
+            "session_date": candle.session_date,
+            "candle_opened_at": candle.opened_at,
+            "strategy_id": strategy.id,
+            "strategy_name": strategy.name,
+            "strategy_version": strategy.version,
+            "status": self._evaluation_status(decision),
+            "decision_state": decision.next_state,
+            "side": decision.side,
+            "reason": decision.reason or "Strategy evaluation completed",
+            "failed_conditions": self._failed_conditions(decision),
+            "data_quality_state": str(quality.get("state", "MISSING")),
+            "candle_close": candle.close,
+            "candle_volume": candle.volume,
+            "score": decision.score,
+            "score_breakdown": decision.score_breakdown or {},
+            "strategy_snapshot": strategy_snapshot,
+            "indicator_snapshot": indicators,
+            "entry_price": decision.entry_price,
+            "stop_price": decision.stop_price,
+            "target_price": decision.target_price,
+            "quantity": decision.quantity or None,
+            "risk_amount": decision.risk_amount,
+        }
+
+    async def _flush_evaluation_batch(self, rows: list[dict[str, object]]) -> list[tuple[str, str, str, int | None]]:
+        """Persist a candle's non-signalling evaluations in a single DB round-trip."""
+        if not rows:
+            return []
+        stmt = (
+            pg_insert(ScannerEvaluation)
+            .values(rows)
+            .on_conflict_do_nothing(index_elements=["evaluation_key"])
+            .returning(
+                ScannerEvaluation.id,
+                ScannerEvaluation.instrument_token,
+                ScannerEvaluation.status,
+                ScannerEvaluation.score,
+            )
+        )
+        async with SessionLocal() as session:
+            result = await session.execute(stmt)
+            inserted = [(str(r[0]), str(r[1]), str(r[2]), r[3]) for r in result.all()]
+            await session.commit()
+        return inserted
+
     async def _record_evaluation(
         self,
         candle: CompletedCandle,
@@ -669,6 +759,8 @@ class PaperScannerOrchestrator:
     async def on_completed_candle(self, candle: CompletedCandle, indicators: dict) -> None:
         if candle.instrument_token == self._benchmark_token:
             return
+        if candle.is_synthetic:
+            return
         quality = indicators.get("data_quality")
         if not isinstance(quality, dict) or quality.get("state") in {"INVALID", "STALE", None}:
             evaluation = await self._record_quality_block(candle, indicators)
@@ -688,10 +780,11 @@ class PaperScannerOrchestrator:
         # are closed by the exit sweep, which does not run through here.
         if not desk_enabled(controls, INTRADAY_DESK):
             return
-        if not await self._in_active_universe(candle, controls):
-            return
         if not await self._tracking_active():
             return
+        # Live dynamic universe (e.g. top-33 live subset) gates live strategies;
+        # paper-only strategies scan the full paper watchlist (up to 200 shares).
+        in_live_universe = await self._in_active_universe(candle, controls)
         nifty = await self._nifty_snapshot()
         if not nifty and not self._benchmark_warned:
             self._benchmark_warned = True
@@ -704,14 +797,15 @@ class PaperScannerOrchestrator:
                 ),
             )
         regime = await self._market_regime()
-        async with SessionLocal() as session:
-            strategies = await StrategyRegistry.enabled(session)
+        strategies = await self._enabled_strategies()
         live_scope = await self._live_scope(candle.session_date)
+        deferred_evaluations: list[dict[str, object]] = []
         for strategy in strategies:
             # A strategy with live orders is offered only the live-eligible
-            # shares; paper-only strategies scan the whole watchlist. Skipped
-            # here, before evaluation, so a live strategy never signals on -- or
-            # spends its daily ceilings on -- a share it may not trade.
+            # shares and the dynamic live universe; paper-only strategies scan
+            # the full watchlist so research/paper desks are not starved.
+            if strategy.live_orders and not in_live_universe:
+                continue
             if not watchlist_store.may_evaluate(strategy.live_orders, candle.instrument_token, live_scope):
                 continue
             # The results-day breakout sees only the day's results shares; with
@@ -722,13 +816,46 @@ class PaperScannerOrchestrator:
             ):
                 continue
             try:
-                await self._evaluate_strategy(candle, indicators, nifty, controls, strategy, regime)
+                await self._evaluate_strategy(
+                    candle,
+                    indicators,
+                    nifty,
+                    controls,
+                    strategy,
+                    regime,
+                    deferred_evaluations=deferred_evaluations,
+                )
             except Exception:
                 self._logger.exception(
                     "scanner.strategy_evaluation_failed",
                     strategy_id=strategy.id,
                     strategy_version=strategy.version,
                     instrument_token=candle.instrument_token,
+                )
+        if deferred_evaluations:
+            try:
+                inserted = await self._flush_evaluation_batch(deferred_evaluations)
+                if inserted:
+                    pipe = self._redis.pipeline()
+                    for eval_id, token, status, score in inserted:
+                        pipe.publish(
+                            SCANNER_EVENTS_CHANNEL,
+                            json.dumps(
+                                {
+                                    "type": "scanner_evaluation",
+                                    "evaluation_id": eval_id,
+                                    "instrument_token": token,
+                                    "status": status,
+                                    "score": score,
+                                }
+                            ),
+                        )
+                    await pipe.execute()
+            except Exception:
+                self._logger.exception(
+                    "scanner.evaluation_batch_flush_failed",
+                    instrument_token=candle.instrument_token,
+                    count=len(deferred_evaluations),
                 )
 
     def _sip_keys(self, candle: CompletedCandle, strategy: StrategyConfiguration) -> tuple[str, str]:
@@ -773,6 +900,8 @@ class PaperScannerOrchestrator:
         controls: dict,
         strategy: StrategyConfiguration,
         regime: dict | None = None,
+        *,
+        deferred_evaluations: list[dict[str, object]] | None = None,
     ) -> None:
         regime = regime or {}
         effective_controls = strategy.effective_controls(controls)
@@ -812,11 +941,19 @@ class PaperScannerOrchestrator:
                 if block_reason:
                     decision = decision.__class__(next_state=AWAITING, reason=block_reason)
             await self._redis.set(state_key, decision.next_state, ex=STATE_TTL_SECONDS)
+            if decision.next_state != SIGNALLED or decision.side is None:
+                if deferred_evaluations is not None:
+                    deferred_evaluations.append(
+                        self._build_evaluation_row(candle, indicators, strategy, decision, strategy_snapshot)
+                    )
+                    return
+                evaluation = await self._record_evaluation(candle, indicators, strategy, decision, strategy_snapshot)
+                if evaluation:
+                    await self._publish_evaluation(evaluation)
+                return
             evaluation = await self._record_evaluation(candle, indicators, strategy, decision, strategy_snapshot)
             if evaluation:
                 await self._publish_evaluation(evaluation)
-            if decision.next_state != SIGNALLED or decision.side is None:
-                return
             signal = await self._record(candle, decision, indicators, strategy, strategy_snapshot)
             if signal is None:
                 return
