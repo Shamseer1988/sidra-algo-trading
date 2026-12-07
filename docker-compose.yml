@@ -1,9 +1,10 @@
-name: intraday-sentinel
+name: sidra-algo-trading
 
 services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    mem_limit: 1536m
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -22,7 +23,8 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    mem_limit: 512m
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "384mb", "--maxmemory-policy", "noeviction"]
     volumes:
       - redis_data:/data
     ports:
@@ -56,6 +58,7 @@ services:
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     pids_limit: 256
+    mem_limit: 768m
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=3)"]
       interval: 15s
@@ -83,6 +86,7 @@ services:
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     pids_limit: 256
+    mem_limit: 768m
     networks: [internal, edge]
 
   # The swing desk's paper worker. Its own service so nothing it does can slow
@@ -107,6 +111,7 @@ services:
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     pids_limit: 128
+    mem_limit: 512m
     networks: [internal, edge]
 
   # Research Lab: runs backtests and sweeps, which used to run inside the api
@@ -198,6 +203,7 @@ services:
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     pids_limit: 256
+    mem_limit: 384m
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 15s

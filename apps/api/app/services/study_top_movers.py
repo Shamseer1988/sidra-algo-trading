@@ -425,12 +425,10 @@ def run_selection(
     holdout outcome; the holdout run is given the one chosen variant.
     """
     by_day: dict[date, list[Day]] = defaultdict(list)
-    done = 0
-    for rows in map_shares(extract_share, keys):
+    for done, rows in enumerate(map_shares(extract_share, keys), start=1):
         for row in rows:
             if period[0] <= row.day <= period[1]:
                 by_day[row.day].append(row)
-        done += 1
         if done % 25 == 0 or done == len(keys):
             on_progress("reading one-minute files", done, len(keys))
         if not keep_going():

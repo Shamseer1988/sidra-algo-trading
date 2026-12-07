@@ -1,0 +1,22 @@
+# Preserves pre-existing NAS Docker volumes created before the Compose project
+# was renamed from `intraday-sentinel` to `sidra-algo-trading`.
+# Enable on the NAS by adding `:docker-compose.nas-volumes.yml` to COMPOSE_FILE in .env.
+volumes:
+  postgres_data:
+    name: intraday-sentinel_postgres_data
+    external: true
+  redis_data:
+    name: intraday-sentinel_redis_data
+    external: true
+  app_logs:
+    name: intraday-sentinel_app_logs
+    external: true
+  research_data:
+    name: intraday-sentinel_research_data
+    external: true
+  caddy_lan_data:
+    name: intraday-sentinel_caddy_lan_data
+    external: true
+  caddy_lan_config:
+    name: intraday-sentinel_caddy_lan_config
+    external: true
