@@ -117,16 +117,30 @@ EVIDENCE_BY_FAMILY: dict[str, StrategyEvidenceMeta] = {
     "V1_MOM20": StrategyEvidenceMeta(
         study_id="portfolio-desk-2026-12-02",
         audit_classification="RETAIN",
-        selection_summary="2009-25: 18.6% after-tax XIRR vs 11.5% NIFTY SIP (-37% max DD)",
-        holdout_summary="CONSISTENT (17m val): +21.5% vs +1.3% NIFTY",
-        rationale="Strongest validated desk; initialized 2026-12-02, first monthly rebalance due 2027-01-01.",
+        selection_summary="2010-25: 16.64% true after-tax CAGR (18.6% SIP XIRR) vs 10.81% NIFTY (-40.2% max DD)",
+        holdout_summary="CONSISTENT (17m val): +21.5% SIP vs +1.3% NIFTY; superseded by V3_SHARPE_MOM20",
+        rationale="Baseline validated desk; V3_SHARPE_MOM20 improves CAGR +1.93%/yr and cuts max DD by 9%.",
     ),
     "V2_MOMLV20": StrategyEvidenceMeta(
-        study_id="portfolio-desk-2026-12-02",
-        audit_classification="PAPER ONLY",
-        selection_summary="2009-25: 16.2% after-tax XIRR vs 11.5% NIFTY SIP (-22% max DD)",
-        holdout_summary="PROMISING (17m val): +2.8% vs +1.3% NIFTY",
-        rationale="Lower-drawdown companion to V1_MOM20; collecting forward monthly paper runs.",
+        study_id="alpha-campaign-19y-2026-12-08",
+        audit_classification="RETAIN",
+        selection_summary="19y survivorship-free (2010-25): 16.81% after-tax CAGR (+6.00%), Sharpe 1.07, MaxDD -23.7%, DSR 0.995, Rs 50k 14.51%",
+        holdout_summary="PASS (17m sealed): +7.66% (+5.35% CAGR) vs +1.78% NIFTY, MaxDD -14.5%",
+        rationale="Highest-Sharpe, low-drawdown companion validated across 15.5y selection + sealed holdout. Paper active.",
+    ),
+    "V3_SHARPE_MOM20": StrategyEvidenceMeta(
+        study_id="alpha-campaign-19y-2026-12-08",
+        audit_classification="RETAIN",
+        selection_summary="19y survivorship-free (2010-25): 18.57% after-tax CAGR (+7.76%), Sharpe 0.88, MaxDD -31.2%, DSR 0.976, CPCV PBO 0.289, 3/3 5y eras",
+        holdout_summary="PASS (17m sealed): +41.47% (27.75% CAGR) vs +1.78% NIFTY, Sharpe 1.29, MaxDD -13.1%, Rs 50k +27.92%",
+        rationale="Flagship validated volatility-adjusted momentum desk (max 4/sector); statistically significant excess CI in both selection and holdout.",
+    ),
+    "V4_COMPACT_MOMLV12": StrategyEvidenceMeta(
+        study_id="alpha-campaign-19y-2026-12-08",
+        audit_classification="RETAIN",
+        selection_summary="19y survivorship-free (2010-25): 15.27% after-tax CAGR (Rs 50k 14.58%, 0.69% fee drag), Sharpe 1.02, MaxDD -23.7%, DSR 0.993",
+        holdout_summary="PASS (17m sealed): +7.23% (+5.05% CAGR) vs +1.78% NIFTY, lowest MaxDD -11.8%",
+        rationale="Retail small-capital (Rs 50k-2L) concentrated low-drawdown desk (12 stocks, max 2/sector). Paper active.",
     ),
 }
 
