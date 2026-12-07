@@ -1,5 +1,69 @@
 [
   {
+    "id": "rs-swing-2-10-2026-12-08",
+    "title": "RS Swing 2-10 on PIT NIFTY 200 (12 variants, CPCV/PBO, delivery costs)",
+    "decided_on": "2026-12-08",
+    "desk": "swing",
+    "question": "Do 2-10 trading-day pullbacks or breakout retests on PIT Top-200 RS leaders (close > SMA50 > SMA200) beat random entries and NSE delivery costs out of sample?",
+    "data": "Parquet nse-bhavcopy-daily (survivorship-free PIT Top-200, corporate-action adjusted), Selection Aug 2023 - Jun 2025, 12 variants, Rs 50k/2L/5L capital scaling, CPCV(8,2,embargo=1)",
+    "result": "Best variant (BREAKOUT_RETEST, 3 pos, 10d): 141 trades, gross +0.0763R, net +0.0144R (Rs 5L; t=0.168, block 95% CI [-0.1553, +0.1820], DSR 0.2017, 1.5x cost -0.0165R, 4 gap-through stops). CPCV PBO=0.3929 (64.3% OOS splits negative, Spearman IS/OOS=+0.0105). Trend-filtered random control +0.0018R (unfiltered +0.0255R). At Rs 50k, fixed delivery charges cause 0.361R cost drag (-0.3507R net).",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "Short 2-10d delivery swing alpha does not survive NSE delivery fees (especially at Rs 50k-2L where fixed brokerage+DP erase gross edge) and fails to beat random trend-filtered entries. Sealed holdout preserved.",
+    "docs": [
+      {"label": "Pre-registration", "path": "docs/research/phase6-studies-prereg-2026-12-08.md"},
+      {"label": "Empirical Results", "path": "docs/research/phase6-studies-results-2026-12-08.md"}
+    ]
+  },
+  {
+    "id": "event-driven-2026-12-08",
+    "title": "Event-Driven Trading: Earnings Gap, Results RS, Abnormal Vol, Corp Actions & Sector Rotation",
+    "decided_on": "2026-12-08",
+    "desk": "swing",
+    "question": "Do point-in-time NSE earnings reactions, abnormal-volume breakouts, corporate-action drifts, or 10-day sector leadership rotation survive delivery costs?",
+    "data": "NSE CF-FR quarterly results (12,197 filings, 2,040 symbols) + Parquet PIT Top-200/500 bhavcopy, Selection Aug 2023 - Jun 2025, Rs 5L capital, Bonferroni 5 trials",
+    "result": "B1 Earnings Gap 5d: 308 trades -0.0292R net (gross +0.0259R); B2 Results RS 5d: 467 trades -0.0457R (gross +0.0100R); B3 Abnormal Vol Breakout 7d: 354 trades -0.0983R; B4 Corp Action Drift 10d: 18 trades -0.1125R; B5 Sector Leadership Rotation 10d: 186 trades +0.1729R net (gross +0.2331R, PF 1.463, +0.1127R at 2x cost, positive across BULL/SIDEWAYS/BEAR) but failed block bootstrap CI [-0.0404, +0.3783] and DSR 0.5711 < 0.80.",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "Single-stock 5-7d event follow-through (B1-B4) is negative after NSE delivery costs. B5 Sector Leadership Rotation showed promising gross/net persistence across regimes but cross-sectional rebalance clustering widened block CI past zero; warrants a dedicated longer-horizon (2009-2025) pre-registered study. Sealed holdout preserved.",
+    "docs": [
+      {"label": "Pre-registration", "path": "docs/research/phase6-studies-prereg-2026-12-08.md"},
+      {"label": "Empirical Results", "path": "docs/research/phase6-studies-results-2026-12-08.md"}
+    ]
+  },
+  {
+    "id": "gap-fade-forward-review-2026-12-08",
+    "title": "Gap-Fade VWAP (gap-fade-vwap-v1) Phase 6 Forward Paper Audit",
+    "decided_on": "2026-12-08",
+    "desk": "intraday",
+    "question": "Is gap-fade-vwap-v1 ready for clean forward paper accumulation without re-optimising its spent sealed holdout?",
+    "data": "Evening public forward desk (/opt/sidra/research_data/forward/gap-fade) + real-time scanner paper strategy (gap-fade-vwap-paper) with Phase 4/5 risk & microstructure gates",
+    "result": "Evening forward desk: 1 session processed (2026-12-04), 0 closed trades vs 100-trade gate. Real-time scanner paper strategy activated post-market 2026-12-07 with 12% cost-to-risk cap, 20 bps spread gate, and 3.0x depth gate; first live-market paper session starts 2026-12-08. Sealed holdout (+0.0087R on 740 trades) untouched; gap_fade_forward.py untouched; live_orders=false.",
+    "verdict": "CONSISTENT",
+    "holdout": "spent",
+    "lesson": "Maintain strict discipline: collect 100+ forward paper trades with mean net R - 2 SE > 0 and verified live-vs-paper slippage parity before any live promotion discussion.",
+    "docs": [
+      {"label": "Pre-registration", "path": "docs/research/phase6-studies-prereg-2026-12-08.md"},
+      {"label": "Empirical Results", "path": "docs/research/phase6-studies-results-2026-12-08.md"}
+    ]
+  },
+  {
+    "id": "relative-value-pairs-2026-12-08",
+    "title": "Relative-Value Same-Sector Pairs, Sector-Neutral RS & Index Dispersion (2-Leg Costs + SLBM Borrow)",
+    "decided_on": "2026-12-08",
+    "desk": "portfolio",
+    "question": "Does theoretical spread convergence in NSE same-sector pairs, sector-neutral RS, or 5-day dispersion survive 2-leg execution costs and SLBM borrow?",
+    "data": "Parquet PIT Top-200 daily bhavcopy + sectors.py peer groups, Selection Aug 2023 - Jun 2025, 3 explicit cost tiers (Gross, Institutional SLBM 55 bps+borrow, Retail Cash+SLBM 100 bps+borrow)",
+    "result": "D1 Same-Sector Pairs (87 trades, 8.5d hold): gross +66.33 bps (t=2.347, block CI [+14.98, +125.57], DSR 0.929), collapsing to +9.64 bps institutional net (CI [-41.68, +68.91], DSR 0.304) and -37.05 bps retail net. D2 Sector-Neutral RS (801 trades): gross -1.21 bps, inst -58.19 bps, retail -105.18 bps. D3 Dispersion 5d (94 trades): gross -6.60 bps, inst -62.59 bps, retail -108.58 bps.",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "Same-sector pair mean-reversion is statistically real gross (+66.3 bps), but Indian NSE 2-leg execution costs, SLBM borrow scarcity/fees, and inability to hold retail cash overnight shorts wipe out executable profit. Sealed holdout preserved.",
+    "docs": [
+      {"label": "Pre-registration", "path": "docs/research/phase6-studies-prereg-2026-12-08.md"},
+      {"label": "Empirical Results", "path": "docs/research/phase6-studies-results-2026-12-08.md"}
+    ]
+  },
+  {
     "id": "gap-fade-vwap-2026-12-07",
     "title": "Cost-filtered Gap-Up Fade on VWAP Breakdown (V1_GAP_FADE_VWAP)",
     "decided_on": "2026-12-07",

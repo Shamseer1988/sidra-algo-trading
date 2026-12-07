@@ -324,6 +324,13 @@ async def run_selection(session: AsyncSession, payload: dict, settings: Any, use
             ),
             "cost_sensitivity": stats.cost_sensitivity(stitched_trades),
             "regimes": stats.regime_split(stitched_trades, directions),
+            "block_bootstrap_ci95": stats.block_bootstrap_interval(
+                [t.realized_r for t in stitched_trades], block_size=5
+            ),
+            "monte_carlo_drawdown": stats.capital_risk_sizing_comparison(
+                [t.realized_r for t in stitched_trades], risk_levels=(0.25, 0.50), simulations=1000
+            ),
+            "cpcv_pbo": stats.cpcv_from_variant_trades(trades_by_index, selection_sessions),
         },
     }
     experiment.chosen_index = chosen["index"]
