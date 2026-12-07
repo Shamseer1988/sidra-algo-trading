@@ -314,6 +314,23 @@ class UpstoxReportClient:
         data = await self._request("GET", f"{UPSTOX_API_BASE_URL}/v2/order/details", params={"order_id": order_id})
         return data if isinstance(data, dict) else {}
 
+    async def last_prices(self, instrument_keys: list[str]) -> dict[str, Any]:
+        """Last traded price per instrument key, read-only (``/v2/market-quote/ltp``).
+
+        Keyed in the response by ``NSE_EQ:SYMBOL``; each entry carries its own
+        ``instrument_token`` ("NSE_EQ|ISIN"), which is what callers match on.
+        The swing desk asks before an entry (the 2% gap rule) and for the 2R
+        target; it never trades on a price it could not read.
+        """
+        if not instrument_keys:
+            return {}
+        data = await self._request(
+            "GET",
+            f"{UPSTOX_API_BASE_URL}/v2/market-quote/ltp",
+            params={"instrument_key": ",".join(instrument_keys[:500])},
+        )
+        return data if isinstance(data, dict) else {}
+
     # --- the trade reports -------------------------------------------------
     #
     # These two answer "what did the broker say this day was worth", which is

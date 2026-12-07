@@ -192,6 +192,7 @@ export const workspaceTabs: Partial<Record<WorkspaceId, WorkspaceTab[]>> = {
   swing: [
     { id: "portfolio", label: "Portfolio" },
     { id: "plan", label: "Tomorrow's plan" },
+    { id: "live", label: "Live desk" },
     { id: "history", label: "History" },
     { id: "backtest", label: "Backtest" },
     { id: "data", label: "Data & events" },

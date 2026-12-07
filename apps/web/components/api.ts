@@ -468,6 +468,33 @@ export type StrategyDetail = {
   recent_signals: StrategyRecentSignal[];
 };
 export type StrategyMode = "OFF" | "PAPER" | "LIVE";
+export type SwingLiveSettings = {
+  enabled: boolean; capital: number; risk_per_trade_percent: number; max_open_positions: number; max_per_sector: number;
+  heat_cap_percent: number; max_position_percent: number; alert_drawdown_percent: number; halt_drawdown_percent: number;
+  entry_band_percent: number; stop_band_percent: number; exit_band_percent: number;
+};
+export type SwingLiveLine = {
+  n: number; token: string; symbol: string; sector: string; strategy: string; trigger: string; initial_stop: string; target: string;
+  quantity: number; risk: string; status: string; filled: number; average_price: string | null; detail: string; order_type?: string;
+};
+export type SwingLivePlan = {
+  id: string; created_on: string; for_session: string; status: string; lines: SwingLiveLine[]; refused: [string, string, string][];
+  warnings: string[]; equity?: string; peak_equity?: string; drawdown?: string;
+  exits_at_open?: { symbol: string; quantity: number; reason: string }[];
+};
+export type SwingLivePosition = {
+  id: string; token: string; symbol: string; strategy: string; entry_date: string; entry_price: string; quantity: number; remaining: number;
+  stop: string; target: string; initial_stop: string; holding_days: number; max_holding_days: number; partial_done: boolean;
+  exit_next_open: string | null; protected_on: string | null; last_close?: string; exit_reason?: string; exit_date?: string; net_pnl?: string;
+};
+export type SwingLiveBook = {
+  started_on: string; capital: string; realised: string; peak_equity: string; positions: SwingLivePosition[];
+  closed: SwingLivePosition[]; halted: string | null; reconciled_on: string | null; warnings: string[];
+};
+export type SwingLiveView = {
+  settings: SwingLiveSettings; defaults: SwingLiveSettings; live_strategies: string[];
+  book: SwingLiveBook | null; plan: SwingLivePlan | null; today: string;
+};
 export type SwingStrategy = { id: string; name: string; mode: StrategyMode; live_available: boolean; live_blocked_reason: string; evidence: string };
 export type IntradayCharges = { slippage_bps: number; participation_percent: number; brokerage_percent: number; brokerage_cap: number; stt_sell_percent: number; exchange_transaction_percent: number; gst_percent: number; sebi_percent: number; stamp_duty_buy_percent: number };
 export type SwingCharges = { brokerage_per_order: number; stt_percent: number; exchange_transaction_percent: number; sebi_percent: number; stamp_duty_buy_percent: number; gst_percent: number; dp_charge_per_sale: number };
@@ -726,6 +753,12 @@ export const api = {
   portfolioSettings: () => request<PortfolioSettings>("/portfolio/settings"),
   savePortfolioSettings: (value: PortfolioSettings & { reason: string | null }) =>
     request<PortfolioSettings>("/portfolio/settings", { method: "PUT", body: JSON.stringify(value) }),
+  swingLive: () => request<SwingLiveView>("/swing/live"),
+  saveSwingLiveSettings: (value: Partial<SwingLiveSettings> & { reason?: string | null }) =>
+    request<SwingLiveView>("/swing/live/settings", { method: "PUT", body: JSON.stringify(value) }),
+  approveSwingPlan: (id: string) => request<SwingLiveView>(`/swing/live/plan/${encodeURIComponent(id)}/approve`, { method: "POST" }),
+  rejectSwingPlan: (id: string, reason: string | null) =>
+    request<SwingLiveView>(`/swing/live/plan/${encodeURIComponent(id)}/reject`, { method: "POST", body: JSON.stringify({ reason }) }),
   swingStrategies: () => request<SwingStrategy[]>("/swing/strategies"),
   setSwingStrategyMode: (id: string, mode: StrategyMode, reason: string | null) =>
     request<SwingStrategy[]>(`/swing/strategies/${encodeURIComponent(id)}/mode`, { method: "PUT", body: JSON.stringify({ mode, reason }) }),

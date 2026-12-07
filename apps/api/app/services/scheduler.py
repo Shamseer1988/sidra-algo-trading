@@ -929,6 +929,27 @@ def _make_portfolio_live_job(settings: Settings, calendar: TradingCalendar):
     return _job
 
 
+def _make_swing_live_job(settings: Settings, calendar: TradingCalendar):
+    """The live swing desk: reconcile at 9:05, stops and exits from 9:15, approved entries, 2R, 3:00 PM cancel.
+
+    Every two minutes, offset by one from the portfolio desk's. Inert on a paper
+    runtime and until the desk is first switched on (``app.services.swing_live.tick``).
+    """
+
+    async def _job() -> None:
+        from app.services.swing_live import tick
+
+        try:
+            step = await tick(settings, calendar)
+        except Exception as exc:  # noqa: BLE001 - a failed run is retried in two minutes
+            logger.exception("scheduler.swing_live_failed", error=str(exc))
+            return
+        if step not in {"runtime", "closed", "disabled", "idle", "outside", "watching"}:
+            logger.info("scheduler.swing_live", step=step)
+
+    return _job
+
+
 def _make_sip_reminder_job(settings: Settings, calendar: TradingCalendar):
     """7:30 PM: tomorrow's SIP plan, and the Zerodha login it needs. Sends a message only."""
 
@@ -1127,6 +1148,17 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         trigger=CronTrigger(day_of_week="mon-fri", hour="9-15", minute="*/2", timezone="Asia/Kolkata"),
         id="portfolio_live",
         name="Live portfolio desk (every 2 min, 09:00-15:59 IST)",
+        replace_existing=True,
+        misfire_grace_time=60,
+        max_instances=1,
+    )
+    # The live swing desk (plan amendment 7 Dec 2026). Inert until switched on in
+    # Settings > Swing trading > Live; no entry without the operator's Approve.
+    scheduler.add_job(
+        _make_swing_live_job(settings, calendar),
+        trigger=CronTrigger(day_of_week="mon-fri", hour="9-15", minute="1-59/2", timezone="Asia/Kolkata"),
+        id="swing_live",
+        name="Live swing desk (every 2 min, 09:01-15:59 IST)",
         replace_existing=True,
         misfire_grace_time=60,
         max_instances=1,

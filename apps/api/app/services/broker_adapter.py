@@ -528,6 +528,18 @@ class UpstoxAdapter:
     async def positions(self) -> list[dict[str, Any]]:
         return await self._client.positions()
 
+    async def last_prices(self, tokens: list[str]) -> dict[str, Decimal]:
+        """Last traded price per instrument token. Read-only; a price it cannot read is left out."""
+        out: dict[str, Decimal] = {}
+        for raw in (await self._client.last_prices(list(tokens))).values():
+            if not isinstance(raw, dict):
+                continue
+            token = str(raw.get("instrument_token") or "")
+            price = _decimal_or_none(raw.get("last_price"))
+            if token and price is not None and price > 0:
+                out[token] = price
+        return out
+
     async def normalised_holdings(self) -> dict[str, int]:
         """Delivery shares held per instrument token, settled plus T1. Read-only.
 

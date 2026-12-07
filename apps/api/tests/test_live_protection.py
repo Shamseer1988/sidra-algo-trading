@@ -496,6 +496,13 @@ NO_STOP_BY_DESIGN = {
     # orders: approved by Shamseer on 3 Dec 2026. Its limits are the approved
     # plan, its cash, 10% per order and its own drawdown breaker.
     "services/portfolio_live.py",
+    # The live swing desk (7 Dec 2026) protects every holding with its own
+    # DELIVERY SL sell, placed by its minute job right after a fill and again
+    # each morning (``swing_live.Tick.protect``), sized from its own book;
+    # ``protect_after_fill`` places an intraday SL-M from the day's position,
+    # which would be the wrong product for a delivery holding. Its stops are
+    # tested in test_swing_live.py.
+    "services/swing_live.py",
 }
 
 

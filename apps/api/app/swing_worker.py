@@ -84,6 +84,16 @@ async def swing_enabled() -> bool:
     return desk_enabled(row.value if row and isinstance(row.value, dict) else {}, SWING_DESK)
 
 
+async def live_active() -> bool:
+    """Whether the live swing desk is on, or still holds a position it must manage."""
+    from app.services import swing_live
+
+    async with SessionLocal() as session:
+        if (await swing_live.live_settings(session)).enabled:
+            return True
+        return bool(swing_live.open_positions(await swing_live.book(session) or {}))
+
+
 async def positions_held() -> bool:
     """Whether a paper position is still open, or a plan is still waiting to be bought or cancelled."""
     async with SessionLocal() as session:
@@ -202,7 +212,78 @@ async def process(settings, now: datetime, *, new_entries: bool = True) -> list[
             await mark_processed(session, day)
             await session.commit()
         reports.append(report)
+        await live_evening(
+            settings,
+            now,
+            day,
+            seen=seen,
+            index=index,
+            sectors=sectors,
+            symbols=symbols,
+            events=events,
+            rules=rules,
+            report=report,
+            logger=structlog.get_logger("swing"),
+        )
     return reports
+
+
+async def live_evening(settings, now: datetime, day, *, seen, index, sectors, symbols, events, rules, report, logger):  # noqa: ANN001, PLR0913
+    """The live swing desk's evening (``swing_live.run_evening``), after the paper desk's for the same day.
+
+    Holdings are managed on every processed day; a plan is made only for the
+    next session still to come. A failure here never stops the paper desk.
+    """
+    from app.services import swing_live
+    from app.services.swing_paper import RESULTS_AVOID_DAYS, RESULTS_EXIT_DAYS, results_due, swing_modes
+    from app.services.swing_strategies import STRATEGIES, Series
+    from app.services.trading_calendar import TradingCalendar
+
+    try:
+        if not await live_active():
+            return  # off and holding nothing: the paper desk's evening is all there is
+        calendar = TradingCalendar.from_settings(settings)
+    except Exception:
+        logger.exception("swing.live_evening_failed", day=day.isoformat())
+        return
+    next_session = None
+    for ahead in range(1, 12):
+        candidate = day + timedelta(days=ahead)
+        if calendar.session_for(candidate) is not None:
+            next_session = candidate
+            break
+    if next_session is not None and next_session < now.date():
+        next_session = None  # a catch-up day: its session is already gone
+    series = {token: Series.of(bars) for token, bars in seen.items() if bars}
+    position_of = {token: {bar.session_date: i for i, bar in enumerate(s.bars)} for token, s in series.items()}
+    try:
+        async with SessionLocal() as session:
+            modes = await swing_modes(session)
+            live = {name: fn for name, fn in STRATEGIES.items() if modes.get(name) == "LIVE"}
+            plan = await swing_live.run_evening(
+                session,
+                day,
+                next_session=next_session,
+                series=series,
+                position_of=position_of,
+                bench_close={bar.session_date: float(bar.close) for bar in index},
+                regime_ok=report.regime_ok,
+                sectors=sectors,
+                symbols=symbols,
+                results_soon=results_due(events, day, RESULTS_EXIT_DAYS),
+                avoid=results_due(events, day, RESULTS_AVOID_DAYS),
+                strategies=live,
+                paper_rules=rules,
+            )
+            await session.commit()
+            book_value = await swing_live.book(session)
+    except Exception:
+        logger.exception("swing.live_evening_failed", day=day.isoformat())
+        return
+    if next_session is not None:
+        text = swing_live.evening_message(plan, book_value)
+        if text:
+            await swing_live.announce(settings, text)
 
 
 async def portfolio_enabled() -> bool:
@@ -275,7 +356,7 @@ async def run() -> None:
             enabled = await swing_enabled()
             # Off stops new plans, never the positions already held: those are
             # still managed to their exits, and waiting plans are cancelled.
-            swing_active = enabled or await positions_held()
+            swing_active = enabled or await positions_held() or await live_active()
             # The monthly portfolio desk shares the daily candles and the quiet hours.
             portfolio_active = await portfolio_enabled()
             if not market_quiet(now) and (swing_active or portfolio_active):
