@@ -1,5 +1,6 @@
 """Tick aggregation and completed-candle persistence for market calculations."""
 
+import contextlib
 import json
 import time
 from collections.abc import Awaitable, Callable, Iterable
@@ -652,14 +653,12 @@ class MarketCalculationPersistenceService:
         now_mono = time.monotonic()
         if now_mono - self._last_telemetry_publish >= 15.0:
             self._last_telemetry_publish = now_mono
-            try:
+            with contextlib.suppress(Exception):
                 await self._redis.set(
                     "scanner:telemetry",
                     json.dumps({**self._rolling.telemetry(), "updated_at": datetime.now(UTC).isoformat()}),
                     ex=60 * 60 * 18,
                 )
-            except Exception:  # noqa: BLE001 - best-effort observability only
-                pass
         if self._settings.market_regime_enabled:
             await self._update_market_regime(candle, values)
         await self._update_day_type(candle, values)

@@ -212,14 +212,19 @@ class MarketDataQualityService:
     def is_feed_globally_healthy(self, as_of: datetime, *, excluding_token: str | None = None) -> bool:
         """True only when global feed telemetry proves ticks are actively arriving."""
         stale_delta = timedelta(seconds=self._settings.data_quality_stale_after_seconds)
-        if self._redis_feed_live and self._redis_last_tick_at is not None:
-            if (as_of - self._redis_last_tick_at) <= stale_delta:
-                if excluding_token is None or self._last_global_tick_token != excluding_token:
-                    return True
-        if self._last_global_tick_at is not None and (as_of - self._last_global_tick_at) <= stale_delta:
-            if excluding_token is None or self._last_global_tick_token != excluding_token:
-                return True
-        return False
+        other_token_ok = excluding_token is None or self._last_global_tick_token != excluding_token
+        if (
+            self._redis_feed_live
+            and self._redis_last_tick_at is not None
+            and (as_of - self._redis_last_tick_at) <= stale_delta
+            and other_token_ok
+        ):
+            return True
+        return bool(
+            self._last_global_tick_at is not None
+            and (as_of - self._last_global_tick_at) <= stale_delta
+            and other_token_ok
+        )
 
     def is_bucket_feed_active(self, bucket: datetime, as_of: datetime) -> bool:
         """True when the feed was provably live during ``bucket`` and is still healthy at ``as_of``."""

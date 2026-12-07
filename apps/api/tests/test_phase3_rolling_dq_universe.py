@@ -68,7 +68,7 @@ class _MemoryRedis:
         self.published.append((channel, message))
         return 1
 
-    def pipeline(self) -> "_MemoryRedisPipe":
+    def pipeline(self) -> _MemoryRedisPipe:
         return _MemoryRedisPipe(self)
 
 
