@@ -13,6 +13,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
+from app.services import portfolio_desk as pd
 from app.services import portfolio_live as pl
 from app.services import portfolio_manual as pm
 from app.services.broker_adapter import BUY, SELL
