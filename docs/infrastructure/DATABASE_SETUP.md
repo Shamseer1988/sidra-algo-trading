@@ -3,6 +3,7 @@
 - Image `postgres:16-alpine`, service `postgres`, volume `intraday-sentinel_postgres_data`,
   DB `intraday_sentinel`, owner role `intraday_sentinel` (= `POSTGRES_USER` in `.env`).
 - Published only on NAS loopback `127.0.0.1:5433`. VMs reach it via the SSH relay.
+- Extensions: only `plpgsql`. Roles on the cluster: `intraday_sentinel`, `sidra_research` (checked 9 Dec 2026).
 - Migrations: Alembic, `apps/api/alembic/versions` (34 revisions, head `0034_portfolio_desk` on 9 Dec 2026).
 - `AUTO_CREATE_SCHEMA` must be `false` in production (enforced in `app/core/config.py`).
 

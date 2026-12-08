@@ -204,7 +204,7 @@ git push origin v2026.12.09
 <li>Control Panel → Network → LAN → manual IP 192.168.150.50/24.</li>
 <li>Create the admin user <code>Shamseer_Admin</code> (administrators group). Control Panel → User → Advanced → <b>Enable user home service</b>; the relay lives in its home.</li>
 <li>Control Panel → Terminal &amp; SNMP → <b>Enable SSH</b> (port 22).</li>
-<li>Package Center: <b>Container Manager</b>, and Git (<b>Git Server</b> package) <span class="tbv">[TO BE VERIFIED which package provides git on the current NAS]</span>.</li>
+<li>Package Center: <b>Container Manager</b>, and <b>Git</b> (Synology package; provides <code>/usr/bin/git</code> → <code>/var/packages/Git/target/bin/git</code>).</li>
 <li>Create the shared folder <code>docker</code> (gives <code>/volume1/docker</code>).</li>
 <li>Control Panel → Security → Firewall: allow 22, 8443 and DSM from LAN only <span class="tbv">[TO BE VERIFIED current rules]</span>.</li>
 <li>UPS: Hardware &amp; Power → UPS → enable; Enable network UPS server; permitted DS IP 192.168.150.35.</li>
@@ -509,7 +509,7 @@ ssh nas "cd /volume1/docker/sidra-algo-trading &amp;&amp; /usr/local/bin/docker 
 <li><code>.env</code> mode 600; secrets rotated 4 Dec 2026 with <code>scripts/rotate-secrets.sh</code>.</li>
 <li>Research: its own DB role, and every broker variable blanked in its compose.</li>
 <li>Diagnostics never print secrets; never <code>docker inspect</code> Cmd/Env.</li>
-<li>GitHub: use 2FA, protect <code>main</code> (require PR, no force push) <span class="tbv">[TO BE VERIFIED branch protection]</span>.</li></ul>
+<li>GitHub: use 2FA, protect <code>main</code> (require PR, block force push and deletion): <b>not protected today</b> (checked 9 Dec 2026).</li></ul>
 </section>
 
 <section id="c16">
@@ -579,7 +579,7 @@ ssh sidra@192.168.150.61 "df -h /; free -m; docker ps --format '{{.Names}} {{.St
 <tr><td>Z2 backup pull key / age key</td><td>/root/.ssh/nas_backup_pull / /root/.config/sidra-backup-age.key</td><td>observed</td></tr>
 <tr><td>UPS</td><td>APC Back-UPS RS 1000G-IN on the NAS, NUT</td><td>observed</td></tr>
 <tr><td>UPS NUT client credentials</td><td><span class="tbv">[TO BE VERIFIED]</span></td><td>DSM UPS page</td></tr>
-<tr><td>Git provider on the NAS</td><td><span class="tbv">[TO BE VERIFIED]</span> (git 2.39.1 present)</td><td>Package Center</td></tr>
+<tr><td>Git provider on the NAS</td><td>Synology "Git" package, git 2.39.1</td><td>observed</td></tr>
 <tr><td>Hyper Backup tasks and targets</td><td><span class="tbv">[TO BE VERIFIED]</span></td><td>DSM</td></tr>
 <tr><td>NAS firewall rules</td><td><span class="tbv">[TO BE VERIFIED]</span></td><td>DSM Security</td></tr>
 <tr><td>Proxmox VM backup target</td><td><span class="tbv">[TO BE VERIFIED]</span> (none today)</td><td>decision</td></tr>

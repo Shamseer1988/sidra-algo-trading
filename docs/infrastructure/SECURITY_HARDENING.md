@@ -10,7 +10,7 @@ Nothing below has been changed. Each item needs Shamseer's decision.
 | S4 | Medium | Only copy of dumps outside the NAS is on the Z2 HDD, which has 120 reallocated sectors; no off-premises copy. | Replace the HDD; add a cloud/off-site target. |
 | S5 | Low | Redis has no password (network-isolated). | `requirepass` + update `REDIS_URL` everywhere in one change. |
 | S6 | Low | VM 160 `research.env` holds a stale `JWT_SECRET`; `research.env.bak-20261129` holds pre-rotation DB-owner credentials (rotated 4 Dec, so invalid). | Delete both after approval. |
-| S7 | Low | Repository is **public**. History scan: no `.env`, keys, dumps, or live passwords ever committed (only test/CI placeholders). | Consider making it private; enable GitHub secret scanning + push protection. |
+| S7 | Low | Repository is **public**; `main` has no branch protection. History scan: no `.env`, keys, dumps, or live passwords ever committed (only test/CI placeholders). | Consider making it private; enable GitHub secret scanning + push protection; protect `main` (PR required, no force push/deletion). |
 | S8 | Info | NAS `.env` has `APPLICATION_MODE=LIVE`, `LIVE_TRADING_ENABLED=true`; live is off by the database control. | Keep using the DB control (`live-control.sh`, Shamseer only). |
 | S9 | Info | Docker logs on the NAS use the Synology `db` driver without size limits. | Check DSM log retention `[TO BE VERIFIED]`. |
 
