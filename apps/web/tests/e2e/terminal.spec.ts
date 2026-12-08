@@ -4563,7 +4563,7 @@ test.describe("Monthly portfolio backtest from the UI", () => {
     await expect(panel.getByTestId("backtest-result")).toContainText("18.57%");
     await expect(panel.getByTestId("backtest-result")).toContainText("excess +7.76%");
     await expect(panel.getByTestId("backtest-years")).toContainText("2010");
-    await panel.getByLabel("Rule").selectOption("V1_MOM20");
+    await panel.getByLabel("Rule", { exact: true }).selectOption("V1_MOM20");
     await panel.getByLabel("Monthly SIP (₹)").fill("0");
     await panel.getByRole("button", { name: "Run backtest" }).click();
     await expect.poll(() => posts.length).toBe(1);
