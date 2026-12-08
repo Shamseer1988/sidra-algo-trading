@@ -322,13 +322,22 @@ async def _announce_automatic(
                 f"\U0001f4ca {label}  {signal.side}  {signal.quantity}\n"
                 f"\U0001f4dd {decision.reason}"
             )
-        elif status in {"REJECTED", "FAILED", "UNKNOWN"}:
+        elif status in {"REJECTED", "FAILED"}:
             reason = getattr(submission, "failure_message", None) or status
             text = (
                 "\u26d4 <b>LIVE ORDER REJECTED</b>\n\n"
                 f"{_size_line(label, signal, submission)}"
                 f"\U0001f4dd {reason}\n\n"
                 "<i>Placed automatically; the broker refused it. No position was opened.</i>"
+            )
+        elif status == "UNKNOWN":
+            reason = getattr(submission, "failure_message", None) or "Broker reply uncertain"
+            text = (
+                "\u26a0\ufe0f <b>LIVE ORDER OUTCOME UNKNOWN</b>\n\n"
+                f"{_size_line(label, signal, submission)}"
+                f"\U0001f9fe Broker order: {numbers}\n"
+                f"\U0001f4dd {reason}\n\n"
+                "<i>Check the broker order book before assuming whether a position opened.</i>"
             )
         elif protection is not None and not protection.protected:
             # The loudest message this system sends. An open position with

@@ -140,6 +140,10 @@ class ExitSweepOutcome:
                 "stale_price",
                 "trail_blocked",
                 "trail_failed",
+                "unprotected",
+                "unreadable",
+                "unprotected_closing",
+                "stops_rejected_closing",
                 # Nothing was sent because the product could not be named; a
                 # person has to close or protect it, so a person has to hear.
                 "product_unknown",
@@ -294,7 +298,7 @@ async def _recorded_stops(session: AsyncSession, signal_id, start, end) -> list[
     rows = await session.scalars(
         select(LiveOrderSubmission).where(
             LiveOrderSubmission.paper_signal_id == signal_id,
-            LiveOrderSubmission.status == ACCEPTED,
+            LiveOrderSubmission.status.in_(LIVE_PLACED_STATUSES),
             LiveOrderSubmission.created_at >= start,
             LiveOrderSubmission.created_at < end,
         )
@@ -590,14 +594,8 @@ async def _finished_trades(session: AsyncSession, book: list | None, start, end)
         return []
 
 
-async def _account_deadline(session: AsyncSession) -> str | None:
-    """The account's "be flat by" time, or None if it cannot be read.
-
-    None rather than a raise, and None rather than a guess: a sweep that
-    refused to run because a settings row would not parse is a sweep that
-    closes nothing all afternoon, and a made-up deadline is a square-off at a
-    time nobody chose.
-    """
+async def _account_deadline(session: AsyncSession) -> str:
+    """The account's "be flat by" time, failing safe to ``15:00`` if settings cannot be parsed."""
     try:
         from app.api.routes.settings import DEFAULT_TRADING_CONTROLS, TRADING_KEY, TradingControls
         from app.db.models import ApplicationSetting
@@ -606,8 +604,8 @@ async def _account_deadline(session: AsyncSession) -> str | None:
         controls = TradingControls.model_validate(row.value if row else DEFAULT_TRADING_CONTROLS)
         return controls.session_square_off_time
     except Exception:  # noqa: BLE001
-        logger.warning("live_exit_manager.account_deadline_unreadable")
-        return None
+        logger.warning("live_exit_manager.account_deadline_unreadable_defaulting_1500")
+        return "15:00"
 
 
 async def _hold_or_protect(
@@ -901,6 +899,17 @@ async def _trail_stop(
     close = _decimal(candle.close)
     if close is not None and (level >= close if long else level <= close):
         return None
+    # Guard against cancelling a working stop when live LTP has already fallen back through break-even.
+    live_ltp = getattr(position, "last_price", None)
+    if live_ltp is not None and (live_ltp <= level if long else live_ltp >= level):
+        return PositionExit(
+            symbol,
+            False,
+            "trail_blocked",
+            f"The stop for {symbol} would move to {level}, which live price {live_ltp} has already touched. "
+            "Keeping the resting stop rather than cancelling it naked.",
+            quantity=quantity,
+        )
 
     product, refusal = _exit_product(signal, working)
     if product is None:

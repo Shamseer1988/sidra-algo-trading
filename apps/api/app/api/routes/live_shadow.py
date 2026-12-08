@@ -23,7 +23,7 @@ from app.services.live_activation import (
     revoke_live_activation,
 )
 from app.services.live_execution_gateway import BrokerNotSelectedError, live_report_adapter, live_report_adapters
-from app.services.live_order_recovery import resolve_submission, unresolved_submissions
+from app.services.live_order_recovery import clear_submission, resolve_submission, unresolved_submissions
 from app.services.live_readiness import inspect_live_readiness
 from app.services.live_reconciliation import persist_live_reconciliation, reconcile_brokers
 from app.services.live_shadow import summarize_live_shadow
@@ -333,6 +333,70 @@ async def resolve_unknown_submission(
             user_id=user.id,
             event_type="live.submission_resolution_attempted",
             metadata_json={"client_order_id": client_order_id, "status": result.status},
+        )
+    )
+    await session.commit()
+    await session.refresh(record)
+    return UnresolvedSubmissionResponse(
+        id=str(record.id),
+        client_order_id=record.client_order_id,
+        trading_symbol=record.trading_symbol,
+        transaction_type=record.transaction_type,
+        quantity=record.quantity,
+        status=record.status,
+        resolution_attempts=record.resolution_attempts,
+        resolution_detail=record.resolution_detail,
+        created_at=record.created_at,
+    )
+
+
+class ClearSubmissionRequest(BaseModel):
+    confirmation: str = Field(min_length=3, max_length=40)
+    reason: str = Field(min_length=10, max_length=300)
+
+
+@router.post("/submissions/{client_order_id}/clear", response_model=UnresolvedSubmissionResponse)
+async def clear_needs_review_submission(
+    client_order_id: str,
+    payload: ClearSubmissionRequest,
+    session: DbSession,
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> UnresolvedSubmissionResponse:
+    """Clear a NEEDS_REVIEW submission after an admin verifies it against the broker order book."""
+    record = await session.scalar(
+        select(LiveOrderSubmission).where(LiveOrderSubmission.client_order_id == client_order_id)
+    )
+    if record is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such submission")
+    try:
+        adapter = await live_report_adapter(settings, session, record.broker or None, desk=normalise_desk(record.desk))
+    except BrokerNotSelectedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Broker login failed: {exc}") from exc
+
+    try:
+        result = await clear_submission(
+            adapter,
+            record,
+            confirmation=payload.confirmation,
+            reason=payload.reason,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Could not read order book: {exc}") from exc
+
+    session.add(
+        AuditLog(
+            user_id=user.id,
+            event_type="live.submission_manually_cleared",
+            metadata_json={
+                "client_order_id": client_order_id,
+                "status": result.status,
+                "reason": payload.reason,
+            },
         )
     )
     await session.commit()

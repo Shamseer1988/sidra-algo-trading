@@ -44,7 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.db.models import LiveOrderSubmission, PaperSignal
-from app.services.broker_adapter import BUY, OPEN_STATUSES, SELL, BrokerAdapter
+from app.services.broker_adapter import BUY, OPEN_STATUSES, SELL, STATUS_COMPLETE, BrokerAdapter
 from app.services.desks import ExitProductUnknownError, exit_product, normalise_desk
 from app.services.live_orders import (
     ACCEPTED,
@@ -57,7 +57,7 @@ from app.services.live_orders import (
     send_prepared_order,
 )
 from app.services.price_ticks import TICK, round_to_tick
-from app.services.trade_counter import session_bounds_utc
+from app.services.trade_counter import LIVE_PLACED_STATUSES, session_bounds_utc
 from app.services.trading_calendar import MARKET_TIMEZONE
 from app.services.trading_symbols import instrument_tick_size
 
@@ -104,25 +104,27 @@ def _net_quantity(raw: Any) -> Decimal | None:
         return None
 
 
-async def _held_quantity(adapter: BrokerAdapter, token: str, symbol: str | None) -> Decimal | None:
+async def _held_quantity(
+    adapter: BrokerAdapter, token: str, symbol: str | None, *, product: str | None = None
+) -> Decimal | None:
     """The broker's own net quantity for this position, or None if unreadable.
 
-    Matched on the instrument token, because matching on the symbol did not
-    work and the way it failed was silent. An order is placed against
-    "NSE_EQ|INE397D01024"; the Upstox position book calls the same position
-    "BHARTIARTL". Comparing the two found nothing, and "found nothing" is
-    indistinguishable here from "flat" -- so a real 7-share short was read as an
-    unfilled order and left with no stop behind it.
-
-    None and zero are kept apart on purpose. Zero means flat, which is safe and
-    needs no stop; unreadable means the exposure is unknown, which is the
-    opposite, and collapsing them would turn a reason to escalate into a reason
-    to do nothing.
+    Filters by ``product`` when both the entry and broker row report one so a flat
+    INTRADAY row never masks an open DELIVERY row (or vice versa).
     """
+    matched_any = False
+    total = Decimal("0")
     for record in await adapter.normalised_positions():
-        if record.identifies(token, symbol):
-            return record.net_quantity
-    return Decimal("0")
+        if not record.identifies(token, symbol):
+            continue
+        rec_product = getattr(record, "product", None)
+        if product and rec_product and rec_product != product:
+            continue
+        if record.net_quantity is None:
+            return None
+        matched_any = True
+        total += record.net_quantity
+    return total if matched_any else Decimal("0")
 
 
 async def covering_stops(
@@ -153,7 +155,7 @@ async def covering_stops(
     rows = (
         await session.scalars(
             select(LiveOrderSubmission).where(
-                LiveOrderSubmission.status == ACCEPTED,
+                LiveOrderSubmission.status.in_(LIVE_PLACED_STATUSES),
                 LiveOrderSubmission.created_at >= start,
                 LiveOrderSubmission.created_at < end,
             )
@@ -327,27 +329,41 @@ async def _broker_verdict(adapter: BrokerAdapter, submission: LiveOrderSubmissio
     if not rows:
         return False, ""
     working = any(record.status in OPEN_STATUSES for record in rows)
+    filled = any(record.status == STATUS_COMPLETE or (record.filled_quantity or 0) > 0 for record in rows)
     said = next((record.status_message for record in rows if record.status_message), "")
     state = next((record.status for record in rows if record.status), "")
-    return working, f"{state}: {said}".strip(": ").strip()
+    detail = f"{state}: {said}".strip(": ").strip()
+    if filled and not working:
+        return False, f"FILLED ({detail})" if detail else "FILLED"
+    return working, detail
 
 
-async def _withdraw_unfilled(adapter: BrokerAdapter, submission: LiveOrderSubmission) -> str:
-    """Cancel an entry that produced no position, and say what happened."""
+async def _withdraw_unfilled(adapter: BrokerAdapter, submission: LiveOrderSubmission) -> tuple[bool, str]:
+    """Cancel an entry that showed 0 held during initial poll.
+
+    Returns ``(safely_flat, message)``. Never reports ``safely_flat=True`` if a
+    failed cancel reveals the entry actually filled or remained open.
+    """
     if not [number for number in (submission.broker_order_numbers or []) if number]:
-        return "Nothing filled; there is no position to protect."
+        return True, "Nothing filled; there is no position to protect."
     ok, detail = await _cancel_entry(adapter, submission)
     if ok:
-        return f"Nothing filled. The resting entry was withdrawn ({detail})."
+        return True, f"Nothing filled. The resting entry was withdrawn ({detail})."
 
     working, verdict = await _broker_verdict(adapter, submission)
+    if verdict.startswith("FILLED"):
+        return (
+            False,
+            f"Cancel refused because the entry filled during protection ({verdict}). Check position and stop immediately.",
+        )
     if not working:
         # Not a hanging order. The cancellation failed because there was nothing
         # left to cancel, and the broker's reason is the thing worth saying.
-        return f"Nothing filled. {adapter.name} had already finished with the entry" + (
-            f" — {verdict}." if verdict else ", so there was nothing to withdraw."
+        return True, (
+            f"Nothing filled. {adapter.name} had already finished with the entry"
+            + (f" — {verdict}." if verdict else ", so there was nothing to withdraw.")
         )
-    return (
+    return False, (
         "Nothing filled, and the entry could not be withdrawn: "
         f"{detail}. It is still working at the broker -- cancel it by hand before "
         "it fills with no stop behind it." + (f" The broker says: {verdict}." if verdict else "")
@@ -367,13 +383,18 @@ async def _protect(
     if signal is None:
         return ProtectionOutcome(False, "no_signal", "The signal behind this submission is gone.")
 
+    # Fast-path immediate broker refusals that never received an exchange order id.
+    if getattr(submission, "status", None) in {"REJECTED", "FAILED"} and not (submission.broker_order_numbers or []):
+        return ProtectionOutcome(True, "flat", "Entry was refused before reaching the book; nothing filled.")
+
     # The token is what the order was placed against and what the position book
     # can be joined on; the symbol is what the alert should say.
     token = submission.instrument_token
     symbol = submission.trading_symbol
+    entry_product = getattr(submission, "canonical_product", None)
     net: Decimal | None = Decimal("0")
     for attempt in range(FILL_POLL_ATTEMPTS):
-        net = await _held_quantity(adapter, token, symbol)
+        net = await _held_quantity(adapter, token, symbol, product=entry_product)
         if net is None or net != 0:
             break
         if attempt < FILL_POLL_ATTEMPTS - 1:
@@ -389,12 +410,18 @@ async def _protect(
             "check the position by hand immediately.",
         )
     if net == 0:
-        # An entry that did not fill is not simply a non-event once entries are
-        # priced. A MARKET order that filled nothing is finished, but a LIMIT
-        # rests: left alone it can fill an hour later, at a price nobody
-        # re-checked, with no stop behind it and no risk budget consulted. The
-        # order book is the only thing holding it, so it is withdrawn here.
-        return ProtectionOutcome(True, "flat", await _withdraw_unfilled(adapter, submission))
+        safely_flat, note = await _withdraw_unfilled(adapter, submission)
+        if safely_flat:
+            return ProtectionOutcome(True, "flat", note)
+        # Re-read net once in case the entry filled right as cancel was attempted.
+        late_net = await _held_quantity(adapter, token, symbol, product=entry_product)
+        if late_net is None:
+            return ProtectionOutcome(False, "unreadable", note)
+        if late_net == 0:
+            if "filled during protection" in note.lower():
+                return ProtectionOutcome(False, "late_fill", note)
+            return ProtectionOutcome(True, "flat", note)
+        net = late_net
 
     # A partial fill leaves the rest of the entry resting, and that half was
     # invisible here: the stop below is sized to what filled, the remainder goes
@@ -430,7 +457,7 @@ async def _protect(
                 "resting entry by hand, then protect what is held.",
                 int(abs(net)),
             )
-        after = await _held_quantity(adapter, token, symbol)
+        after = await _held_quantity(adapter, token, symbol, product=entry_product)
         if after is None:
             return ProtectionOutcome(
                 False,

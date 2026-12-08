@@ -460,6 +460,7 @@ def _make_submission_recovery_job(settings: Settings):
     async def _job() -> None:
         from app.db.session import SessionLocal
         from app.services.desks import normalise_desk
+        from app.services.live_approval import expire_stale_approvals
         from app.services.live_execution_gateway import BrokerNotSelectedError, live_report_adapter
         from app.services.live_order_recovery import NEEDS_REVIEW, RESOLVED_PLACED, pending_resolution
         from app.services.live_order_recovery import resolve_submission as resolve
@@ -471,8 +472,12 @@ def _make_submission_recovery_job(settings: Settings):
         escalated: list[str] = []
         resolved: list[str] = []
         async with SessionLocal() as db:
+            expired = await expire_stale_approvals(db) if hasattr(db, "scalars") else 0
             rows = await pending_resolution(db, before=before)
             if not rows:
+                if expired:
+                    await db.commit()
+                    logger.info("scheduler.stale_approvals_expired", count=expired)
                 return
             for record in rows:
                 try:

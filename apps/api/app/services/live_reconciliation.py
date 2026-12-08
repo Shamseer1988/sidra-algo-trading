@@ -171,9 +171,16 @@ def _plausible_range(submissions: list[LiveOrderSubmission], position: BrokerPos
     for submission in submissions:
         if submission.status not in LIVE_PLACED_STATUSES:
             continue
+        broker_status = str(getattr(submission, "broker_status", "") or "").strip().upper()
+        filled_qty = getattr(submission, "filled_quantity", None)
+        if broker_status in {"CANCELLED", "REJECTED"} and (filled_qty is None or int(filled_qty) == 0):
+            continue
         if not position.identifies(submission.instrument_token, submission.trading_symbol):
             continue
-        quantity = Decimal(str(submission.quantity or 0))
+        if broker_status == "CANCELLED" and filled_qty is not None and int(filled_qty) > 0:
+            quantity = Decimal(str(filled_qty))
+        else:
+            quantity = Decimal(str(submission.quantity or 0))
         # Canonical, because transaction_type holds what the broker was asked
         # for: "BUY" at Upstox, "B" at Firstock. Comparing it against BUY
         # matched on one broker and nothing on the other -- and matching
