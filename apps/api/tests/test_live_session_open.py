@@ -104,6 +104,21 @@ def wiring(monkeypatch: pytest.MonkeyPatch):
         state.redis.values[module.SCANNER_CONTROL_KEY] = "RUNNING"
 
     monkeypatch.setattr(module, "_start_scanner", start_scanner)
+
+    # Approval delivery: by default the mode needs no Telegram replies.
+    monkeypatch.setattr(module, "_approval_mode", _async("AUTOMATIC"))
+    state.webhook_calls = []
+    state.delivery = SimpleNamespace(passed=True, detail="Approval mode AUTOMATIC does not wait for Telegram replies.")
+
+    def recorder(kind):
+        async def _check(_settings, mode):
+            state.webhook_calls.append((kind, mode))
+            return state.delivery
+
+        return _check
+
+    monkeypatch.setattr(module.telegram_webhook, "approval_delivery_check", recorder("check"))
+    monkeypatch.setattr(module.telegram_webhook, "ensure_webhook", recorder("ensure"))
     return state
 
 
@@ -411,3 +426,36 @@ async def test_an_unreachable_broker_does_not_kill_the_job(refresh_wiring, monke
     result = await module.refresh_reconciliation(settings(), market())
     assert result.ran is False
     assert result.step == "broker"
+
+
+# --- Approval delivery (9 Dec 2026: Telegram had no webhook for the bot) ---------
+
+
+@pytest.mark.asyncio
+async def test_an_undeliverable_approval_never_arms(wiring) -> None:
+    """Under TELEGRAM_APPROVAL a day whose taps cannot arrive must not be armed."""
+    wiring.delivery = SimpleNamespace(passed=False, detail="Telegram has no webhook for this bot.")
+    result = await module.open_live_session(settings(), calendar())
+    assert result.opened is False
+    assert result.step == "approvals"
+    assert "no webhook" in result.detail
+    assert wiring.armed is None
+    assert module.SCANNER_CONTROL_KEY not in wiring.redis.values
+
+
+@pytest.mark.asyncio
+async def test_the_real_open_repairs_and_the_dry_run_only_looks(wiring) -> None:
+    """The 8:45 AM open may register the webhook; a rehearsal must change nothing outside the app."""
+    await module.open_live_session(settings(), calendar(), dry_run=True)
+    assert [kind for kind, _ in wiring.webhook_calls] == ["check"]
+    wiring.webhook_calls.clear()
+    result = await module.open_live_session(settings(), calendar())
+    assert [kind for kind, _ in wiring.webhook_calls] == ["ensure"]
+    assert result.opened is True
+
+
+@pytest.mark.asyncio
+async def test_the_dry_run_reports_approval_delivery(wiring) -> None:
+    result = await module.open_live_session(settings(), calendar(), dry_run=True)
+    assert result.step == "dry_run"
+    assert "does not wait for Telegram" in result.detail
