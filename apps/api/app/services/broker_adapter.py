@@ -254,6 +254,11 @@ class BrokerPositionRecord:
     product: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def is_intraday(self) -> bool:
+        """``product`` is normalised on the way in (see _normalise_position_product)."""
+        return self.product == INTRADAY
+
     def identifies(self, token: str | None, symbol: str | None) -> bool:
         """Whether this row is the position that order opened.
 

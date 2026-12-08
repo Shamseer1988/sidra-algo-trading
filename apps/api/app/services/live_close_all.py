@@ -119,7 +119,7 @@ async def _close_all(settings: Settings, *, reason: str, source: str) -> CloseAl
             positions = await adapter.normalised_positions()
             book = await adapter.normalised_orders()
 
-            open_intraday = [p for p in positions if p.net_quantity and p.product == INTRADAY]
+            open_intraday = [p for p in positions if p.net_quantity and p.is_intraday]
             outcome = CloseAllOutcome(True, "")
             for position in positions:
                 if position.net_quantity is None:
@@ -128,11 +128,9 @@ async def _close_all(settings: Settings, *, reason: str, source: str) -> CloseAl
                             position.symbol, "NOT_CLOSED", "Net quantity unreadable; close it in the broker app."
                         )
                     )
-                elif position.net_quantity and position.product != INTRADAY:
+                elif position.net_quantity and not position.is_intraday:
                     outcome.lines.append(
-                        CloseAllLine(
-                            position.symbol, "SKIPPED", f"{position.product or 'unknown'} product, not intraday."
-                        )
+                        CloseAllLine(position.symbol, "SKIPPED", "Not an intraday product; left alone.")
                     )
 
             numbers = _orders_to_cancel(book, open_intraday, await _our_client_ids_today(session))
