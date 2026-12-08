@@ -69,8 +69,8 @@ export function AppShell() {
     const raw = window.location.hash.replace(/^#/, "");
     if (raw) {
       const [rawWs, rawTab] = raw.split("/");
-      let wsPart = rawWs;
-      let tabPart = rawTab;
+      let wsPart: string | undefined = rawWs;
+      let tabPart: string | undefined = rawTab;
       // Preserve deep-links from pre-consolidation navigation hashes.
       const legacyWorkspaceMap: Record<string, [string, string?]> = {
         oms: ["orders", "orders"],
