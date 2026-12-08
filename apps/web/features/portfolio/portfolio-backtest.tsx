@@ -134,7 +134,7 @@ export function PortfolioBacktestPanel({ isAdmin, onMessage }: { isAdmin: boolea
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
           <label className="text-sm">
             Rule
-            <select className="field-input mt-1" value={variant} disabled={!isAdmin} onChange={(e) => setVariant(e.target.value)}>
+            <select className="field-input mt-1" data-testid="backtest-rule" value={variant} disabled={!isAdmin} onChange={(e) => setVariant(e.target.value)}>
               {data.variants.map((v) => (
                 <option key={v.id} value={v.id}>
                   {v.id === "V3_SHARPE_MOM20" ? "★ " : ""}
@@ -157,7 +157,7 @@ export function PortfolioBacktestPanel({ isAdmin, onMessage }: { isAdmin: boolea
           </label>
           <label className="text-sm">
             Monthly SIP (₹)
-            <input className="field-input mt-1" type="number" min={0} value={sip} disabled={!isAdmin} onChange={(e) => setSip(Number(e.target.value))} />
+            <input className="field-input mt-1" data-testid="backtest-sip" type="number" min={0} value={sip} disabled={!isAdmin} onChange={(e) => setSip(Number(e.target.value))} />
           </label>
         </div>
         <div className="flex flex-wrap items-center gap-3">
