@@ -467,8 +467,13 @@ def _register_experiment_handlers() -> None:
 
     from app.services import research_study_jobs
 
-    # Pre-registered studies over a finished dataset (Research Lab › Studies › Study runs).
+    # Pre-registered studies over a finished dataset (Research Lab âº Studies âº Study runs).
     HANDLERS[research_study_jobs.STUDY_JOB] = research_study_jobs.study_job
+
+    from app.services import portfolio_backtest
+
+    # Monthly portfolio > Backtest: the 19-year study's simulation over the bhavcopy lake.
+    HANDLERS[portfolio_backtest.BACKTEST_JOB] = portfolio_backtest.backtest_job
 
 
 _register_experiment_handlers()
