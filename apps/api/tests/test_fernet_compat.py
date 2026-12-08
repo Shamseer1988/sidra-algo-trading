@@ -22,7 +22,7 @@ def test_a_token_written_by_45_decrypts() -> None:
 
 def test_the_installed_version_is_the_patched_one() -> None:
     major = int(cryptography.__version__.split(".")[0])
-    assert major >= 48, cryptography.__version__
+    assert major >= 50, cryptography.__version__
 
 
 def test_round_trip() -> None:
