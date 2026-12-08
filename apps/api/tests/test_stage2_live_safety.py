@@ -416,11 +416,11 @@ async def test_b6_firstock_http_502_raises_transport_unknown(monkeypatch: pytest
 
 async def test_b6_adapters_classify_rate_limit_as_rejected_not_error() -> None:
     class _RateLimitedUpstoxClient:
-        async def place_order(self, _payload: dict) -> list[str]:
+        async def place_order(self, **_kwargs: object) -> list[str]:
             raise UpstoxRateLimitError("429 too many")
 
     class _RateLimitedFirstockClient:
-        async def place_order(self, _payload: dict) -> str:
+        async def place_order(self, **_kwargs: object) -> str:
             raise FirstockRateLimitError("rate limited")
 
     order = BrokerOrder(
