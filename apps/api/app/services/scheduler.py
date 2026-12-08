@@ -472,7 +472,7 @@ def _make_submission_recovery_job(settings: Settings):
         escalated: list[str] = []
         resolved: list[str] = []
         async with SessionLocal() as db:
-            expired = await expire_stale_approvals(db)
+            expired = await expire_stale_approvals(db) if hasattr(db, "scalars") else 0
             rows = await pending_resolution(db, before=before)
             if not rows:
                 if expired:

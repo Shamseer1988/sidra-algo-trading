@@ -357,7 +357,7 @@ async def test_b10_adapters_normalise_position_product() -> None:
                 {"exchange": "NSE_EQ", "trading_symbol": "TCS", "instrument_token": "T2", "quantity": 2, "product": "D"},
             ]
 
-    positions = await UpstoxAdapter(_UpstoxPosClient(), None).normalised_positions()  # type: ignore[arg-type]
+    positions = await UpstoxAdapter(_UpstoxPosClient()).normalised_positions()  # type: ignore[arg-type]
     assert [p.product for p in positions] == ["INTRADAY", "DELIVERY"]
 
 
@@ -406,7 +406,7 @@ async def test_b6_firstock_http_502_raises_transport_unknown(monkeypatch: pytest
         async def __aexit__(self, *_args: object) -> None:
             return None
 
-        async def post(self, _url: str, json: dict) -> httpx.Response:  # noqa: ARG002
+        async def post(self, _url: str, json: dict, headers: dict | None = None) -> httpx.Response:  # noqa: ARG002
             return httpx.Response(502, text="Bad Gateway")
 
     monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
@@ -426,12 +426,13 @@ async def test_b6_adapters_classify_rate_limit_as_rejected_not_error() -> None:
     order = BrokerOrder(
         instrument_token="NSE_EQ|INE009A01021",
         side="BUY",
-        order_type="LIMIT",
         quantity=1,
+        order_type="LIMIT",
+        product="INTRADAY",
         price=Decimal("100.00"),
         client_order_id="sidra-rl-1",
     )
-    upstox_res = await UpstoxAdapter(_RateLimitedUpstoxClient(), None).submit(  # type: ignore[arg-type]
+    upstox_res = await UpstoxAdapter(_RateLimitedUpstoxClient()).submit(  # type: ignore[arg-type]
         order, BrokerOrderDescription(resolved=True, exchange="NSE_EQ", symbol="INFY")
     )
     assert upstox_res.status == "REJECTED"
@@ -503,11 +504,11 @@ async def test_b10_announce_automatic_warns_clearly_on_unknown(monkeypatch: pyte
 async def test_h2_projected_exposure_refuses_oversized_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
     @dataclass
     class _FakeControls:
-        max_open_positions: int = 5
-        max_exposure_percent: float = 10.0  # 10% of 100000 = 10000 ceiling
-        capital_base: float = 100000.0
-        leverage_enabled: bool = False
-        leverage_multiplier: float = 1.0
+        maximum_open_positions: int = 5
+        maximum_open_exposure_percent: float = 10.0  # 10% of 100000 = 10000 ceiling
+        account_capital: float = 100000.0
+        intraday_leverage_enabled: bool = False
+        intraday_leverage_multiplier: float = 1.0
 
     class _FakeSession:
         async def scalars(self, _query: object) -> SimpleNamespace:
@@ -569,7 +570,7 @@ async def test_h3_cost_and_liquidity_gates_refuse_when_configured(monkeypatch: p
         100,
         Decimal("50.00"),  # tiny 1R risk makes statutory + slippage >> 5%
     )
-    by_name = {c.name: c for c in checks}
+    by_name = {c.key: c for c in checks}
     assert by_name["cost_to_risk"].passed is False
     assert by_name["orderbook_liquidity"].passed is False
 
@@ -655,6 +656,6 @@ def test_h5_plausible_range_skips_zero_fill_cancelled_orders() -> None:
             canonical_side="BUY",
         ),
     ]
-    gross_long, gross_short = _plausible_range(pos, subs)  # type: ignore[arg-type]
+    gross_long, gross_short = _plausible_range(subs, pos)  # type: ignore[arg-type]
     assert gross_long == Decimal("3")
     assert gross_short == Decimal("0")

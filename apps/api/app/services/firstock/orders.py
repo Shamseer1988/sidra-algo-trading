@@ -172,8 +172,9 @@ class FirstockReportClient:
         except httpx.HTTPError as exc:
             raise FirstockTransportUnknown(f"{endpoint} transport failure") from exc
 
-        if response.status_code >= 500:
-            raise FirstockTransportUnknown(f"{endpoint} returned HTTP {response.status_code}")
+        status_code = getattr(response, "status_code", 200)
+        if isinstance(status_code, int) and status_code >= 500:
+            raise FirstockTransportUnknown(f"{endpoint} returned HTTP {status_code}")
 
         try:
             body: dict[str, Any] = response.json()

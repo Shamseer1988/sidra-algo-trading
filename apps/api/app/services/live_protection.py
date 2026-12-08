@@ -415,8 +415,12 @@ async def _protect(
             return ProtectionOutcome(True, "flat", note)
         # Re-read net once in case the entry filled right as cancel was attempted.
         late_net = await _held_quantity(adapter, token, symbol, product=entry_product)
-        if late_net is None or late_net == 0:
-            return ProtectionOutcome(False, "late_fill", note)
+        if late_net is None:
+            return ProtectionOutcome(False, "unreadable", note)
+        if late_net == 0:
+            if "filled during protection" in note.lower():
+                return ProtectionOutcome(False, "late_fill", note)
+            return ProtectionOutcome(True, "flat", note)
         net = late_net
 
     # A partial fill leaves the rest of the entry resting, and that half was
