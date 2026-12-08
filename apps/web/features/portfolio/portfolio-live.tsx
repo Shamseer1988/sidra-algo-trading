@@ -4,6 +4,7 @@ import { AlertTriangle, Check, ClipboardCopy, Download, LogIn, Upload, X } from 
 import { useCallback, useEffect, useState } from "react";
 
 import { ExecutionStepper } from "./portfolio-pro";
+import { SaveHint } from "./save-hint";
 import { api, type NseCalendar, type PortfolioLive, type PortfolioLivePlan, type PortfolioLiveSettings, type PortfolioVariantInfo } from "../../components/api";
 
 /**
@@ -742,9 +743,12 @@ function LiveSettings({
           onChange={(event) => setReason(event.target.value)}
         />
       </label>
-      <button className="primary-button" disabled={!isAdmin || saving || reason.trim().length < 10} onClick={() => void save()}>
-        Save
-      </button>
+      <div className="flex flex-wrap items-center gap-3">
+        <button className="primary-button" disabled={!isAdmin || saving || reason.trim().length < 10} onClick={() => void save()}>
+          Save
+        </button>
+        <SaveHint isAdmin={isAdmin} reason={reason} />
+      </div>
     </div>
   );
 }

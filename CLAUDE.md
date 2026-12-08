@@ -31,7 +31,7 @@ Postgres and Redis, and every host is built from the same commit:
 
 - **VM 161** has run the scanner and swing worker since 7 Dec 2026.
 - **VM 160** has run research since 28 Nov 2026.
-- **On the NAS** the three workers sit behind compose profiles (`nas-workers`, `nas-research`) and stay stopped. A plain `docker compose up -d` there starts none of them.
+- **On the NAS** `scanner-worker` and `swing-worker` are not defined at all (removed 8 Dec 2026, along with their stopped containers and images). `research-worker` sits behind the `nas-research` profile and stays stopped. A plain `docker compose up -d` there starts no worker.
 - **Never start `scanner-worker` or `swing-worker` on the NAS while VM 161 runs.** Two scanners on one account act twice on every signal.
 - **Never run a sweep or backfill on the NAS.**
 - `caddy` (LAN TLS) comes from `docker-compose.lan-https.yml` via `COMPOSE_FILE`.
@@ -117,11 +117,10 @@ is where it goes, because that `.env` holds nothing else.
 - It exits 1 on any mismatch. `--remote-workers none` checks every worker
   on the NAS instead.
 
-`--no-deps` and the profiles keep a NAS rebuild from starting workers there.
-Do not add `scanner-worker` or `swing-worker` to the NAS command.
-`scripts/rotate-secrets.sh` still names them by default (`ROTATE_SERVICES`),
-so set `ROTATE_SERVICES="api web"` when you run it, and restart the VM 161
-workers there after a password changes.
+The NAS compose file no longer defines the scanner or swing worker, so no NAS
+command can start one. `scripts/rotate-secrets.sh` recreates `api web` only.
+After a Postgres password rotation, update `DATABASE_URL` in
+`/opt/sidra-compute/compute.env` on VM 161 and restart both workers there.
 
 Single quotes on the NAS `ssh` line, so `$(git rev-parse HEAD)` runs on the NAS.
 

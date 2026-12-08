@@ -3,6 +3,7 @@
 import { Check, FileDown, Layers, RefreshCw, Save } from "lucide-react";
 import { type MouseEvent, useCallback, useEffect, useMemo, useState } from "react";
 
+import { SaveHint } from "./save-hint";
 import {
   api,
   type PortfolioAnalytics,
@@ -556,9 +557,12 @@ export function SleevePlanner({ isAdmin, onMessage }: { isAdmin: boolean; onMess
           Reason for the change
           <input className="field-input mt-1" value={reason} disabled={!isAdmin} onChange={(event) => setReason(event.target.value)} />
         </label>
-        <button className="primary-button" disabled={!isAdmin || saving || total !== 100 || reason.trim().length < 10} onClick={() => void save()}>
-          <Save className="h-4 w-4" />Save sleeve plan
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button className="primary-button" disabled={!isAdmin || saving || total !== 100 || reason.trim().length < 10} onClick={() => void save()}>
+            <Save className="h-4 w-4" />Save sleeve plan
+          </button>
+          <SaveHint isAdmin={isAdmin} reason={reason} extra={total !== 100 ? `Weights add up to ${total}%; they must total 100%.` : null} />
+        </div>
       </div>
       <div className="panel rounded-md p-4">
         <p className="eyebrow">Blended targets{plan.as_of ? ` from the close of ${plan.as_of}` : ""} (saved plan)</p>
