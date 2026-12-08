@@ -27,12 +27,12 @@ paper-only and revalidates through the paper risk engine. Sharing them would
 mean a change made for paper approvals could alter what reaches a broker.
 """
 
+import logging
+import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-import logging
-import uuid
 
 from redis.asyncio import Redis
 from sqlalchemy import select

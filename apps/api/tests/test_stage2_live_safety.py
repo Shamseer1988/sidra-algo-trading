@@ -11,7 +11,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from app.api.routes.telegram import UNPROTECTED_KIND, _REPLY_HEADINGS
+from app.api.routes.telegram import _REPLY_HEADINGS, UNPROTECTED_KIND
 from app.core.config import Settings
 from app.services import live_entry_bridge, live_exit_manager, live_protection, live_risk
 from app.services.broker_adapter import (
@@ -26,6 +26,8 @@ from app.services.firstock.orders import (
     FirstockOrdersClient,
     FirstockRateLimitError,
     FirstockTransportUnknown,
+)
+from app.services.firstock.orders import (
     shared_rate_limiter as firstock_shared_rate_limiter,
 )
 from app.services.live_exit_manager import ExitRules, ExitSweepOutcome, PositionExit
@@ -43,6 +45,8 @@ from app.services.upstox_orders import (
     UpstoxOrdersClient,
     UpstoxRateLimitError,
     UpstoxTransportUnknown,
+)
+from app.services.upstox_orders import (
     shared_rate_limiter as upstox_shared_rate_limiter,
 )
 from app.services.upstox_portfolio_streamer import (
