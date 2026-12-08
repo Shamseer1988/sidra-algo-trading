@@ -81,10 +81,20 @@ class ZerodhaNriCosts(CostModel):
         return value * self.stt_rate + self._fees(value) * (1 + self.gst_rate) + self.dp_charge_per_sale
 
 
+@dataclass(frozen=True)
+class ZerodhaResidentCosts(CostModel):
+    """Zerodha resident delivery: zero brokerage, DP charge ₹13.50 + GST per scrip per sale day."""
+
+    brokerage_per_order: Decimal = Decimal("0")
+    dp_charge_per_sale: Decimal = Decimal("15.93")
+
+
 async def desk_costs(session: AsyncSession, cfg) -> CostModel:  # noqa: ANN001 - PortfolioLiveSettings
     from app.services.charges import swing_cost_model
 
-    return ZerodhaNriCosts() if cfg.broker == ZERODHA else await swing_cost_model(session)
+    if cfg.broker == ZERODHA:
+        return ZerodhaNriCosts() if cfg.tax_regime == NRI_TDS else ZerodhaResidentCosts()
+    return await swing_cost_model(session)
 
 
 # ---------------------------------------------------------------- reading trades (pure)
@@ -364,6 +374,19 @@ def book_confirmed(book_value: dict, plan: dict, costs: CostModel, today: date, 
         )
         book_value["cash"] = str((Decimal(book_value["cash"]) - tds).quantize(PAISA))
         booked["tds"] = str(tds)
+    elif short or long:
+        # Residents pay at filing, not at source: keep the FY STCG/LTCG ledger, deduct nothing.
+        _tax(book_value)["entries"].append(
+            {
+                "date": today.isoformat(),
+                "plan_id": plan["id"],
+                "short_gain": str(short),
+                "long_gain": str(long),
+                "estimated": "0",
+                "actual": None,
+                "regime": RESIDENT,
+            }
+        )
     booked["cash_change"] = str((Decimal(book_value["cash"]) - cash_before).quantize(PAISA))
     return booked
 
@@ -656,6 +679,10 @@ async def manual_tick(settings, calendar, now: datetime) -> str:  # noqa: ANN001
         cfg = await pl.live_settings(session)
         plan = await pl.current_plan(session)
         if plan is not None and plan["status"] == OPEN:
+            if cfg.broker != ZERODHA:
+                # Manual mode on the routed broker: Zerodha's API is not the account's
+                # tradebook, so fills come from an uploaded CSV or are entered by hand.
+                return "open"
             if (
                 plan["created_on"] == today.isoformat()
                 and clock >= AUTO_READ_AT
@@ -715,7 +742,7 @@ async def remind(settings, calendar, now: datetime | None = None) -> str:  # noq
         cfg = await pl.live_settings(session)
         book_value = await pl.book(session)
         plan = await pl.current_plan(session)
-    if not cfg.enabled or cfg.mode != MANUAL:
+    if not cfg.enabled or cfg.mode not in (MANUAL, APPROVE_AND_SEND):
         return "disabled"
     day = local.date() + timedelta(days=1)
     for _ in range(10):
@@ -732,12 +759,18 @@ async def remind(settings, calendar, now: datetime | None = None) -> str:  # noq
         if plan and plan["status"] == OPEN
         else ""
     )
-    await _send(
-        settings,
-        f"\U0001f5d3 <b>SIP PLAN {day.strftime('%a %d %b')}, 9:00 AM</b>\n\n"
-        "Log in to Zerodha in the app before 9:00 AM (Portfolio > Live), so the plan can check your holdings."
-        + open_note,
-    )
+    if cfg.mode == MANUAL and cfg.broker == ZERODHA:
+        action = "Log in to Zerodha in the app before 9:00 AM (Portfolio > Live), so the plan can check your holdings."
+    elif cfg.mode == MANUAL:
+        action = "The plan is made at 9:00 AM. Place the orders yourself, then upload the tradebook CSV to book them."
+    else:
+        action = (
+            "The plan is made at 9:00 AM and waits for your Approve. Check the broker login, "
+            "funds for the month's SIP and the DDPI/eDIS authorisation for sells before then."
+        )
+    if cfg.mode == APPROVE_AND_SEND and plan and plan["status"] in (*pl.ACTIVE, pl.CLOSING):
+        open_note = f"\n⚠️ An earlier plan is still {plan['status']}."
+    await _send(settings, f"\U0001f5d3 <b>SIP PLAN {day.strftime('%a %d %b')}, 9:00 AM</b>\n\n{action}" + open_note)
     return "reminded"
 
 

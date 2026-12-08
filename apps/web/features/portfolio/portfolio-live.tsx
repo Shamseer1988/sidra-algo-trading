@@ -3,7 +3,7 @@
 import { AlertTriangle, Check, ClipboardCopy, Download, LogIn, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-import { api, type PortfolioLive, type PortfolioLivePlan, type PortfolioLiveSettings } from "../../components/api";
+import { api, type NseCalendar, type PortfolioLive, type PortfolioLivePlan, type PortfolioLiveSettings, type PortfolioVariantInfo } from "../../components/api";
 
 /**
  * The portfolio desk with real money.
@@ -227,7 +227,99 @@ export function PortfolioLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; o
 
       {data.book ? <BookPanel data={data} isAdmin={isAdmin} busy={busy} act={act} /> : null}
 
-      <LiveSettings value={data.settings} isAdmin={isAdmin} onSaved={() => void load()} onMessage={onMessage} />
+      <LiveSettings value={data.settings} variants={data.variants ?? []} isAdmin={isAdmin} onSaved={() => void load()} onMessage={onMessage} />
+
+      <NseCalendarPanel isAdmin={isAdmin} onMessage={onMessage} />
+    </div>
+  );
+}
+
+function NseCalendarPanel({ isAdmin, onMessage }: { isAdmin: boolean; onMessage: (m: string) => void }) {
+  const [cal, setCal] = useState<NseCalendar | null>(null);
+  const [year, setYear] = useState(String(new Date().getFullYear() + 1));
+  const [text, setText] = useState("");
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  const load = useCallback(async () => {
+    try {
+      const value = await api.nseCalendar();
+      setCal(value);
+      setText(value.overrides.holidays.map((h) => `${h.date}, ${h.label}`).join("\n"));
+    } catch (error) {
+      onMessage(error instanceof Error ? error.message : "Could not load the NSE calendar");
+    }
+  }, [onMessage]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  if (!cal) return null;
+  const next = String(new Date().getFullYear() + 1);
+  const parsed = text
+    .split("\n")
+    .map((row) => row.trim())
+    .filter(Boolean)
+    .map((row) => {
+      const [day, ...rest] = row.split(",");
+      return { day: day.trim(), label: rest.join(",").trim() || "NSE trading holiday" };
+    });
+  const valid = parsed.every((h) => /^\d{4}-\d{2}-\d{2}$/.test(h.day));
+
+  const hasYearHoliday = !(Number(year) > 2026) || parsed.some((h) => h.day.startsWith(`${year}-`));
+
+  async function save() {
+    if (!cal) return;
+    setSaving(true);
+    try {
+      const years = Array.from(new Set([...cal.overrides.confirmed_years, Number(year)]));
+      await api.saveNseCalendar({ confirmed_years: years, holidays: parsed, reason });
+      setReason("");
+      onMessage(`NSE calendar ${year} confirmed.`);
+      await load();
+    } catch (error) {
+      onMessage(error instanceof Error ? error.message : "Could not save the calendar");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="panel space-y-3 rounded-md p-4" data-testid="nse-calendar">
+      <h3 className="text-base font-semibold">NSE trading calendar</h3>
+      <p className="text-sm">
+        {next}:{" "}
+        {cal.usable[next] ? (
+          <span className="text-emerald-400">confirmed, plans will be made.</span>
+        ) : (
+          <span className="text-amber-300">
+            not confirmed. No plan is made in {next} until NSE&apos;s official holiday circular is entered here.
+          </span>
+        )}
+      </p>
+      {isAdmin ? (
+        <>
+          <label className="block text-sm">
+            Holidays from the official NSE circular, one per line: <code>YYYY-MM-DD, Name</code>
+            <textarea className="field-input mt-1 h-32 font-mono text-xs" value={text} onChange={(event) => setText(event.target.value)} />
+          </label>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <input className="field-input sm:w-28" type="number" value={year} onChange={(event) => setYear(event.target.value)} aria-label="Year to confirm" />
+            <input
+              className="field-input flex-1"
+              placeholder="Reason (at least 10 characters, e.g. NSE circular ref.)"
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              aria-label="Reason"
+            />
+            <button className="primary-button" disabled={saving || !valid || !hasYearHoliday || reason.trim().length < 10} onClick={() => void save()}>
+              Confirm year
+            </button>
+          </div>
+          {!valid ? <p className="text-xs text-rose-300">Every line must start with a date as YYYY-MM-DD.</p> : null}
+          {valid && !hasYearHoliday ? (
+            <p className="text-xs text-amber-300">Add at least one official NSE holiday date for {year} before confirming.</p>
+          ) : null}
+        </>
+      ) : null}
     </div>
   );
 }
@@ -466,17 +558,43 @@ function BookPanel({ data, isAdmin, busy, act }: { data: PortfolioLive; isAdmin:
           ) : null}
         </div>
       ) : null}
+      {isAdmin ? <CashAdjust today={data.today} busy={busy} act={act} /> : null}
     </div>
+  );
+}
+
+function CashAdjust({ today, busy, act }: { today: string; busy: boolean; act: Act }) {
+  const [day, setDay] = useState(today);
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  return (
+    <details className="border-t border-slate-800 pt-3 text-xs text-slate-300">
+      <summary className="cursor-pointer">Cash adjustment (deposit +, withdrawal −, or match broker cash)</summary>
+      <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
+        <input className="field-input sm:w-40" type="date" value={day} onChange={(event) => setDay(event.target.value)} aria-label="Cash date" />
+        <input className="field-input sm:w-32" inputMode="decimal" placeholder="₹ (+/−)" value={amount} onChange={(event) => setAmount(event.target.value)} aria-label="Cash amount" />
+        <input className="field-input flex-1" placeholder="Note (at least 10 characters)" value={note} onChange={(event) => setNote(event.target.value)} aria-label="Cash note" />
+        <button
+          className="secondary-button"
+          disabled={busy || !Number(amount) || note.trim().length < 10}
+          onClick={() => void act(() => api.portfolioLiveCash(day, Number(amount), note.trim()), "Cash adjustment recorded.")}
+        >
+          Record cash
+        </button>
+      </div>
+    </details>
   );
 }
 
 function LiveSettings({
   value,
+  variants,
   isAdmin,
   onSaved,
   onMessage,
 }: {
   value: PortfolioLiveSettings;
+  variants: PortfolioVariantInfo[];
   isAdmin: boolean;
   onSaved: () => void;
   onMessage: (m: string) => void;
@@ -551,8 +669,20 @@ function LiveSettings({
             disabled={!isAdmin}
             onChange={(event) => setDraft({ ...draft, variant: event.target.value })}
           >
-            <option value="V1_MOM20">V1 Momentum 20 (validated)</option>
-            <option value="V2_MOMLV20">V2 Momentum + Low volatility 20</option>
+            {(variants.length
+              ? variants
+              : [
+                  { id: "V3_SHARPE_MOM20", name: "Risk-Adjusted Momentum 20 (Sector Cap 4)" },
+                  { id: "V2_MOMLV20", name: "Momentum + Low volatility 20" },
+                  { id: "V4_COMPACT_MOMLV12", name: "Compact Risk-Adjusted Mom + Low-Vol 12" },
+                  { id: "V1_MOM20", name: "Momentum 20" },
+                ]
+            ).map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.id === "V3_SHARPE_MOM20" ? "★ " : ""}
+                {v.name} ({v.id.split("_")[0]})
+              </option>
+            ))}
           </select>
         </label>
         <label className="text-sm">
@@ -601,7 +731,13 @@ function LiveSettings({
       </div>
       <label className="block text-sm">
         Reason for the change
-        <input className="field-input mt-1" value={reason} disabled={!isAdmin} onChange={(event) => setReason(event.target.value)} />
+        <input
+          className="field-input mt-1"
+          placeholder="Why this change (at least 10 characters)"
+          value={reason}
+          disabled={!isAdmin}
+          onChange={(event) => setReason(event.target.value)}
+        />
       </label>
       <button className="primary-button" disabled={!isAdmin || saving || reason.trim().length < 10} onClick={() => void save()}>
         Save

@@ -328,12 +328,22 @@ class MarketCalculationPersistenceService:
         on_snapshot: Callable[[CompletedCandle, dict], Awaitable[None]] | None = None,
         benchmark_token: str | None = None,
         data_quality: MarketDataQualityService | None = None,
+        calendar: TradingCalendar | None = None,
     ) -> None:
         self._settings = settings
         self._redis = redis
         self._on_snapshot = on_snapshot
         self._benchmark_token = benchmark_token or settings.nifty_benchmark_token
         self._data_quality = data_quality
+        self._calendar = (
+            calendar
+            if calendar is not None
+            else (
+                TradingCalendar.from_settings(settings)
+                if hasattr(settings, "calendar_confirmed_years")
+                else DEFAULT_TRADING_CALENDAR
+            )
+        )
         # {(instrument_token, session_date): {"HH:MM": average_volume}} - one query per instrument/session.
         self._tod_baseline: dict[tuple[str, date], dict[str, float]] = {}
         # {(instrument_token, session_date): list[CompletedCandle]} - daily candles are constant all session.
@@ -346,6 +356,7 @@ class MarketCalculationPersistenceService:
             volume_lookback=getattr(settings, "volume_lookback_candles", 20),
             atr_period=getattr(settings, "atr_period", 14),
             benchmark_token=self._benchmark_token,
+            calendar=self._calendar,
         )
         self._last_telemetry_publish: float = 0.0
 

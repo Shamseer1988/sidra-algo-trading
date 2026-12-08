@@ -119,9 +119,15 @@ async def inspect_live_readiness(session: AsyncSession, settings: Settings) -> L
     # Read here rather than taken as an argument: the readiness report is what an
     # operator reads to find out what is still missing, and "nobody has chosen a
     # broker" is one of the things that can be missing.
-    from app.services.live_execution_gateway import selected_live_broker
+    from app.services.live_execution_gateway import brokers_in_use, selected_live_broker
 
     live_broker = await selected_live_broker(session)
+    # Either desk counts: the monthly portfolio desk may route to a broker while
+    # the intraday desk sends nothing (live_broker NONE).
+    in_use = await brokers_in_use(session)
+    if live_broker not in SUPPORTED_BROKERS and in_use:
+        live_broker = " and ".join(in_use)
+    broker_ok = bool(in_use) or live_broker in SUPPORTED_BROKERS
     gates = [
         LiveGate(
             "runtime_mode",
@@ -152,9 +158,9 @@ async def inspect_live_readiness(session: AsyncSession, settings: Settings) -> L
         LiveGate(
             "broker_selected",
             "Live broker selected",
-            live_broker in SUPPORTED_BROKERS,
+            broker_ok,
             f"Live orders would be sent to {live_broker}."
-            if live_broker in SUPPORTED_BROKERS
+            if broker_ok
             else "No live broker is selected. Choose one in admin settings; NONE sends nothing.",
         ),
         LiveGate(

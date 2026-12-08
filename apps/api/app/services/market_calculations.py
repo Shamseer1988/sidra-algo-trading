@@ -49,7 +49,12 @@ def _decimal(value: Decimal) -> float:
     return float(value.quantize(Decimal("0.0001")))
 
 
-def session_candles(candles: list[CompletedCandle], session: date | None = None) -> list[CompletedCandle]:
+def session_candles(
+    candles: list[CompletedCandle],
+    session: date | None = None,
+    *,
+    calendar: TradingCalendar | None = None,
+) -> list[CompletedCandle]:
     """Return one ordered India-market session; incomplete candles cannot enter."""
     if not candles:
         return []
@@ -59,7 +64,7 @@ def session_candles(candles: list[CompletedCandle], session: date | None = None)
             candle
             for candle in candles
             if candle.session_date == resolved_session
-            and is_regular_market_timestamp(candle.opened_at)
+            and is_regular_market_timestamp(candle.opened_at, calendar)
             and candle.closed_at.astimezone(MARKET_TIMEZONE).time() <= MARKET_CLOSE
         ),
         key=lambda candle: candle.opened_at,

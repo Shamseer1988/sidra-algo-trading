@@ -206,6 +206,17 @@ async def process(settings, now: datetime, *, new_entries: bool = True) -> list[
 
 
 async def portfolio_enabled() -> bool:
+    """The paper desk or the live desk needs the daily candles."""
+    from app.services.portfolio_live import live_settings
+    from app.services.portfolio_runner import portfolio_settings
+
+    async with SessionLocal() as session:
+        if (await portfolio_settings(session)).enabled:
+            return True
+        return (await live_settings(session)).enabled
+
+
+async def paper_portfolio_enabled() -> bool:
     from app.services.portfolio_runner import portfolio_settings
 
     async with SessionLocal() as session:
@@ -318,7 +329,7 @@ async def run() -> None:
                     logger.warning("swing.waiting_for_candles", **waiting)
                     # The day exists at the broker: look again next time round, not in an hour.
                     last_fetch = None
-                if portfolio_active:
+                if portfolio_active and await paper_portfolio_enabled():
                     try:
                         outcome = await run_portfolio(settings, now)
                         if outcome.get("waiting"):

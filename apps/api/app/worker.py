@@ -28,7 +28,7 @@ from app.services.indicator_settings import load as load_indicators
 from app.services.infra_telemetry import publish_host_snapshot
 from app.services.paper_execution import PaperOrderManager
 from app.services.scanner_orchestration import PaperScannerOrchestrator
-from app.services.trading_calendar import MARKET_TIMEZONE, TradingCalendar
+from app.services.trading_calendar import MARKET_TIMEZONE, TradingCalendar, load_trading_calendar
 from app.services.universe import ranking_is_on as universe_ranking_is_on
 from app.services.universe import refresh_time as universe_refresh_time
 from app.services.universe import refresh_universe
@@ -160,6 +160,10 @@ async def run() -> None:
                 if indicators is None or indicators_session != session_today:
                     async with SessionLocal() as db:
                         resolved = await load_indicators(db, base_settings)
+                        try:
+                            calendar = await load_trading_calendar(db, base_settings)
+                        except Exception:  # noqa: BLE001
+                            calendar = TradingCalendar.from_settings(base_settings)
                     if indicators is not None and resolved != indicators:
                         # Saved during the previous session and taking effect
                         # now. Logged rather than silent: an operator comparing
@@ -283,6 +287,7 @@ async def run() -> None:
                         scanner.on_completed_candle,
                         benchmark,
                         data_quality=data_quality,
+                        calendar=calendar,
                     )
                     aggregation = CandleAggregationService(
                         settings.candle_timeframe_seconds,
