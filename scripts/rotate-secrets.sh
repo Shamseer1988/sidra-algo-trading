@@ -12,7 +12,9 @@
 #      (ALTER ROLE over stdin, never on a command line), proves it over the
 #      network path the app uses (scram), then writes it into .env;
 #   4. jwt: writes a new JWT_SECRET into .env (everyone is logged out once);
-#   5. recreates api scanner-worker swing-worker web (no rebuild) and waits
+#   5. recreates api web (no rebuild; the scanner and swing workers run on
+#      VM 161 and read the password from /opt/sidra-compute/compute.env there,
+#      so update and restart them on the VM after a postgres rotation) and waits
 #      for the api to be healthy; if it is not, puts the old password and the
 #      old .env back and recreates again;
 #   6. runs verify-deployment.sh, appends one line to the deploy log, drops
@@ -32,7 +34,7 @@ esac
 
 cd "$(dirname "$0")/.."
 DC="${DOCKER:-/usr/local/bin/docker}"
-SERVICES="${ROTATE_SERVICES:-api scanner-worker swing-worker web}"
+SERVICES="${ROTATE_SERVICES:-api web}"
 LOCKDIR="${SIDRA_DEPLOY_DIR:-$HOME/sidra-deploy}"
 STAMP="$(TZ=Asia/Kolkata date +%Y%m%d-%H%M%S)"
 SESSION="rotate-secrets"

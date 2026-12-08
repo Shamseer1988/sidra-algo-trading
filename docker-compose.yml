@@ -68,72 +68,11 @@ services:
       start_period: 20s
     networks: [internal, edge]
 
-  scanner-worker:
-    # Runs on Proxmox VM 161 (sidra-compute, /opt/sidra-compute) since 7 Dec
-    # 2026, with its own compose file. Behind a profile here so a plain
-    # `docker compose up -d` on the NAS never starts a second scanner acting on
-    # the same account. To run it on the NAS again (stop the VM one first):
-    #   docker compose --profile nas-workers up -d scanner-worker
-    profiles: [nas-workers]
-    build:
-      context: .
-      dockerfile: infra/docker/api.Dockerfile
-      args:
-        SIDRA_BUILD_COMMIT: ${SIDRA_BUILD_COMMIT:-unknown}
-    restart: unless-stopped
-    init: true
-    stop_grace_period: 30s
-    command: ["python", "-m", "app.worker"]
-    env_file: .env
-    depends_on:
-      postgres: { condition: service_healthy }
-      redis: { condition: service_healthy }
-    volumes:
-      - app_logs:/app/logs
-    security_opt: [no-new-privileges:true]
-    cap_drop: [ALL]
-    pids_limit: 256
-    mem_limit: 768m
-    networks: [internal, edge]
+  # scanner-worker and swing-worker run on Proxmox VM 161 (sidra-compute,
+  # /opt/sidra-compute, its own compose.yml) since 7 Dec 2026, against this
+  # Postgres and Redis. They are deliberately not defined here: a second
+  # scanner on the NAS would act on every signal twice. Removed 8 Dec 2026.
 
-  # The swing desk's paper worker. Its own service so nothing it does can slow
-  # or stop the intraday scanner. Idle while the swing desk is switched off
-  # (the default) and while the market is open. Paper only: it builds no order.
-  swing-worker:
-    # Runs on Proxmox VM 161 (sidra-compute, /opt/sidra-compute) since 7 Dec
-    # 2026, with its own compose file. Behind a profile here so a plain
-    # `docker compose up -d` on the NAS never starts a second swing desk acting on
-    # the same account. To run it on the NAS again (stop the VM one first):
-    #   docker compose --profile nas-workers up -d swing-worker
-    profiles: [nas-workers]
-    build:
-      context: .
-      dockerfile: infra/docker/api.Dockerfile
-      args:
-        SIDRA_BUILD_COMMIT: ${SIDRA_BUILD_COMMIT:-unknown}
-    restart: unless-stopped
-    init: true
-    stop_grace_period: 30s
-    command: ["python", "-m", "app.swing_worker"]
-    env_file: .env
-    depends_on:
-      postgres: { condition: service_healthy }
-      redis: { condition: service_healthy }
-    volumes:
-      - app_logs:/app/logs
-    security_opt: [no-new-privileges:true]
-    cap_drop: [ALL]
-    pids_limit: 128
-    mem_limit: 512m
-    networks: [internal, edge]
-
-  # Research Lab: runs backtests and sweeps, which used to run inside the api
-  # process beside the live exit sweep. Its own container so research can never
-  # take the CPU or memory the trading services need, with hard limits on both.
-  # It cannot trade: every broker and Telegram credential is blanked below, which
-  # also leaves it unable to decrypt the stored Upstox token, and the worker
-  # refuses to start if any of them is set. It runs heavy work only outside
-  # 9:00 AM - 3:40 PM IST on trading days.
   research-worker:
     # Research runs on the research VM (Z2, 192.168.150.60) from 28 Nov 2026,
     # with its own compose file, reaching this Postgres and Redis through a

@@ -4414,7 +4414,9 @@ test.describe("Stage 3C flagship dashboard & Monthly portfolio pro", () => {
     await expect(planner.getByTestId("sleeve-total")).toHaveText("Total 100%");
     const save = planner.getByRole("button", { name: "Save sleeve plan" });
     await expect(save).toBeDisabled();
+    await expect(planner.getByTestId("save-hint")).toContainText("Type a reason for the change to enable Save (10 more characters)");
     await planner.getByLabel("Reason for the change").fill("Plan the 60/40 split for review");
+    await expect(planner.getByTestId("save-hint")).toHaveCount(0);
     await save.click();
     await expect.poll(() => puts.length).toBe(1);
     expect(puts[0]).toEqual({
