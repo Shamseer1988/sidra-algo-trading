@@ -65,7 +65,7 @@ CANONICAL_BHAVCOPY_FACTORS: tuple[tuple[Decimal, str], ...] = (
     (Decimal("1.25"), "BONUS"),
     (Decimal("1.2"), "BONUS"),
 )
-BHAVCOPY_FACTOR_TOLERANCE = Decimal("0.04")
+BHAVCOPY_FACTOR_TOLERANCE = Decimal("0.025")
 BHAVCOPY_PREVCLOSE_DIFF_MIN = 0.005
 BHAVCOPY_MIN_EVENT_FACTOR = Decimal("1.20")
 
