@@ -4,11 +4,12 @@ import { useCallback, useEffect, useState } from "react";
 
 import { api, type BrokerControls, type TelegramStatus, type UserSession } from "../../components/api";
 import { AlertsPanel } from "../controls/control-panel";
-import type { WorkspaceId } from "../../lib/navigation";
+import { settingsLocation, settingsSections, type WorkspaceId } from "../../lib/navigation";
 import { formatIstTimestamp } from "../../lib/formatting";
 import type { DeskState } from "../../lib/desks";
 import { ChargesForm } from "./charges-form";
 import { ConnectionsForm } from "./connections-form";
+import { DataHub, RevisionsPanel } from "./data-hub";
 import { SwingSettingsForm } from "./swing-settings-form";
 import { GeneralSettingsForm, TradingControlsForm } from "./trading-controls-form";
 import { SetupChecklist, UsersPanel } from "./users-panel";
@@ -27,46 +28,74 @@ import { SetupChecklist, UsersPanel } from "./users-panel";
 /** What each tab is, in one line, so the page is never a heading-less form. */
 const TAB_COPY: Record<string, { title: string; copy: string }> = {
   general: {
-    title: "General",
+    title: "Desks & Trading",
     copy: "What both desks share: which desks trade, where live orders go, and a short read of each desk's own settings.",
   },
   intraday: {
-    title: "Intraday trading",
+    title: "Desks & Trading › Intraday",
     copy: "Capital, risk, daily limits, the trading window, order entry, signals and indicator periods. Hover the (i) beside any setting for what it does and when a change applies.",
   },
   swing: {
-    title: "Swing trading",
-    copy: "The swing desk's paper capital and limits. Paper only: nothing here sends an order.",
+    title: "Desks & Trading › Swing",
+    copy: "The swing desk's capital and limits.",
   },
   connections: {
-    title: "Connections",
-    copy: "Your broker account and Telegram bot. Secrets are stored encrypted and never shown again once saved; leaving a box empty keeps what is there.",
+    title: "Brokers & Data Hub › Connections",
+    copy: "Your broker accounts and Telegram bot. Secrets are stored encrypted and never shown again once saved; leaving a box empty keeps what is there.",
+  },
+  data: {
+    title: "Brokers & Data Hub › Market data feed",
+    copy: "Which connector supplies completed candles to the scanner.",
+  },
+  hub: {
+    title: "Brokers & Data Hub › Data Hub",
+    copy: "Every data set the desks and the research lab read: candle coverage and backfills, corporate actions, NSE results, the NSE holiday calendar and the Parquet lake.",
   },
   charges: {
-    title: "Charges",
+    title: "Charges & Rate Cards",
     copy: "What a trade costs: brokerage, taxes and fees, one rate card per desk. Paper fills, backtests and reports charge these figures; orders and live limits never read them. Check them against a contract note.",
   },
   alerts: {
-    title: "Alerts",
+    title: "Notifications & Approvals",
     copy: "Where this system tells you what it did. Alerts are outbound only; the inbound controls are what let you answer an approval request from your phone.",
   },
-  data: {
-    title: "Market data",
-    copy: "Which connector supplies completed candles to the scanner. Credentials and connection health live in the broker consoles under Admin.",
-  },
   security: {
-    title: "Sessions",
+    title: "Account, Access & Backups › My sessions",
     copy: "Every signed-in browser, and the ability to end any of them.",
   },
   users: {
-    title: "Users",
+    title: "Account, Access & Backups › Users",
     copy: "Who can open this app and what each person may do. Every change is recorded in the audit log.",
   },
+  revisions: {
+    title: "Account, Access & Backups › Backups & revisions",
+    copy: "Every saved change to the trading settings, and a JSON export of the current values to keep alongside the database backup.",
+  },
   setup: {
-    title: "Setup checklist",
+    title: "Setup & Status",
     copy: "What this app needs before it can trade, in order. Each step opens the screen that does it.",
   },
 };
+
+/** Sections inside a guided tab. Buttons, not tabs: the tab strip above is the only tablist. */
+function SectionStrip({ tab, active, onSelect }: { tab: string; active: string | null; onSelect: (id: string) => void }) {
+  const sections = settingsSections[tab];
+  if (!sections) return null;
+  return (
+    <div className="mt-4 flex flex-wrap gap-2" data-testid="settings-sections">
+      {sections.map((item) => (
+        <button
+          key={item.id}
+          aria-pressed={active === item.id}
+          onClick={() => onSelect(item.id)}
+          className={`secondary-button px-3 py-1.5 text-xs ${active === item.id ? "border-sky-400/60 text-sky-200" : ""}`}
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export function SettingsPanel({
   tab,
@@ -89,9 +118,10 @@ export function SettingsPanel({
   desks?: DeskState;
   onOpen?: (workspace: string, tab: string | null) => void;
 }) {
-  // Old addresses still land somewhere sensible.
-  const current = tab === "trading" ? "general" : tab === "indicators" ? "intraday" : tab;
-  const meta = TAB_COPY[current] ?? TAB_COPY.general;
+  // Old addresses (general, connections, users...) are sections now and still land on the same form.
+  const location = settingsLocation(tab);
+  const current = location.section ?? location.tab;
+  const meta = TAB_COPY[current] ?? TAB_COPY.setup;
   return (
     <section>
       <div className="page-toolbar">
@@ -101,6 +131,7 @@ export function SettingsPanel({
           <p className="page-copy">{meta.copy}</p>
         </div>
       </div>
+      <SectionStrip tab={location.tab} active={location.section} onSelect={(id) => onOpen?.("settings", id)} />
 
       {current === "intraday" ? (
         <TradingControlsForm isAdmin={isAdmin} onMessage={onMessage} />
@@ -108,18 +139,22 @@ export function SettingsPanel({
         <SwingSettingsForm isAdmin={isAdmin} onMessage={onMessage} />
       ) : current === "connections" ? (
         <ConnectionsForm isAdmin={isAdmin} onMessage={onMessage} />
+      ) : current === "data" ? (
+        <MarketDataFeedSelector isAdmin={isAdmin} onMessage={onMessage} onNavigate={onNavigate} />
+      ) : current === "hub" ? (
+        <DataHub isAdmin={isAdmin} onMessage={onMessage} />
       ) : current === "charges" ? (
         <ChargesForm isAdmin={isAdmin} desks={desks} onMessage={onMessage} />
       ) : current === "alerts" ? (
         <AlertsPanel telegram={telegram} isAdmin={isAdmin} onTelegram={onTelegram} onRegisterWebhook={onRegisterWebhook} />
-      ) : current === "data" ? (
-        <MarketDataFeedSelector isAdmin={isAdmin} onMessage={onMessage} onNavigate={onNavigate} />
       ) : current === "users" ? (
         <UsersPanel isAdmin={isAdmin} onMessage={onMessage} />
-      ) : current === "setup" ? (
-        <SetupChecklist onMessage={onMessage} onOpen={onOpen} />
       ) : current === "security" ? (
         <SecurityPanel isAdmin={isAdmin} onMessage={onMessage} />
+      ) : current === "revisions" ? (
+        <RevisionsPanel onMessage={onMessage} />
+      ) : current === "setup" ? (
+        <SetupChecklist onMessage={onMessage} onOpen={onOpen} />
       ) : (
         <GeneralSettingsForm isAdmin={isAdmin} onMessage={onMessage} onOpenTab={onOpen ? (next) => onOpen("settings", next) : undefined} />
       )}

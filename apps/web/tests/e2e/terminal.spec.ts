@@ -1136,11 +1136,42 @@ const ADMIN_WORKSPACES = new Set([
   "Audit log",
 ]);
 
+// Stage 3D regrouped Settings into six guided tabs; the old tab names are sections now.
+const SETTINGS_ROUTES: Record<string, [string, string?]> = {
+  General: ["Desks & Trading"],
+  "Intraday trading": ["Desks & Trading", "Intraday trading"],
+  "Swing trading": ["Desks & Trading", "Swing trading"],
+  Connections: ["Brokers & Data Hub"],
+  "Market data": ["Brokers & Data Hub", "Market data feed"],
+  Charges: ["Charges & Rate Cards"],
+  Alerts: ["Notifications & Approvals"],
+  Sessions: ["Account, Access & Backups", "My sessions"],
+  Users: ["Account, Access & Backups"],
+  "Setup checklist": ["Setup & Status"],
+};
+
+// Stage 3D: Research Lab went from seven tabs to four.
+const RESEARCH_ROUTES: Record<string, [string, string?]> = {
+  Overview: ["Studies"],
+  Backtesting: ["Experiments", "Backtests"],
+  Datasets: ["Data & jobs"],
+  Jobs: ["Data & jobs"],
+};
+
 async function go(page: Page, workspace: string, tab?: string) {
   if (ADMIN_WORKSPACES.has(workspace)) {
     await page.getByRole("button", { name: "Admin & diagnostics" }).click();
   }
   await page.getByRole("button", { name: workspace, exact: true }).click();
+  const route = workspace === "Settings" && tab ? SETTINGS_ROUTES[tab] : workspace === "Research Lab" && tab ? RESEARCH_ROUTES[tab] : undefined;
+  if (route) {
+    await page.getByRole("tab", { name: route[0], exact: true }).click();
+    if (route[1]) {
+      const strip = workspace === "Settings" ? "settings-sections" : "research-sections";
+      await page.getByTestId(strip).getByRole("button", { name: route[1], exact: true }).click();
+    }
+    return;
+  }
   if (tab) await page.getByRole("tab", { name: tab, exact: true }).click();
 }
 
@@ -1200,12 +1231,12 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(page.getByText("VIEWER", { exact: true })).toBeVisible();
 
     // Navigate to Settings
-    await go(page, "Settings");
+    await go(page, "Settings", "General");
 
     // A viewer sees the settings and can change none of them.
     await expect(page.getByLabel("Live broker")).toBeDisabled();
     await expect(page.getByRole("button", { name: "Turn off" })).toHaveCount(0);
-    await page.getByRole("tab", { name: "Intraday trading", exact: true }).click();
+    await page.getByTestId("settings-sections").getByRole("button", { name: "Intraday trading", exact: true }).click();
     await expect(page.getByLabel("Use intraday leverage")).toBeDisabled();
     await page.getByRole("button", { name: "Daily limits" }).click();
     await expect(page.locator('input[type="number"]').first()).toBeDisabled();
@@ -1339,12 +1370,12 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await page.goto("/");
 
     // Settings opens on General; the intraday desk's own settings have their own tab.
-    await go(page, "Settings");
-    await expect(page.getByRole("heading", { name: "General", exact: true })).toBeVisible();
+    await go(page, "Settings", "General");
+    await expect(page.getByRole("heading", { name: "Desks & Trading", exact: true })).toBeVisible();
     await expect(page.getByTestId("summary-intraday")).toBeVisible();
     await expect(page.getByTestId("summary-swing")).toContainText("₹750");
     await page.getByTestId("summary-intraday").getByRole("button", { name: "Open settings" }).click();
-    await expect(page.getByRole("heading", { name: "Intraday trading", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Desks & Trading › Intraday", exact: true })).toBeVisible();
 
     // What the settings actually permit, shown above the inputs that set them.
     await expect(page.getByRole("heading", { name: "Effective limits" })).toBeVisible();
@@ -2324,7 +2355,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await page.goto("/");
 
     await go(page, "Settings", "Alerts");
-    await expect(page.getByRole("heading", { name: "Alerts", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Notifications & Approvals", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Send test alert" })).toBeVisible();
     // A test alert only proves the outbound direction. Registering is what tells
     // Telegram where replies go and which secret to send, and without a control
@@ -2688,7 +2719,7 @@ test.describe("Trading desks", () => {
     await setupMockRoutes(page, "ADMIN");
     const puts = await mockDesks(page, { intraday: true, swing: false });
     await page.goto("/");
-    await go(page, "Settings");
+    await go(page, "Settings", "General");
     const card = page.getByTestId("desk-intraday");
     await expect(card).toContainText("ON");
     await shot(page, "desk-settings");
@@ -2711,7 +2742,7 @@ test.describe("Trading desks", () => {
     await setupMockRoutes(page, "ADMIN");
     const puts = await mockDesks(page, { intraday: true, swing: false });
     await page.goto("/");
-    await go(page, "Settings");
+    await go(page, "Settings", "General");
     await page.getByLabel("Live broker").selectOption("UPSTOX");
     const card = page.getByTestId("desk-intraday");
     await card.getByRole("button", { name: "Turn off" }).click();
@@ -3576,7 +3607,7 @@ test.describe("First run and users", () => {
     await expect(page.getByTestId("setup-checklist")).toContainText("Upstox app keys");
     await shot(page, "u6-checklist");
     await page.getByTestId("step-upstox_app").getByRole("button", { name: "Open" }).click();
-    await expect(page.getByRole("heading", { name: "Connections", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Brokers & Data Hub › Connections", exact: true })).toBeVisible();
   });
 });
 
@@ -4008,7 +4039,7 @@ test.describe("Research Lab", () => {
     await expect(page.getByText("How an experiment decides")).toBeVisible();
     await expect(page.getByTestId("worker-code")).toHaveText("Same code as the NAS (3bfba5c).");
 
-    await page.getByRole("tab", { name: "Datasets", exact: true }).click();
+    await page.getByRole("tab", { name: "Data & jobs", exact: true }).click();
     await expect(page.getByText("nifty200-1m-2022")).toBeVisible();
     await expect(page.getByText("aaaaaaaaaaaaaaaa")).toBeVisible();
 
@@ -4026,7 +4057,7 @@ test.describe("Research Lab", () => {
     await expect.poll(() => holdoutBodies.length).toBe(1);
     expect(holdoutBodies[0]).toEqual({ confirm_single_use: true });
 
-    await page.getByRole("tab", { name: "Jobs", exact: true }).click();
+    await page.getByRole("tab", { name: "Data & jobs", exact: true }).click();
     await expect(page.getByText("Experiment Selection")).toBeVisible();
   });
 });
@@ -4112,7 +4143,7 @@ test.describe("Research Lab dataset builds", () => {
     });
     await page.goto("/");
     await page.getByRole("button", { name: "Research Lab", exact: true }).click();
-    await page.getByRole("tab", { name: "Datasets", exact: true }).click();
+    await page.getByRole("tab", { name: "Data & jobs", exact: true }).click();
 
     await expect(page.getByTestId("dataset-build-nifty200-1m-2022")).toContainText("373 of 11,799 files");
     await expect(page.getByTestId("dataset-build-nifty200-1m-2022")).toContainText("Cancelled while running");
@@ -4435,5 +4466,42 @@ test.describe("Stage 3B navigation declutter & consolidated admin views", () => 
     const upstox = page.getByTestId("connection-upstox");
     await expect(upstox.getByRole("button", { name: "Run auto-login" })).toBeVisible();
     await expect(upstox.getByRole("button", { name: "Refresh scrip master" })).toBeVisible();
+  });
+});
+
+test.describe("Stage 3D guided settings, Data Hub and Research Lab tabs", () => {
+  test("Settings has six guided tabs, old links land on their section, and the Data Hub gathers the data sets", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.route("**/api/v1/research/lake", async (route: Route) => {
+      await route.fulfill({ json: { available: true, source: "vm160", datasets: [{ dataset_name: "nse-daily", timeframe: "1d", row_count: 1250000, instrument_count: 1182, min_date: "2008-01-01", max_date: "2026-12-07" }], benchmarks: [] } });
+    });
+    await page.goto("/#settings/connections");
+    const tabs = page.locator(".workspace-tabs").getByRole("tablist");
+    for (const name of ["Setup & Status", "Desks & Trading", "Brokers & Data Hub", "Notifications & Approvals", "Charges & Rate Cards", "Account, Access & Backups"]) {
+      await expect(tabs.getByRole("tab", { name, exact: true })).toBeVisible();
+    }
+    await expect(tabs.getByRole("tab", { name: "Brokers & Data Hub", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("heading", { name: "Brokers & Data Hub › Connections", exact: true })).toBeVisible();
+
+    await page.getByTestId("settings-sections").getByRole("button", { name: "Data Hub", exact: true }).click();
+    await expect(page.getByTestId("data-hub")).toBeVisible();
+    await expect(page.getByTestId("lake-status")).toContainText("nse-daily");
+    await expect(page.getByTestId("lake-status")).toContainText("12,50,000 rows");
+
+    await page.getByRole("tab", { name: "Account, Access & Backups", exact: true }).click();
+    await page.getByTestId("settings-sections").getByRole("button", { name: "Backups & revisions", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Export settings (JSON)" })).toBeVisible();
+  });
+
+  test("Research Lab has four tabs and the backtesting lab no longer promotes in one click", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockResearch(page, []);
+    await page.goto("/#research/backtesting");
+    const tabs = page.locator(".workspace-tabs").getByRole("tablist");
+    await expect(tabs.getByRole("tab")).toHaveCount(4);
+    await expect(tabs.getByRole("tab", { name: "Experiments", exact: true })).toHaveAttribute("aria-selected", "true");
+    await page.getByTestId("research-sections").getByRole("button", { name: "Backtests", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Backtesting lab", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Promote", exact: true })).toHaveCount(0);
   });
 });

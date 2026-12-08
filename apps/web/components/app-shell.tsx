@@ -32,7 +32,7 @@ import { ResearchLab } from "../features/research/research-lab";
 import { SystemHealthPanel } from "../features/system/system-health-panel";
 import { WorkspaceTabs } from "./layout/workspace-tabs";
 import { deskState, deskVisible } from "../lib/desks";
-import { defaultTab, navigationSections, workspaceMeta, workspaceTabs, type WorkspaceId } from "../lib/navigation";
+import { defaultTab, isSettingsAddress, navigationSections, settingsLocation, workspaceMeta, workspaceTabs, type WorkspaceId } from "../lib/navigation";
 import { CheckCircle2, XCircle, Info, X } from "lucide-react";
 
 type ToastKind = "success" | "error" | "info";
@@ -92,6 +92,9 @@ export function AppShell() {
       } else if (wsPart === "strategies" && tabPart === "subscriptions") {
         wsPart = "scanner";
         tabPart = "watchlist";
+      } else if (wsPart === "research" && tabPart && ["overview", "datasets", "jobs", "backtesting"].includes(tabPart)) {
+        // Stage 3D: seven Research Lab tabs became four.
+        tabPart = tabPart === "overview" ? "studies" : tabPart === "backtesting" ? "experiments" : "data";
       } else if (wsPart === "history" && tabPart === "journal") {
         wsPart = "scanner";
         tabPart = "signals";
@@ -100,7 +103,7 @@ export function AppShell() {
         const nextWs = wsPart as WorkspaceId;
         setActive(nextWs);
         const validTabs = workspaceTabs[nextWs];
-        if (tabPart && validTabs?.some((item) => item.id === tabPart)) {
+        if (tabPart && (validTabs?.some((item) => item.id === tabPart) || (nextWs === "settings" && isSettingsAddress(tabPart)))) {
           setTab(tabPart);
         } else {
           setTab(defaultTab(nextWs));
@@ -248,6 +251,8 @@ export function AppShell() {
   const refreshAll = () => { void load(); void loadMarketState(); };
   const tabs = workspaceTabs[active];
   const showing = tab ?? defaultTab(active);
+  // Settings sections are addressed by their old tab ids; the strip highlights the guided tab that holds them.
+  const highlighted = (active === "settings" && showing ? settingsLocation(showing).tab : showing) ?? "";
 
   let content: ReactNode;
   switch (active) {
@@ -279,7 +284,7 @@ export function AppShell() {
       content = <RiskCenter safety={safety} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
       break;
     case "settings":
-      content = <SettingsPanel tab={showing ?? "general"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} onNavigate={selectWorkspace} telegram={telegram} onTelegram={() => void telegramAction()} onRegisterWebhook={() => void registerTelegramWebhook()} desks={desks} onOpen={(workspace, next) => { selectWorkspace(workspace as WorkspaceId); if (next) setTab(next); }} />;
+      content = <SettingsPanel tab={showing ?? "setup"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} onNavigate={selectWorkspace} telegram={telegram} onTelegram={() => void telegramAction()} onRegisterWebhook={() => void registerTelegramWebhook()} desks={desks} onOpen={(workspace, next) => { selectWorkspace(workspace as WorkspaceId); if (next) setTab(next); }} />;
       break;
     case "swing":
       content = <SwingWorkspace tab={showing ?? "portfolio"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
@@ -288,7 +293,7 @@ export function AppShell() {
       content = <PortfolioWorkspace tab={showing ?? "overview"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
       break;
     case "research":
-      content = <ResearchLab tab={showing ?? "overview"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
+      content = <ResearchLab tab={showing ?? "studies"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
       break;
     case "system":
       content = <SystemHealthPanel overview={overview} scanner={scanner} onMessage={setMessage} />;
@@ -298,7 +303,7 @@ export function AppShell() {
       break;
   }
 
-  return <main className="min-h-screen bg-terminal-950 text-slate-200"><TerminalSidebar active={active} collapsed={collapsed} menuOpen={menuOpen} user={user} desks={desks} onSelect={selectWorkspace} onToggle={() => setCollapsed((value) => !value)} onSignOut={() => void signOut()} /><div className={`min-h-screen transition-[padding] duration-200 ${collapsed ? "lg:pl-[76px]" : "lg:pl-64"}`}><TerminalHeader active={active} overview={overview} scanner={scanner} safety={safety} user={user} onOpenNavigation={() => setMenuOpen((value) => !value)} onOpenControls={() => selectWorkspace("risk")} /><div className="mx-auto max-w-[1600px] p-4 sm:p-6"><DeskBanner state={desks} onOpenSettings={() => { setActive("settings"); setTab("general"); setMenuOpen(false); }} /><SetupBanner isAdmin={Boolean(isAdmin)} onOpen={() => { setActive("settings"); setTab("setup"); setMenuOpen(false); }} />{tabs && showing && <WorkspaceTabs tabs={tabs} active={showing} onSelect={setTab} actions={active === "orders" ? <SourceToggle source={orderSource.source} setSource={orderSource.setSource} /> : active === "reports" && showing !== "strategies" && showing !== "quality" ? <SourceToggle source={reportSource.source} setSource={reportSource.setSource} /> : null} />}{content}</div></div><Toaster toasts={toasts} onDismiss={dismissToast} /></main>;
+  return <main className="min-h-screen bg-terminal-950 text-slate-200"><TerminalSidebar active={active} collapsed={collapsed} menuOpen={menuOpen} user={user} desks={desks} onSelect={selectWorkspace} onToggle={() => setCollapsed((value) => !value)} onSignOut={() => void signOut()} /><div className={`min-h-screen transition-[padding] duration-200 ${collapsed ? "lg:pl-[76px]" : "lg:pl-64"}`}><TerminalHeader active={active} overview={overview} scanner={scanner} safety={safety} user={user} onOpenNavigation={() => setMenuOpen((value) => !value)} onOpenControls={() => selectWorkspace("risk")} /><div className="mx-auto max-w-[1600px] p-4 sm:p-6"><DeskBanner state={desks} onOpenSettings={() => { setActive("settings"); setTab("general"); setMenuOpen(false); }} /><SetupBanner isAdmin={Boolean(isAdmin)} onOpen={() => { setActive("settings"); setTab("setup"); setMenuOpen(false); }} />{tabs && showing && <WorkspaceTabs tabs={tabs} active={highlighted} onSelect={setTab} actions={active === "orders" ? <SourceToggle source={orderSource.source} setSource={orderSource.setSource} /> : active === "reports" && showing !== "strategies" && showing !== "quality" ? <SourceToggle source={reportSource.source} setSource={reportSource.setSource} /> : null} />}{content}</div></div><Toaster toasts={toasts} onDismiss={dismissToast} /></main>;
 }
 
 function Toaster({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: number) => void }) {

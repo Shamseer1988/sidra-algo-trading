@@ -176,17 +176,6 @@ function ParameterSweep({ isAdmin, strategies, onMessage, onQueued, finished }: 
     } finally { setRunning(false); }
   };
 
-  const promote = async (index: number) => {
-    if (!latest) return;
-    try {
-      await api.promoteSweepCombination(latest.id, index);
-      setSweeps((current) => current.map((item) => item.id === latest.id ? { ...item, promoted_index: index } : item));
-      onMessage(`Promoted combination #${index} into the strategy configuration.`);
-    } catch (e) {
-      onMessage(e instanceof Error ? e.message : "Could not promote this combination");
-    }
-  };
-
   return (
     <article className="panel mt-6 p-5">
       <div className="flex items-start gap-3">
@@ -207,12 +196,16 @@ function ParameterSweep({ isAdmin, strategies, onMessage, onQueued, finished }: 
       <div className="mt-4 flex justify-end">
         <button className="primary-button" disabled={!isAdmin || running} onClick={() => void run()}><Play className="h-4 w-4" />{running ? "Queuing…" : "Run sweep"}</button>
       </div>
-      {latest && <SweepResults sweep={latest} isAdmin={isAdmin} onPromote={promote} />}
+      {latest && <SweepResults sweep={latest} />}
     </article>
   );
 }
 
-function SweepResults({ sweep, isAdmin, onPromote }: { sweep: BacktestSweep; isAdmin: boolean; onPromote: (index: number) => void }) {
+// The one-click "Promote" that wrote a sweep combination straight into the strategy
+// configuration was archived in Stage 3D: it had no confirmation and skipped the
+// pre-registered experiment and holdout. A change to a strategy goes through an
+// experiment in Research Lab, then Strategies, like every other change.
+function SweepResults({ sweep }: { sweep: BacktestSweep }) {
   const ordered = [...sweep.combinations].sort((a, b) => b.validation.return_percent - a.validation.return_percent);
   return (
     <Paged rows={ordered}>
@@ -220,7 +213,7 @@ function SweepResults({ sweep, isAdmin, onPromote }: { sweep: BacktestSweep; isA
         <div className="mt-6 table-scroll">
           <table className="terminal-table">
             <thead>
-              <tr><th>#</th><th>Parameters</th><th>In-sample</th><th>Validation</th><th></th></tr>
+              <tr><th>#</th><th>Parameters</th><th>In-sample</th><th>Validation</th></tr>
             </thead>
             <tbody>
               {visible.map((combo) => (
@@ -231,7 +224,6 @@ function SweepResults({ sweep, isAdmin, onPromote }: { sweep: BacktestSweep; isA
                   <td className={`numeric text-xs ${combo.validation.return_percent > 0 ? "text-emerald-300" : combo.validation.return_percent < 0 ? "text-rose-300" : ""}`}>
                     {combo.validation.return_percent}% · {combo.validation.trades}t · {combo.validation.win_rate_percent}%{combo.proven ? "" : " (unproven)"}
                   </td>
-                  <td>{isAdmin && <button className="secondary-button h-7 py-0 text-xs" onClick={() => onPromote(combo.index)}>Promote</button>}</td>
                 </tr>
               ))}
             </tbody>

@@ -237,7 +237,7 @@ export function PortfolioLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; o
   );
 }
 
-function NseCalendarPanel({ isAdmin, onMessage }: { isAdmin: boolean; onMessage: (m: string) => void }) {
+export function NseCalendarPanel({ isAdmin, onMessage }: { isAdmin: boolean; onMessage: (m: string) => void }) {
   const [cal, setCal] = useState<NseCalendar | null>(null);
   const [year, setYear] = useState(String(new Date().getFullYear() + 1));
   const [text, setText] = useState("");

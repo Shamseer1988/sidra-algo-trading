@@ -844,6 +844,8 @@ export const api = {
   portfolioPreview: () => request<PortfolioPreview>("/portfolio/preview"),
   portfolioLive: () => request<PortfolioLive>("/portfolio/live"),
   portfolioAnalytics: () => request<PortfolioAnalytics>("/portfolio/live/analytics"),
+  researchLake: () =>
+    request<{ available: boolean; source: string; parquet_root?: string; datasets?: { dataset_name?: string; timeframe?: string | null; row_count?: number | null; instrument_count?: number | null; min_date?: string | null; max_date?: string | null }[]; benchmarks?: unknown[] }>("/research/lake"),
   portfolioSleeves: () => request<PortfolioSleevePlan>("/portfolio/sleeves"),
   savePortfolioSleeves: (value: { sleeves: PortfolioSleeve[]; rebalance_day: number; reason: string }) =>
     request<PortfolioSleevePlan>("/portfolio/sleeves", { method: "PUT", body: JSON.stringify(value) }),
