@@ -1,9 +1,9 @@
 "use client";
 
-import { Play, ShieldAlert, ShieldOff } from "lucide-react";
+import { Play, ShieldAlert, ShieldOff, XOctagon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-import { api, type TradingStatus } from "../../components/api";
+import { api, type CloseAllResult, type TradingStatus } from "../../components/api";
 import { Modal } from "../../components/modal";
 
 /**
@@ -56,6 +56,10 @@ export function TradingCard({
   const [busy, setBusy] = useState(false);
   const [stopOpen, setStopOpen] = useState(false);
   const [stopReason, setStopReason] = useState("");
+  const [closeOpen, setCloseOpen] = useState(false);
+  const [closeReason, setCloseReason] = useState("");
+  const [closeConfirm, setCloseConfirm] = useState("");
+  const [closeResult, setCloseResult] = useState<CloseAllResult | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -159,7 +163,93 @@ export function TradingCard({
               Emergency stop
             </button>
           )}
+          <button
+            data-testid="close-all-open"
+            disabled={busy}
+            onClick={() => {
+              setCloseReason("");
+              setCloseConfirm("");
+              setCloseResult(null);
+              setCloseOpen(true);
+            }}
+            className="danger-button"
+          >
+            <XOctagon className="h-4 w-4" />
+            Close all positions
+          </button>
         </div>
+      )}
+
+      {closeOpen && (
+        <Modal
+          tone="danger"
+          eyebrow="Real orders"
+          title="Close all intraday positions"
+          busy={busy}
+          onClose={() => setCloseOpen(false)}
+          footer={
+            <>
+              <button type="button" className="secondary-button" disabled={busy} onClick={() => setCloseOpen(false)}>
+                {closeResult ? "Done" : "Cancel"}
+              </button>
+              {!closeResult && (
+                <button
+                  type="button"
+                  data-testid="close-all-confirm"
+                  className="danger-button"
+                  disabled={busy || closeReason.trim().length < 3 || closeConfirm.trim().toUpperCase() !== "CLOSE ALL"}
+                  onClick={() =>
+                    void act(async () => {
+                      setCloseResult(await api.closeAll(closeReason.trim(), closeConfirm.trim()));
+                    }, "Close all finished. Check the result and your broker app.")
+                  }
+                >
+                  {busy ? "Closing…" : "Close everything now"}
+                </button>
+              )}
+            </>
+          }
+        >
+          {closeResult ? (
+            <div className="space-y-3 text-sm text-slate-300" data-testid="close-all-result">
+              <p className={closeResult.complete ? "text-emerald-300" : "text-rose-300"}>{closeResult.detail}</p>
+              <ul className="space-y-1">
+                {closeResult.lines.map((line) => (
+                  <li key={`${line.symbol}-${line.action}`}>
+                    <b>{line.symbol}</b>: {line.action} — {line.detail}
+                  </li>
+                ))}
+                {closeResult.cancel_problems.map((problem) => (
+                  <li key={problem} className="text-rose-300">
+                    Cancel failed: {problem}
+                  </li>
+                ))}
+              </ul>
+              <p className="text-slate-500">Always confirm in the broker app that the account is flat.</p>
+            </div>
+          ) : (
+            <div className="space-y-4 text-sm text-slate-300">
+              <p>
+                This engages the emergency stop, cancels every working intraday order, and sends a <b>MARKET</b> order
+                to close every open intraday position at the broker. Delivery and swing holdings are not touched. A
+                market order fills at whatever price is there.
+              </p>
+              <label className="field-label">
+                Reason (at least 3 characters)
+                <input className="field-input mt-1" value={closeReason} onChange={(event) => setCloseReason(event.target.value)} />
+              </label>
+              <label className="field-label">
+                Type CLOSE ALL to confirm
+                <input
+                  data-testid="close-all-typed"
+                  className="field-input mt-1"
+                  value={closeConfirm}
+                  onChange={(event) => setCloseConfirm(event.target.value)}
+                />
+              </label>
+            </div>
+          )}
+        </Modal>
       )}
 
       {stopOpen && (
@@ -211,8 +301,8 @@ export function TradingCard({
       )}
 
       <p className="mt-4 text-xs leading-5 text-slate-600">
-        Nothing on this card reaches outside this application. It does not close a position already open at your
-        broker — use the broker app for that.
+        Pause and emergency stop stay inside this application. Close all positions is the one control here that sends
+        orders to your broker.
       </p>
     </article>
   );

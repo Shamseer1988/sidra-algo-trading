@@ -64,9 +64,11 @@ PAPER_STATUS = "Forward test on paper. Did not pass the backtest gate after char
 
 # Which swing strategies run, chosen in the UI (Strategies > control center)
 # and stored under this key as {strategy id: "OFF" | "PAPER"}. The default is
-# PAPER_STRATEGIES above. "LIVE" is refused: the swing desk has no live limits.
+# PAPER_STRATEGIES above. "LIVE" (7 Dec 2026) also runs on paper, as the live
+# desk's comparison, and is offered to the live swing desk (``swing_live``),
+# which plans only while it is switched on in Settings > Swing trading > Live.
 SWING_MODES_KEY = "swing_strategy_modes"
-SWING_MODES = ("OFF", "PAPER")
+SWING_MODES = ("OFF", "PAPER", "LIVE")
 
 # What the backtest said about each, shown beside the switch so the choice is
 # made with the evidence in view. From the NAS run on 20 Nov 2026, after charges.
@@ -92,7 +94,7 @@ async def swing_modes(session: AsyncSession) -> dict[str, str]:
 
 async def paper_strategies(session: AsyncSession) -> tuple[str, ...]:
     """The swing strategies the paper desk runs tonight."""
-    return tuple(name for name, mode in (await swing_modes(session)).items() if mode == "PAPER")
+    return tuple(name for name, mode in (await swing_modes(session)).items() if mode in ("PAPER", "LIVE"))
 
 
 RESULTS_AVOID_DAYS = 5  # no new plan when results are due within this many calendar days

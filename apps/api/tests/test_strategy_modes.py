@@ -175,15 +175,27 @@ async def test_a_swing_strategy_switches_between_off_and_paper_and_the_desk_foll
         assert await paper_strategies(session) == (BASE_BREAKOUT,)
 
 
-async def test_swing_live_is_refused_with_the_reason():
+async def test_swing_live_is_offered_and_still_runs_on_paper():
+    """From 7 Dec 2026 a swing strategy can be Live; it keeps running on paper as the comparison.
+
+    Live alone sends nothing: the live swing desk must also be switched on, and
+    every plan approved (``swing_live``).
+    """
     async with SessionLocal() as session:
+        views = await swing_routes.set_swing_strategy_mode(
+            TREND_PULLBACK, swing_routes.SwingModeRequest(mode="LIVE"), session, ADMIN
+        )
+        assert {v.id: v.mode for v in views}[TREND_PULLBACK] == "LIVE"
+        assert TREND_PULLBACK in await paper_strategies(session)
         with pytest.raises(HTTPException) as refused:
             await swing_routes.set_swing_strategy_mode(
-                TREND_PULLBACK, swing_routes.SwingModeRequest(mode="LIVE"), session, ADMIN
+                TREND_PULLBACK, swing_routes.SwingModeRequest(mode="SOMETIMES"), session, ADMIN
             )
-    assert refused.value.status_code == 422
-    assert "no live risk limits" in refused.value.detail
+        assert refused.value.status_code == 422
+        await swing_routes.set_swing_strategy_mode(
+            TREND_PULLBACK, swing_routes.SwingModeRequest(mode="PAPER"), session, ADMIN
+        )
     async with SessionLocal() as session:
         listed = await swing_routes.swing_strategies(None, session)
-    assert all(not view.live_available and "not available" in view.live_blocked_reason for view in listed)
+    assert all(view.live_available for view in listed)
     assert all(view.evidence for view in listed)

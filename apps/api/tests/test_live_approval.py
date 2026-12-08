@@ -572,3 +572,68 @@ async def test_an_approved_swing_entry_reaches_the_risk_engine_as_swing_and_is_r
         assert "No approved portfolio plan" in result.detail
         assert client.placements == []
         await clean(session)
+
+
+async def test_a_strategy_switched_to_paper_after_the_question_is_not_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The tap arrives after the strategy was moved to paper: the answer is stale.
+
+    Audit finding F-15. The offer checked live_orders when it asked; nothing
+    checked it again when the operator answered.
+    """
+    from app.services.strategy_registry import StrategyRegistry
+
+    asked: list[str | None] = []
+
+    async def withdrawn(_session, configuration_id):  # noqa: ANN001
+        asked.append(configuration_id)
+        return "Strategy Gap Fade has been switched to paper since this approval was asked."
+
+    patch_green(monkeypatch)
+    monkeypatch.setattr(StrategyRegistry, "withdrawn_from_live", withdrawn)
+    client = FakeClient()
+    async with SessionLocal() as session:
+        await clean(session)
+        await arm(session)
+        signal = await signal_row(session, "86.08")
+        signal.strategy_snapshot = {"configuration": {"id": "cfg-gap-fade", "live_orders": True}}
+        approval = await pending_approval(session)
+        approval.paper_signal_id = signal.id
+        await session.commit()
+        result = await decide(session, client, approval.reference_id, "approve")
+        assert result.status == BLOCKED
+        assert "switched to paper" in result.detail and "Nothing was sent" in result.detail
+        assert asked == ["cfg-gap-fade"]
+        assert client.placements == []
+        await clean(session)
+
+
+class _StoredStrategies:
+    def __init__(self, items: list[dict]) -> None:
+        self.items = items
+
+    async def get(self, _model, _key):  # noqa: ANN001
+        return SimpleNamespace(value=self.items)
+
+
+@pytest.mark.parametrize(
+    ("stored", "configuration_id", "refused"),
+    [
+        ({"enabled": True, "live_orders": True}, "cfg", None),
+        ({"enabled": True, "live_orders": False}, "cfg", "switched to paper"),
+        ({"enabled": False, "live_orders": True}, "cfg", "disabled"),
+        # Not held by this store (a swing line) or no id: other gates own it.
+        ({"enabled": False, "live_orders": False}, "someone-else", None),
+        ({"enabled": False, "live_orders": False}, None, None),
+    ],
+)
+async def test_withdrawn_from_live_refuses_only_on_evidence(stored, configuration_id, refused) -> None:  # noqa: ANN001
+    from app.services.strategy_registry import StrategyRegistry
+
+    item = {"id": "cfg", "name": "Gap Fade", "strategy_type": "gap-fade-vwap-v1", **stored}
+    reason = await StrategyRegistry.withdrawn_from_live(_StoredStrategies([item]), configuration_id)
+    if refused is None:
+        assert reason is None
+    else:
+        assert reason is not None and refused in reason

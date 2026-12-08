@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Paged } from "../../components/paged";
 import { api, type SwingPosition, type SwingSummary } from "../../components/api";
+import { SwingLivePanel } from "./swing-live-panel";
 import { SwingBacktestPanel, SwingDataPanel } from "./swing-tools";
 
 /**
@@ -90,6 +91,7 @@ export function SwingWorkspace({ tab, isAdmin = false, onMessage }: { tab: strin
   // The tools tabs stand on their own: they work before the desk has traded, or while it is off.
   if (tab === "backtest") return <section className="mt-6"><SwingBacktestPanel isAdmin={isAdmin} onMessage={onMessage} /></section>;
   if (tab === "data") return <section className="mt-6"><SwingDataPanel isAdmin={isAdmin} onMessage={onMessage} /></section>;
+  if (tab === "live") return <SwingLivePanel isAdmin={isAdmin} onMessage={onMessage} />;
   if (!summary) return <p className="mt-6 text-sm text-slate-500">Loading the swing desk…</p>;
 
   return (

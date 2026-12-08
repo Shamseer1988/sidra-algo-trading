@@ -507,6 +507,33 @@ export type StrategyDetail = {
   recent_signals: StrategyRecentSignal[];
 };
 export type StrategyMode = "OFF" | "PAPER" | "LIVE";
+export type SwingLiveSettings = {
+  enabled: boolean; capital: number; risk_per_trade_percent: number; max_open_positions: number; max_per_sector: number;
+  heat_cap_percent: number; max_position_percent: number; alert_drawdown_percent: number; halt_drawdown_percent: number;
+  entry_band_percent: number; stop_band_percent: number; exit_band_percent: number;
+};
+export type SwingLiveLine = {
+  n: number; token: string; symbol: string; sector: string; strategy: string; trigger: string; initial_stop: string; target: string;
+  quantity: number; risk: string; status: string; filled: number; average_price: string | null; detail: string; order_type?: string;
+};
+export type SwingLivePlan = {
+  id: string; created_on: string; for_session: string; status: string; lines: SwingLiveLine[]; refused: [string, string, string][];
+  warnings: string[]; equity?: string; peak_equity?: string; drawdown?: string;
+  exits_at_open?: { symbol: string; quantity: number; reason: string }[];
+};
+export type SwingLivePosition = {
+  id: string; token: string; symbol: string; strategy: string; entry_date: string; entry_price: string; quantity: number; remaining: number;
+  stop: string; target: string; initial_stop: string; holding_days: number; max_holding_days: number; partial_done: boolean;
+  exit_next_open: string | null; protected_on: string | null; last_close?: string; exit_reason?: string; exit_date?: string; net_pnl?: string;
+};
+export type SwingLiveBook = {
+  started_on: string; capital: string; realised: string; peak_equity: string; positions: SwingLivePosition[];
+  closed: SwingLivePosition[]; halted: string | null; reconciled_on: string | null; warnings: string[];
+};
+export type SwingLiveView = {
+  settings: SwingLiveSettings; defaults: SwingLiveSettings; live_strategies: string[];
+  book: SwingLiveBook | null; plan: SwingLivePlan | null; today: string;
+};
 export type SwingStrategy = { id: string; name: string; mode: StrategyMode; live_available: boolean; live_blocked_reason: string; evidence: string };
 export type IntradayCharges = { slippage_bps: number; participation_percent: number; brokerage_percent: number; brokerage_cap: number; stt_sell_percent: number; exchange_transaction_percent: number; gst_percent: number; sebi_percent: number; stamp_duty_buy_percent: number };
 export type SwingCharges = { brokerage_per_order: number; stt_percent: number; exchange_transaction_percent: number; sebi_percent: number; stamp_duty_buy_percent: number; gst_percent: number; dp_charge_per_sale: number };
@@ -632,8 +659,9 @@ export type PortfolioSleevePlan = {
   note: string;
 };
 export type SafetyStatus = { paper_tracking_enabled: boolean; application_mode: string; live_trading_enabled: boolean; live_execution_available: boolean; emergency_stop_active: boolean; emergency_stop_reason: string | null; emergency_stop_source: string | null; emergency_stop_at: string | null };
+export type CloseAllResult = { ran: boolean; complete: boolean; detail: string; cancelled: number; cancel_problems: string[]; lines: { symbol: string; action: string; detail: string }[] };
 export type DrawdownBreaker = { level: "OK" | "REDUCED" | "HALTED" | "WEEK_HALTED" | string; blocks_entries: boolean; risk_multiplier: string; detail: string; capital: string; baseline_date: string; cumulative_net: string; peak_net: string; drawdown_rs: string; week_net: string; reduce_at_rs: string; halt_at_rs: string; week_halt_at_rs: string; last_reset_reason: string | null; last_reset_at: string | null };
-export type TelegramStatus = { configured: boolean; webhook_configured: boolean; inbound_enabled: boolean; detail: string };
+export type TelegramStatus = { configured: boolean; webhook_configured: boolean; inbound_enabled: boolean; detail: string; webhook_registered?: boolean | null; webhook_detail?: string | null };
 export type BrokerControls = { upstox_paper_enabled: boolean; firstock_feed_enabled: boolean };
 export type UpstoxOAuthStart = { authorization_url: string };
 export type AutoAuthStatus = { enabled: boolean; configured: boolean; last_run_at: string | null; last_success: boolean | null; expires_at: string | null; error: string | null; next_run: string | null };
@@ -922,6 +950,12 @@ export const api = {
   portfolioSettings: () => request<PortfolioSettings>("/portfolio/settings"),
   savePortfolioSettings: (value: PortfolioSettings & { reason: string | null }) =>
     request<PortfolioSettings>("/portfolio/settings", { method: "PUT", body: JSON.stringify(value) }),
+  swingLive: () => request<SwingLiveView>("/swing/live"),
+  saveSwingLiveSettings: (value: Partial<SwingLiveSettings> & { reason?: string | null }) =>
+    request<SwingLiveView>("/swing/live/settings", { method: "PUT", body: JSON.stringify(value) }),
+  approveSwingPlan: (id: string) => request<SwingLiveView>(`/swing/live/plan/${encodeURIComponent(id)}/approve`, { method: "POST" }),
+  rejectSwingPlan: (id: string, reason: string | null) =>
+    request<SwingLiveView>(`/swing/live/plan/${encodeURIComponent(id)}/reject`, { method: "POST", body: JSON.stringify({ reason }) }),
   swingStrategies: () => request<SwingStrategy[]>("/swing/strategies"),
   setSwingStrategyMode: (id: string, mode: StrategyMode, reason: string | null) =>
     request<SwingStrategy[]>(`/swing/strategies/${encodeURIComponent(id)}/mode`, { method: "PUT", body: JSON.stringify({ mode, reason }) }),
@@ -1002,7 +1036,7 @@ export const api = {
   historyExportUrl: (kind: "csv" | "xlsx", range: HistoryRange) => `/api/v1/history/export.${kind}${historyQuery(range)}`,
   fetchBrokerFigures: (sessionDate: string) =>
     request<BrokerFetchResult>(`/history/broker-figures/${encodeURIComponent(sessionDate)}`, { method: "POST" }),
-  safety: () => request<SafetyStatus>("/safety/status"), enablePaper: () => request<SafetyStatus>("/safety/paper/enable", { method: "POST" }), disablePaper: () => request<SafetyStatus>("/safety/paper/disable", { method: "POST" }), emergencyStop: (reason: string) => request<SafetyStatus>("/safety/emergency-stop", { method: "POST", body: JSON.stringify({ reason }) }), clearEmergencyStop: () => request<SafetyStatus>("/safety/emergency-stop/clear", { method: "POST" }), liveReadiness: () => request<LiveReadiness>("/live/readiness"), verifyLiveReadiness: () => request<LiveReadiness>("/live/readiness/verify", { method: "POST" }), liveReadinessHistory: () => request<LiveReadinessHistory[]>("/live/readiness/history"), liveActivation: () => request<LiveActivation>("/live-shadow/activation"), armLive: (reason: string) => request<LiveActivation>("/live-shadow/activation", { method: "POST", body: JSON.stringify({ reason }) }), disarmLive: () => request<LiveActivation>("/live-shadow/activation", { method: "DELETE" }), reconcileLive: () => request<LiveReconciliation>("/live-shadow/reconcile", { method: "POST" }), telegram: () => request<TelegramStatus>("/telegram/status"), testTelegram: () => request<TelegramStatus>("/telegram/test", { method: "POST" }), registerTelegramWebhook: () => request<TelegramStatus>("/telegram/webhook/register", { method: "POST" }), brokerControls: () => request<BrokerControls>("/market-data/brokers"), updateBrokerControls: (controls: BrokerControls) => request<BrokerControls>("/market-data/brokers", { method: "PUT", body: JSON.stringify(controls) }), startUpstoxOAuth: (account?: "1" | "2") => request<UpstoxOAuthStart>(`/market-data/upstox/authorize${account ? `?account=${account}` : ""}`, { method: "POST" }),
+  safety: () => request<SafetyStatus>("/safety/status"), enablePaper: () => request<SafetyStatus>("/safety/paper/enable", { method: "POST" }), disablePaper: () => request<SafetyStatus>("/safety/paper/disable", { method: "POST" }), emergencyStop: (reason: string) => request<SafetyStatus>("/safety/emergency-stop", { method: "POST", body: JSON.stringify({ reason }) }), closeAll: (reason: string, confirm: string) => request<CloseAllResult>("/safety/close-all", { method: "POST", body: JSON.stringify({ reason, confirm }) }), clearEmergencyStop: () => request<SafetyStatus>("/safety/emergency-stop/clear", { method: "POST" }), liveReadiness: () => request<LiveReadiness>("/live/readiness"), verifyLiveReadiness: () => request<LiveReadiness>("/live/readiness/verify", { method: "POST" }), liveReadinessHistory: () => request<LiveReadinessHistory[]>("/live/readiness/history"), liveActivation: () => request<LiveActivation>("/live-shadow/activation"), armLive: (reason: string) => request<LiveActivation>("/live-shadow/activation", { method: "POST", body: JSON.stringify({ reason }) }), disarmLive: () => request<LiveActivation>("/live-shadow/activation", { method: "DELETE" }), reconcileLive: () => request<LiveReconciliation>("/live-shadow/reconcile", { method: "POST" }), telegram: () => request<TelegramStatus>("/telegram/status"), testTelegram: () => request<TelegramStatus>("/telegram/test", { method: "POST" }), registerTelegramWebhook: () => request<TelegramStatus>("/telegram/webhook/register", { method: "POST" }), brokerControls: () => request<BrokerControls>("/market-data/brokers"), updateBrokerControls: (controls: BrokerControls) => request<BrokerControls>("/market-data/brokers", { method: "PUT", body: JSON.stringify(controls) }), startUpstoxOAuth: (account?: "1" | "2") => request<UpstoxOAuthStart>(`/market-data/upstox/authorize${account ? `?account=${account}` : ""}`, { method: "POST" }),
   completeUpstoxOAuth: (code: string, state: string) => request<{ status: string; expires_at: string }>(`/market-data/upstox/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`),
   autoAuthStatus: () => request<AutoAuthStatus>("/market-data/upstox/auto-auth/status"),
   triggerAutoAuth: (account?: "1" | "2") => request<AutoAuthTriggerResponse>(`/market-data/upstox/auto-auth/trigger${account ? `?account=${account}` : ""}`, { method: "POST" }),
