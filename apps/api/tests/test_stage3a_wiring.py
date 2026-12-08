@@ -69,10 +69,16 @@ async def test_system_overview_uses_db_effective_settings_for_telegram_and_first
         "get_scanner_status",
         AsyncMock(return_value=SimpleNamespace(status="STOPPED", detail="Idle")),
     )
-    monkeypatch.setattr(system_routes.engine, "connect", lambda: SimpleNamespace(
-        __aenter__=AsyncMock(return_value=SimpleNamespace(execute=AsyncMock())),
-        __aexit__=AsyncMock(return_value=False),
-    ))
+    monkeypatch.setattr(
+        system_routes,
+        "engine",
+        SimpleNamespace(
+            connect=lambda: SimpleNamespace(
+                __aenter__=AsyncMock(return_value=SimpleNamespace(execute=AsyncMock())),
+                __aexit__=AsyncMock(return_value=False),
+            )
+        ),
+    )
     monkeypatch.setattr(
         system_routes,
         "calendar_status",
