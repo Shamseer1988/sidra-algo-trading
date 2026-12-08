@@ -40,6 +40,15 @@ export function pnlTone(value: string | null | undefined): string {
   return number > 0 ? "text-emerald-300" : "text-rose-300";
 }
 
-export function Money({ value, signed = false }: { value: string | null | undefined; signed?: boolean }) {
-  return <span className={`numeric ${pnlTone(value)}`}>{rupees(value, { signed })}</span>;
+export function Money({
+  value,
+  signed = false,
+  tone = "pnl",
+}: {
+  value: string | null | undefined;
+  signed?: boolean;
+  tone?: "pnl" | "neutral";
+}) {
+  const color = tone === "neutral" ? "text-slate-300" : pnlTone(value);
+  return <span className={`money-figure numeric ${color}`}>{rupees(value, { signed })}</span>;
 }

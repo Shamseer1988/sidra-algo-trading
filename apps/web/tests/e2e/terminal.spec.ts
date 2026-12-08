@@ -741,6 +741,9 @@ export async function setupMockRoutes(page: Page, userRole: "ADMIN" | "VIEWER" =
       await route.fulfill({ json: MOCK_LIVE_READINESS });
     }
   });
+  await page.route("**/api/v1/live-shadow/submissions/unresolved", async (route: Route) => {
+    await route.fulfill({ json: [] });
+  });
 
   await page.route("**/api/v1/market-data/brokers", async (route: Route) => {
     await route.fulfill({ json: { upstox_paper_enabled: true, firstock_feed_enabled: false } });
@@ -1776,8 +1779,8 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
    * west of Greenwich, and that is exactly the drift being guarded against.
    */
   function dayInThisMonth(day: number): string {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    const todayIst = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+    return `${todayIst.slice(0, 8)}${String(day).padStart(2, "0")}`;
   }
 
   function calendarDay(day: number, net: string, overrides: Record<string, unknown> = {}) {
@@ -4126,5 +4129,88 @@ test.describe("Menu after the 4 Dec tidy", () => {
     await expect(page.getByRole("button", { name: "Backtesting", exact: true })).toHaveCount(0);
     await go(page, "Research Lab", "Backtesting");
     await expect(page.getByRole("heading", { name: "Backtesting lab", exact: true })).toBeVisible();
+  });
+});
+
+test.describe("Stage 3A UI bug fixes & live safety UI", () => {
+  test("Emergency stop uses confirmation modal, History defaults away from blended All, header reflects LIVE LOCKED, and Money stays colored in tables", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.route("**/api/v1/safety/status", async (route: Route) => {
+      await route.fulfill({
+        json: {
+          ...MOCK_SAFETY,
+          application_mode: "LIVE",
+          live_trading_enabled: true,
+          live_execution_available: false,
+        },
+      });
+    });
+    const stops: unknown[] = [];
+    await page.route("**/api/v1/safety/emergency-stop", async (route: Route) => {
+      stops.push(route.request().postDataJSON());
+      await route.fulfill({ json: { ...MOCK_SAFETY, emergency_stop_active: true, emergency_stop_reason: "Test halt" } });
+    });
+
+    let unresolvedRows = [
+      {
+        id: "u1",
+        client_order_id: "sidra-unknown-1",
+        trading_symbol: "INFY",
+        transaction_type: "BUY",
+        quantity: 10,
+        status: "NEEDS_REVIEW",
+        resolution_attempts: 3,
+        resolution_detail: "Not found during auto-recovery",
+        created_at: new Date().toISOString(),
+      },
+    ];
+    await page.route("**/api/v1/live-shadow/submissions/unresolved", async (route: Route) => {
+      await route.fulfill({ json: unresolvedRows });
+    });
+    const clears: unknown[] = [];
+    await page.route("**/api/v1/live-shadow/submissions/sidra-unknown-1/clear", async (route: Route) => {
+      clears.push(route.request().postDataJSON());
+      unresolvedRows = [];
+      await route.fulfill({
+        json: {
+          id: "u1",
+          client_order_id: "sidra-unknown-1",
+          trading_symbol: "INFY",
+          transaction_type: "BUY",
+          quantity: 10,
+          status: "RESOLVED_NOT_PLACED",
+          resolution_attempts: 3,
+          resolution_detail: "Cleared",
+          created_at: new Date().toISOString(),
+        },
+      });
+    });
+
+    await page.goto("/");
+    await expect(page.getByText("LIVE LOCKED")).toBeVisible();
+
+    await go(page, "History");
+    await expect(page.getByRole("button", { name: "All", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Live", exact: true })).toHaveAttribute("aria-pressed", "true");
+    const profitColor = await page.locator(".terminal-table td .money-figure").first().evaluate((el) => getComputedStyle(el).color);
+    expect(profitColor).not.toBe("rgb(139, 149, 168)");
+
+    await go(page, "Risk");
+    await expect(page.getByTestId("unresolved-submissions-panel")).toContainText("sidra-unknown-1");
+    await page.getByRole("button", { name: "Manual clear…" }).click();
+    const clearModal = page.getByRole("dialog", { name: /Clear INFY/i });
+    await expect(clearModal).toBeVisible();
+    await clearModal.getByPlaceholder("NOT_AT_BROKER").fill("NOT_AT_BROKER");
+    await clearModal.getByPlaceholder(/Verified in Upstox/i).fill("Confirmed absent in Upstox order book");
+    await clearModal.getByRole("button", { name: "Confirm clear" }).click();
+    await expect.poll(() => clears.length).toBe(1);
+
+    await page.getByRole("button", { name: "Emergency stop", exact: true }).click();
+    const stopModal = page.getByRole("dialog", { name: "Engage emergency stop" });
+    await expect(stopModal).toBeVisible();
+    await expect(stopModal.getByRole("button", { name: "Confirm emergency stop" })).toBeDisabled();
+    await stopModal.getByPlaceholder(/Unexpected slippage/i).fill("Manual test halt");
+    await stopModal.getByRole("button", { name: "Confirm emergency stop" }).click();
+    await expect.poll(() => stops.length).toBe(1);
   });
 });

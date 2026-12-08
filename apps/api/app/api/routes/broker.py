@@ -7,6 +7,7 @@ from redis.asyncio import Redis
 from app.api.deps import AppSettings, CurrentUser, require_roles
 from app.db.models import AuditLog, User, UserRole
 from app.db.session import SessionLocal
+from app.services.credential_store import effective_settings
 from app.services.firstock.client import FirstockClient, FirstockError
 from app.services.firstock.market_data import CONNECTION_STATE_KEY, configured_subscriptions
 
@@ -54,7 +55,7 @@ async def _status(settings: AppSettings) -> FirstockBrokerStatus:
 
 @router.get("/status", response_model=FirstockBrokerStatus)
 async def broker_status(settings: AppSettings, _: CurrentUser) -> FirstockBrokerStatus:
-    return await _status(settings)
+    return await _status(await effective_settings(settings))
 
 
 @router.post("/test", response_model=FirstockBrokerStatus)
@@ -62,12 +63,13 @@ async def test_connection(
     settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))
 ) -> FirstockBrokerStatus:
     """Authenticate only; this endpoint neither opens an order channel nor submits orders."""
+    effective = await effective_settings(settings)
     try:
-        await FirstockClient(settings).login()
+        await FirstockClient(effective).login()
         detail = "Firstock REST authentication succeeded"
         state = "AUTHENTICATED"
     except FirstockError:
-        detail = "Firstock REST authentication failed; check server-side credentials and IP allowlist"
+        detail = "Firstock REST authentication failed; check credentials and IP allowlist"
         state = "ERROR"
     redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
     try:
@@ -82,4 +84,4 @@ async def test_connection(
             AuditLog(user_id=user.id, event_type="broker.firstock_connection_test", metadata_json={"result": state})
         )
         await session.commit()
-    return await _status(settings)
+    return await _status(effective)

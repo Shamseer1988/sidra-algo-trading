@@ -7,6 +7,7 @@ import { api, type BrokerSnapshot, type HistoryOverview } from "../../components
 import { BrokerSelect } from "../orders/source-controls";
 import type { OrderSource } from "../orders/use-order-source";
 import { formatIstTimestamp } from "../../lib/formatting";
+import { istDate } from "../../lib/strategy-names";
 import { Money, percent, ratio } from "../history/money";
 
 /**
@@ -24,10 +25,6 @@ import { Money, percent, ratio } from "../history/money";
  * disagree that is information — it is what the reconciliation status on the
  * History screen exists to report — and averaging them away would hide it.
  */
-
-function isoDate(value: Date): string {
-  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
-}
 
 function money(value: number | null): string {
   if (value === null) return "not reported";
@@ -57,12 +54,11 @@ export function PnlSummary({
   const load = useCallback(
     async (force: boolean) => {
       setLoading(true);
-      const to = new Date();
-      const from = new Date();
-      from.setDate(from.getDate() - (days - 1));
+      const to = istDate(0);
+      const from = istDate(days - 1);
       try {
         const [nextOverview, nextSnapshot] = await Promise.all([
-          api.historyOverview({ from_date: isoDate(from), to_date: isoDate(to), mode, broker }),
+          api.historyOverview({ from_date: from, to_date: to, mode, broker }),
           api.brokerSnapshot({ force }).catch(() => null),
         ]);
         setOverview(nextOverview);
@@ -153,7 +149,7 @@ export function PnlSummary({
           </div>
           <dl className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Figure label="Gross" value={<Money value={overview.gross_pnl} signed />} />
-            <Figure label="Charges" value={<Money value={overview.charges} />} />
+            <Figure label="Charges" value={<Money value={overview.charges} tone="neutral" />} />
             <Figure label="Net" value={<Money value={overview.net_pnl} signed />} />
             <Figure label="Win rate" value={percent(overview.win_rate_percent)} />
             <Figure label="Profit factor" value={ratio(overview.profit_factor)} />
@@ -193,7 +189,7 @@ export function PnlSummary({
           </div>
           <dl className="mt-4 grid gap-3 sm:grid-cols-3">
             <Figure label="Realised" value={<Money value={overview.broker_realized_pnl} signed />} />
-            <Figure label="Charges" value={<Money value={overview.broker_charges} />} />
+            <Figure label="Charges" value={<Money value={overview.broker_charges} tone="neutral" />} />
             <Figure label="Net" value={<Money value={overview.broker_net_pnl} signed />} />
           </dl>
           <p className="mt-4 text-xs text-slate-500 dark:text-slate-400">
