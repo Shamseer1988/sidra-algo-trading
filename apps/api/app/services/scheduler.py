@@ -737,6 +737,34 @@ def _make_session_open_job(settings: Settings, calendar: TradingCalendar):
     return _job
 
 
+def _make_depth_watch_job(settings: Settings, calendar: TradingCalendar):
+    """Every five minutes of the session: is order-book depth arriving at all?"""
+
+    async def _job() -> None:
+        from datetime import time as clock
+
+        from redis.asyncio import Redis
+
+        from app.db.session import SessionLocal
+        from app.services.depth_watch import check_and_alert
+
+        now = datetime.now(UTC)
+        status = (await _effective_calendar(settings, calendar)).status_at(now)
+        # 09:20, not 09:15: the feed needs a few minutes after the open.
+        if not status.trading_day or now.astimezone(MARKET_TIMEZONE).time() < clock(9, 20):
+            return
+        redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+        try:
+            async with SessionLocal() as session:
+                verdict = await check_and_alert(settings, session, redis)
+        finally:
+            await redis.aclose()
+        if not verdict.ok:
+            logger.warning("scheduler.depth_missing", detail=verdict.detail)
+
+    return _job
+
+
 def _make_scanner_watchdog_job(settings: Settings, calendar: TradingCalendar):
     """At 09:40, a trading day with no strategy evaluation since 09:15 is reported."""
 
@@ -1172,6 +1200,17 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         name="Scanner activity check (09:40 IST)",
         replace_existing=True,
         misfire_grace_time=1800,
+        max_instances=1,
+    )
+
+    # F-11: live entries need depth; say so when none is arriving.
+    scheduler.add_job(
+        _make_depth_watch_job(settings, calendar),
+        trigger=CronTrigger(day_of_week="mon-fri", hour="9-14", minute="*/5", timezone="Asia/Kolkata"),
+        id="depth_watch",
+        name="Order-book depth check (every 5 min, session)",
+        replace_existing=True,
+        misfire_grace_time=120,
         max_instances=1,
     )
 
