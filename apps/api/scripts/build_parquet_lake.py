@@ -93,6 +93,11 @@ def main() -> int:
             )
         verifications.append(verify_parquet_manifest(bhav_target))
 
+    # 1b. Verify merged 19-year survivorship-free bhavcopy lake if present
+    bhav_19y = parquet_dir / "nse-bhavcopy-19y"
+    if (bhav_19y / "manifest.json").is_file():
+        verifications.append(verify_parquet_manifest(bhav_19y))
+
     # 2. Convert 1-minute datasets
     for name in args.datasets:
         src = data_dir / name

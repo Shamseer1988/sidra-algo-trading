@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_FLOOR, Decimal
 
+from app.services.sectors import SECTORS
 from app.services.swing_backtest import CostModel
 
 N_HOLD = 20
@@ -62,6 +63,9 @@ class Variant:
     name: str
     evidence: str
     note: str
+    n_hold: int = N_HOLD
+    n_keep: int = N_KEEP
+    max_per_sector: int | None = None
 
 
 VARIANTS: dict[str, Variant] = {
@@ -70,13 +74,37 @@ VARIANTS: dict[str, Variant] = {
         "Momentum 20",
         "VALIDATED",
         "Phase A: after-tax XIRR 18.6% vs NIFTY SIP 11.5% (2010-25), drawdown -37%; consistent on the sealed "
-        "Jul 2025-Nov 2026 window. Not significant month by month.",
+        "Jul 2025-Nov 2026 window. 19y survivorship-free audit: 16.64% CAGR, -40.2% DD (superseded by V3_SHARPE_MOM20).",
     ),
     "V2_MOMLV20": Variant(
         "V2_MOMLV20",
         "Momentum + Low volatility 20",
-        "PROMISING",
-        "Phase A: after-tax XIRR 16.2% vs NIFTY SIP 11.5% (2010-25), drawdown -22%. Promising, not validated.",
+        "VALIDATED",
+        "19y survivorship-free study (2010-Jun 2025): 16.81% after-tax CAGR vs NIFTY 10.81% (+6.00%/yr), Sharpe 1.07, "
+        "MaxDD -23.7%, DSR 0.995, 3/3 5y eras positive, Rs 50k CAGR 14.51%. Sealed holdout (Jul 2025-Nov 2026): "
+        "PASS +7.66% vs NIFTY +1.78% (MaxDD -14.5%).",
+    ),
+    "V3_SHARPE_MOM20": Variant(
+        "V3_SHARPE_MOM20",
+        "Risk-Adjusted Momentum 20 (Sector Cap 4)",
+        "VALIDATED",
+        "19y survivorship-free study (2010-Jun 2025): 18.57% after-tax CAGR vs NIFTY 10.81% (+7.76%/yr), Sharpe 0.88, "
+        "MaxDD -31.2%, DSR 0.976, CPCV PBO 0.289, 95% excess block CI [+0.05%, +1.24%]/mo, 3/3 5y eras positive. "
+        "Sealed holdout (Jul 2025-Nov 2026): PASS +41.47% (27.75% CAGR) vs NIFTY +1.78%, MaxDD -13.1%, Rs 50k +27.92%.",
+        n_hold=20,
+        n_keep=40,
+        max_per_sector=4,
+    ),
+    "V4_COMPACT_MOMLV12": Variant(
+        "V4_COMPACT_MOMLV12",
+        "Compact Risk-Adjusted Mom + Low-Vol 12 (Sector Cap 2)",
+        "VALIDATED",
+        "Small-capital specialist (Rs 50k-2L). 19y survivorship-free study (2010-Jun 2025): 15.27% after-tax CAGR "
+        "(Rs 50k lumpsum 14.58%, only 0.69% fee drag), Sharpe 1.02, MaxDD -23.7%, DSR 0.993. Sealed holdout "
+        "(Jul 2025-Nov 2026): PASS +7.23% vs NIFTY +1.78%, lowest MaxDD -11.8%.",
+        n_hold=12,
+        n_keep=25,
+        max_per_sector=2,
     ),
 }
 
@@ -125,6 +153,13 @@ def _pct_rank(values: dict[str, float]) -> dict[str, float]:
     return {k: i / n for i, k in enumerate(order)}
 
 
+def _sharpe_mom(score: Score) -> float:
+    ann_vol = score.vol * math.sqrt(LOOKBACK)
+    if ann_vol <= 1e-4:
+        return -1e9
+    return score.mom / ann_vol
+
+
 def rank(variant: str, scores: list[Score]) -> list[Score]:
     """Best first. Ties broken by symbol, as in the study."""
     if variant not in VARIANTS:
@@ -132,11 +167,53 @@ def rank(variant: str, scores: list[Score]) -> list[Score]:
     by_symbol = {s.symbol: s for s in scores}
     if variant == "V1_MOM20":
         key = {s.symbol: s.mom for s in scores}
-    else:
+    elif variant == "V2_MOMLV20":
         rm = _pct_rank({s.symbol: s.mom for s in scores})
         rv = _pct_rank({s.symbol: -s.vol for s in scores})
         key = {sym: rm[sym] + rv[sym] for sym in by_symbol}
+    elif variant == "V3_SHARPE_MOM20":
+        key = {s.symbol: _sharpe_mom(s) for s in scores}
+    elif variant == "V4_COMPACT_MOMLV12":
+        rm = _pct_rank({s.symbol: _sharpe_mom(s) for s in scores})
+        rv = _pct_rank({s.symbol: -s.vol for s in scores})
+        key = {sym: rm[sym] + rv[sym] for sym in by_symbol}
+    else:
+        raise ValueError(f"Unhandled portfolio variant {variant!r}")
     return [by_symbol[sym] for sym in sorted(key, key=lambda sym: (-key[sym], sym))]
+
+
+def select_targets(
+    variant: str,
+    ranking: list[Score],
+    *,
+    sector_map: dict[str, str] | None = None,
+) -> tuple[list[Score], set[str]]:
+    """Return ``(buy_candidates, keep_tokens)`` applying the variant's hold/keep counts and sector cap.
+
+    For ``V1_MOM20`` and ``V2_MOMLV20`` (``max_per_sector is None``), returns ``ranking[:20]`` and
+    ``{s.token for s in ranking[:40]}`` identically to the Phase A study. For sector-capped variants
+    (``V3_SHARPE_MOM20``, ``V4_COMPACT_MOMLV12``), each unmapped symbol gets its own unique group so
+    no eligible share is ever excluded.
+    """
+    if variant not in VARIANTS:
+        raise ValueError(f"Unknown portfolio variant {variant!r}")
+    spec = VARIANTS[variant]
+    keep = {s.token for s in ranking[: spec.n_keep]}
+    if spec.max_per_sector is None:
+        return ranking[: spec.n_hold], keep
+    sec_lookup = SECTORS if sector_map is None else sector_map
+    picked: list[Score] = []
+    counts: dict[str, int] = {}
+    for score in ranking:
+        sec = sec_lookup.get(score.symbol.upper())
+        group = sec if sec else f"UNMAPPED_{score.symbol.upper()}"
+        cap = spec.max_per_sector if sec else 1
+        if counts.get(group, 0) < cap:
+            picked.append(score)
+            counts[group] = counts.get(group, 0) + 1
+        if len(picked) >= spec.n_hold:
+            break
+    return picked, keep
 
 
 # ---------------------------------------------------------------- rebalance plan
@@ -179,6 +256,10 @@ def plan_rebalance(
     cash: Decimal,
     costs: CostModel,
     slippage: Decimal = SLIPPAGE,
+    *,
+    n_hold: int = N_HOLD,
+    n_keep: int = N_KEEP,
+    buy_candidates: list[Score] | None = None,
 ) -> Plan:
     """The month's trades, filled at the first session's open.
 
@@ -188,7 +269,7 @@ def plan_rebalance(
     any tax paid.
     """
     plan = Plan()
-    keep = {s.token for s in ranking[:N_KEEP]}
+    keep = {s.token for s in ranking[:n_keep]}
     held = dict(holdings)
     for token in sorted(held):
         if token in keep:
@@ -201,14 +282,14 @@ def plan_rebalance(
         value = px * qty
         ch = costs.sell(value).quantize(PAISA)
         cash += value - ch
-        reason = "left the universe" if token not in {s.token for s in ranking} else "left the top 40"
+        reason = "left the universe" if token not in {s.token for s in ranking} else f"left the top {n_keep}"
         plan.sells.append(Trade("SELL", token, symbols.get(token, token), qty, px, ch, reason))
 
     def mark(token: str) -> Decimal:
         return signal_closes.get(token) or opens.get(token) or Decimal("0")
 
     total = cash + sum((mark(t) * q for t, q in held.items()), Decimal("0"))
-    target = total / N_HOLD
+    target = total / n_hold
     plan.target_value = target.quantize(PAISA)
 
     def buy(token: str, budget: Decimal, reason: str) -> bool:
@@ -228,12 +309,13 @@ def plan_rebalance(
         plan.buys.append(Trade("BUY", token, symbols.get(token, token), qty, fill, ch, reason))
         return True
 
-    for s in ranking[:N_HOLD]:
-        if len(held) >= N_HOLD:
+    entrants = ranking[:n_hold] if buy_candidates is None else buy_candidates
+    for s in entrants:
+        if len(held) >= n_hold:
             break
         if s.token in held:
             continue
-        if not buy(s.token, min(target, cash), f"entered the top {N_HOLD}"):
+        if not buy(s.token, min(target, cash), f"entered the top {n_hold}"):
             plan.skipped.append(f"{s.symbol}: one share does not fit the target or no open price")
 
     by_value = sorted(

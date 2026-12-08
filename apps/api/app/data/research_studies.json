@@ -1,5 +1,37 @@
 [
   {
+    "id": "alpha-campaign-19y-2026-12-08",
+    "title": "19-Year Survivorship-Free NSE Portfolio Alpha Discovery (2010-2026, After Fees & Tax)",
+    "decided_on": "2026-12-08",
+    "desk": "portfolio",
+    "question": "Which monthly NSE equity portfolio factor strategies deliver genuine survivorship-free, after-fee, after-tax alpha across 2010-2025 regimes and Rs 50k-5L retail capital, and pass an untouched 17-month sealed holdout?",
+    "data": "Parquet nse-bhavcopy-19y (7.99M rows, 4,449 ISINs, 4,682 sessions, 2008-2026) + NIFTY 50 daily; Selection 2010-01 to 2025-06 (15.5y, 186 rebalances); Sealed Holdout 2025-07 to 2026-11 (17m); Upstox delivery fees + 10 bps slippage + FIFO 20% STCG / 12.5% LTCG tax; unit-NAV accounting; CPCV(10,2,embargo=1); DSR(trials=7)",
+    "result": "CPCV PBO=0.2889 (0.0% negative OOS Sharpe across 45 splits). Three variants passed ALL selection gates and opened sealed holdout ONCE: (1) V3_SHARPE_MOM20 (P3_SHARPE_MOM_SECCAP20, max 4/sector): Selection 18.57% after-tax CAGR vs NIFTY 10.81% (+7.76%/yr, Sharpe 0.88, MaxDD -31.2%, DSR 0.976, 3/3 5y eras, 95% excess CI [+0.05%, +1.24%]/mo, 2x cost 17.39%); Sealed Holdout PASS +41.47% (27.75% CAGR) vs NIFTY +1.78%, MaxDD -13.1%, Rs 50k +27.92%. (2) V2_MOMLV20 (P2): Selection 16.81% CAGR, Sharpe 1.07, MaxDD -23.7%, DSR 0.995, Rs 50k 14.51%; Holdout PASS +7.66%, MaxDD -14.5%. (3) V4_COMPACT_MOMLV12 (P7, 12 stocks, max 2/sector): Selection 15.27% CAGR (Rs 50k 14.58%, 0.69% fee drag), Sharpe 1.02, MaxDD -23.7%, DSR 0.993; Holdout PASS +7.23%, MaxDD -11.8%. P1_MOM20 (DD 40.2%, Rs 50k -0.26% vs NIFTY), P4_DUAL (Rs 50k -2.75%), and P6 (DD 35.01% > 35%) failed selection; P5_SECTOR_ROTATION_15 was disqualified pre-holdout after auditing a static-2026 sector-map survivorship leak.",
+    "verdict": "PASS",
+    "holdout": "spent",
+    "lesson": "Volatility-adjusted 12-1m momentum with sector caps (V3_SHARPE_MOM20), Momentum + Low-Volatility (V2_MOMLV20), and Compact 12-stock Mom+Low-Vol (V4_COMPACT_MOMLV12) are statistically durable post-cost, post-tax strategies across 19 years and Rs 50k-5L retail capital. Deployed in PAPER mode (live locked OFF) to earn forward monthly execution proof.",
+    "docs": [
+      {"label": "Pre-registration & Amendment 1", "path": "docs/research/alpha-campaign-prereg-2026-12-08.md"},
+      {"label": "Empirical Results & Holdout", "path": "docs/research/alpha-campaign-results-2026-12-08.md"}
+    ]
+  },
+  {
+    "id": "intraday-wide-stop-1m-2026-12-08",
+    "title": "Wide-Stop (>=1.5%) 1m Intraday Setups at Hardened 8 bps Slippage (2022-2025)",
+    "decided_on": "2026-12-08",
+    "desk": "intraday",
+    "question": "Can wide-stop (>=1.5%) intraday setups on liquid NIFTY 200 equities overcome Indian intraday STT/brokerage plus realistic 8 bps per-side slippage?",
+    "data": "Parquet nifty200-1m-2022 (86.1M bars, 201 instruments) via DuckDB; Selection Apr 2022 - Jun 2025; hardened 8 bps per-side slippage + Upstox intraday charges; matched random-entry control; DSR(trials=3)",
+    "result": "All 3 candidates FAILED selection (sealed holdout Jul 2025 - Nov 2026 preserved untouched): I1_GAP_DOWN_VWAP_RECLAIM (291 tr, gross -0.0522R, net -0.1966R, CI [-0.285, -0.108], DSR 0.0); I2_OPEN_SURGE_FADE_SHORT (1,397 tr, gross +0.0612R, cost 0.1346R, net -0.0734R, CI [-0.125, -0.023], DSR 0.0002); I3_MIDDAY_HIGH_BREAKOUT (2,269 tr, gross +0.0655R, cost 0.1770R, net -0.1115R, CI [-0.143, -0.081], DSR 0.0).",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "Even with >=1.5% stop floors, Upstox intraday charges + realistic 8 bps slippage consume 0.135R-0.177R per trade, erasing modest gross intraday edges (+0.06R). Generic technical intraday setups remain retired; intraday paper is restricted exclusively to catalyst/structural setups (gap-fade-vwap-v1, results-orb-v1).",
+    "docs": [
+      {"label": "Pre-registration & Amendment 1", "path": "docs/research/alpha-campaign-prereg-2026-12-08.md"},
+      {"label": "Empirical Results", "path": "docs/research/alpha-campaign-results-2026-12-08.md"}
+    ]
+  },
+  {
     "id": "rs-swing-2-10-2026-12-08",
     "title": "RS Swing 2-10 on PIT NIFTY 200 (12 variants, CPCV/PBO, delivery costs)",
     "decided_on": "2026-12-08",
