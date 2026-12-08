@@ -43,7 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.db.models import LiveOrderSubmission, MarketCandle, PaperSignal
 from app.db.session import SessionLocal
-from app.services.broker_adapter import BUY, OPEN_STATUSES, SELL, STATUS_REJECTED, BrokerAdapter
+from app.services.broker_adapter import BUY, INTRADAY, OPEN_STATUSES, SELL, STATUS_REJECTED, BrokerAdapter
 from app.services.desks import INTRADAY_DESK, ExitProductUnknownError, exit_product, normalise_desk
 from app.services.exit_rules import (
     BREAKEVEN_AT_R,
@@ -963,6 +963,81 @@ async def _trail_stop(
     )
 
 
+def _orphan_due(position, now: datetime, deadline: str | None) -> bool:  # noqa: ANN001
+    """An INTRADAY position with no trade of ours behind it, at or past the account deadline.
+
+    Audit finding F-07. Such a position -- placed by hand, or an entry whose
+    signal link was lost -- used to be reported and left: no target, no stop
+    repair, and at the deadline nothing, so the broker squared it off at its own
+    time, price and fee, or refused intraday orders on it after its window shut.
+    Only the account deadline is applied: with no trade plan there is no target
+    or stop to manage, but an intraday product has to be flat by the deadline
+    whoever opened it. Delivery and unknown products are left alone, as before.
+    """
+    if position.product != INTRADAY or not deadline:
+        return False
+    rules = under_account_deadline(exit_rules_from({}), deadline)
+    left = minutes_until_square_off(rules, now)
+    return left is not None and left <= 0
+
+
+async def _square_off_orphan(
+    session: AsyncSession,
+    adapter: BrokerAdapter,
+    position,  # noqa: ANN001
+    net: Decimal,
+    book: list | None,
+    deadline: str,
+) -> PositionExit:
+    """Clear what rests on it, then close it at market. Same refusals as every other exit."""
+    quantity = int(abs(net))
+    symbol = position.symbol
+    if book is None:
+        return PositionExit(
+            symbol,
+            False,
+            "orphan_book_unreadable",
+            f"{quantity} open with no trade of ours behind it, past the {deadline} deadline. The order book could "
+            "not be read, so no exit was sent beside whatever may be resting on it. Close it by hand.",
+            quantity=quantity,
+        )
+    if not position.instrument_token:
+        return PositionExit(
+            symbol,
+            False,
+            "orphan_unnamed",
+            f"{quantity} open past the {deadline} deadline with no instrument token. Close it by hand.",
+            quantity=quantity,
+        )
+    cleared, problem = await _cancel_orders(adapter, sorted(_ids_resting_on(book, position)))
+    if not cleared:
+        return PositionExit(
+            symbol,
+            False,
+            "cancel_failed",
+            f"Could not clear orders on it ({problem}); no exit sent beside them. Close it by hand.",
+            quantity=quantity,
+        )
+    status, detail = await _market_exit(
+        session,
+        adapter,
+        instrument_token=position.instrument_token,
+        side=SELL if net > 0 else BUY,
+        quantity=quantity,
+        product=INTRADAY,
+        paper_signal_id=None,
+    )
+    return PositionExit(
+        symbol,
+        status == "ACCEPTED",
+        "orphan_squared_off" if status == "ACCEPTED" else "exit_failed",
+        f"{quantity} open with no trade of ours behind it; closed at market for the {deadline} deadline. "
+        f"{status}: {detail}"[:400],
+        reason=f"Account deadline {deadline}",
+        quantity=quantity,
+    )
+
+
 async def _consider(
     session: AsyncSession,
     adapter: BrokerAdapter,
@@ -999,6 +1074,8 @@ async def _consider(
             quantity=quantity,
         )
     if signal is None:
+        if _orphan_due(position, now, deadline):
+            return await _square_off_orphan(session, adapter, position, net, book, deadline)
         return PositionExit(
             symbol,
             False,

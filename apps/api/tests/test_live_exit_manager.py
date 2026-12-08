@@ -1498,3 +1498,73 @@ def test_a_position_left_alone_for_an_unknown_product_is_reported() -> None:
         ran=True, step="swept", detail="", exits=[module.PositionExit("RVNL", False, "product_unknown", "x")]
     )
     assert [item.step for item in outcome.noteworthy] == ["product_unknown"]
+
+
+# --- F-07: an intraday position with no trade of ours behind it ---------------
+
+
+def _orphan(net: str, product: str | None = "INTRADAY"):
+    from app.services.broker_adapter import BrokerPositionRecord
+
+    return BrokerPositionRecord(
+        symbol="RVNL", net_quantity=Decimal(net), day_pnl=None, instrument_token="NSE_EQ|INE415G01027", product=product
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_orphan_intraday_position_is_closed_at_the_deadline(wiring) -> None:
+    wiring.signal = None
+    wiring.deadline = "15:00"
+    wiring.adapter = FakeAdapter([_orphan("-143")])
+    with _at_ist(15, 1):
+        result = await sweep(wiring)
+    assert result.exits[0].step == "orphan_squared_off" and result.exits[0].acted is True
+    # The stop resting on it goes first, then one market BUY for the whole short.
+    assert wiring.adapter.cancelled == ["stop-1"]
+    (sent,) = wiring.adapter.submitted
+    assert (sent.order_type, sent.side, sent.quantity, sent.product) == ("MARKET", "BUY", 143, "INTRADAY")
+
+
+@pytest.mark.asyncio
+async def test_an_orphan_before_the_deadline_is_only_reported(wiring) -> None:
+    wiring.signal = None
+    wiring.deadline = "15:00"
+    wiring.adapter = FakeAdapter([_orphan("50")])
+    with _at_ist(14, 30):
+        result = await sweep(wiring)
+    assert result.exits[0].step == "no_signal"
+    assert wiring.adapter.submitted == [] and wiring.adapter.cancelled == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("product", ["DELIVERY", None])
+async def test_an_orphan_that_is_not_intraday_is_never_touched(wiring, product) -> None:
+    wiring.signal = None
+    wiring.deadline = "15:00"
+    wiring.adapter = FakeAdapter([_orphan("50", product)])
+    with _at_ist(15, 5):
+        result = await sweep(wiring)
+    assert result.exits[0].step == "no_signal"
+    assert wiring.adapter.submitted == []
+
+
+@pytest.mark.asyncio
+async def test_an_orphan_whose_stop_will_not_cancel_gets_no_exit(wiring) -> None:
+    wiring.signal = None
+    wiring.deadline = "15:00"
+    wiring.adapter = FakeAdapter([_orphan("50")], cancel_ok=False)
+    with _at_ist(15, 5):
+        result = await sweep(wiring)
+    assert result.exits[0].step == "cancel_failed"
+    assert wiring.adapter.submitted == []
+
+
+@pytest.mark.asyncio
+async def test_an_orphan_with_an_unreadable_book_gets_no_exit(wiring) -> None:
+    wiring.signal = None
+    wiring.deadline = "15:00"
+    wiring.adapter = FakeAdapter([_orphan("50")], orders=ConnectionError("book down"))
+    with _at_ist(15, 5):
+        result = await sweep(wiring)
+    assert result.exits[0].step == "orphan_book_unreadable"
+    assert wiring.adapter.submitted == []
