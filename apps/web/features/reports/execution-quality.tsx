@@ -59,15 +59,20 @@ export function ExecutionQualityPanel({
     setLoading(true);
     const to = istDate(0);
     const from = istDate(days - 1);
+    // The two reports are independent: a failed trade-quality query must not
+    // hide the execution safeguards and paper-vs-live parity, and vice versa.
+    const [nextReport, nextParity] = await Promise.allSettled([
+      api.historyQuality({ from_date: from, to_date: to, broker }),
+      api.executionParity(),
+    ]);
     try {
-      const [nextReport, nextParity] = await Promise.all([
-        api.historyQuality({ from_date: from, to_date: to, broker }),
-        api.executionParity().catch(() => null),
-      ]);
-      setReport(nextReport);
-      setParity(nextParity);
-    } catch (error) {
-      onMessage(error instanceof Error ? error.message : "Could not load the execution report");
+      if (nextReport.status === "fulfilled") {
+        setReport(nextReport.value);
+      } else {
+        const error: unknown = nextReport.reason;
+        onMessage(error instanceof Error ? error.message : "Could not load the execution report");
+      }
+      setParity(nextParity.status === "fulfilled" ? nextParity.value : null);
     } finally {
       setLoading(false);
     }
