@@ -2245,25 +2245,24 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(page.getByRole("row").filter({ hasText: "rs-pullback-v1@4" })).toContainText("−₹231.55");
   });
 
-  test("9. Navigation: eight places to work, and nothing that renders \"unavailable\"", async ({ page }) => {
+  test("9. Navigation: consolidated workspaces with nothing that renders \"unavailable\"", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/");
 
-    // The exact list, not just a count, because the failure this guards
-    // against is a placeholder or a duplicate screen creeping back in. Reports
-    // joined History rather than being folded into it: the record of what
-    // happened and the summary of what it adds up to are different questions.
+    // Primary Trading & Portfolio group keeps the consolidated 8 workspaces;
+    // Monthly portfolio promoted to #2 while Settings sits under Configuration.
     const primary = page.locator("aside .space-y-1").first().getByRole("button");
     await expect(primary).toHaveText([
       "Dashboard",
+      "Monthly portfolio",
       "Strategies",
       "Scanner & Universe",
       "Orders & Positions",
       "History",
       "Reports",
       "Risk",
-      "Settings",
     ]);
+    await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
 
     // The three placeholders that rendered a "planned workspace" page are gone,
     // as are the two entries that were second copies of a screen.
@@ -4280,6 +4279,7 @@ test.describe("Stage 3B navigation declutter & consolidated admin views", () => 
     await page.getByRole("button", { name: "Audit log", exact: true }).click();
     await expect(page.getByTestId("audit-panel")).toContainText("2 events matched");
     await page.getByRole("button", { name: "Live & safety", exact: true }).click();
+    await expect(page.getByTestId("audit-panel")).toContainText("1 event matched");
     await expect(page.getByTestId("audit-panel")).toContainText("live.activation_requested");
     await page.getByRole("button", { name: "Details", exact: true }).click();
     await expect(page.getByTestId("audit-panel")).toContainText('"gate_count": 14');

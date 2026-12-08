@@ -96,7 +96,7 @@ export function PnlSummary({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {source.source === "broker" && (
+          {!embedded && source.source === "broker" && (
             <BrokerSelect broker={source.broker} choices={source.choices} setBroker={source.setBroker} />
           )}
           <select
