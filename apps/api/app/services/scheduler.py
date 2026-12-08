@@ -25,6 +25,12 @@ from app.services.trading_calendar import MARKET_TIMEZONE, TradingCalendar, load
 from app.services.upstox_auto_auth import UpstoxAutoAuthError, perform_auto_login
 
 logger = structlog.get_logger("scheduler")
+_active_scheduler: AsyncIOScheduler | None = None
+
+
+def active_scheduler() -> AsyncIOScheduler | None:
+    """Return the running process-wide APScheduler instance, if started."""
+    return _active_scheduler
 
 # Redis key that surfaces the last auto-auth result to the status API
 AUTO_AUTH_STATUS_KEY = "upstox:auto_auth:last_result"
@@ -1181,6 +1187,8 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         max_instances=1,
     )
 
+    global _active_scheduler
+    _active_scheduler = scheduler
     logger.info(
         "scheduler.configured",
         auto_auth_enabled=settings.upstox_auto_auth_is_configured,

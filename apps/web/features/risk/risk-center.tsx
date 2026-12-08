@@ -7,6 +7,7 @@ import { api, type PaperRiskSummary, type SafetyStatus } from "../../components/
 import { formatPrice } from "../../lib/formatting";
 import { TradingCard } from "../controls/trading-card";
 import { LiveExecutionControls } from "../controls/live-controls";
+import { LiveReadinessWorkspace } from "../live/live-readiness-workspace";
 import { UnresolvedSubmissionsPanel } from "../live/unresolved-submissions-panel";
 import { DrawdownBreakerCard } from "./drawdown-breaker-card";
 
@@ -103,6 +104,8 @@ export function RiskCenter({
       <div className="mt-6">
         <LiveExecutionControls safety={safety} isAdmin={isAdmin} onMessage={onMessage} />
       </div>
+
+      <LiveReadinessWorkspace isAdmin={isAdmin} onMessage={onMessage} embedded />
     </section>
   );
 }
