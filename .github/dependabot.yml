@@ -1,0 +1,24 @@
+# Audit finding F-12. Weekly update PRs against main, never the deploy line:
+# nothing reaches the NAS without the usual review, suite and deploy window.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/apps/api"
+    target-branch: "main"
+    schedule:
+      interval: "weekly"
+      day: "saturday"
+    open-pull-requests-limit: 5
+  - package-ecosystem: "npm"
+    directory: "/"
+    target-branch: "main"
+    schedule:
+      interval: "weekly"
+      day: "saturday"
+    open-pull-requests-limit: 5
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "main"
+    schedule:
+      interval: "weekly"
+      day: "saturday"
