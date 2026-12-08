@@ -186,16 +186,22 @@ Python 3.8, so it keeps `typing.List`/`Optional` and `timezone.utc` with
   trade, 3 trades a day, daily loss limit ₹750, 1:2, window 09:45-11:30,
   flat by 15:00. These live in Postgres; `check_settings.py` is the source
   of truth if this line drifts again.
-- **Nothing trades live as of 8 Dec 2026.** `APPLICATION_MODE=PAPER` and
-  `LIVE_TRADING_ENABLED=false` are `.env`-only master locks; the UI shows them
-  read-only and must never be able to change them. `execution_approval_mode`
-  is `DISABLED`. The intraday strategies on are paper only: My Results-day
-  Opening Range B (`results-orb-v1`) and Gap-Up Fade VWAP
-  (`gap-fade-vwap-v1`). Swing Trend Pullback and Base Breakout are off; the
-  swing desk itself is on, paper only. `live_orders: false` on a strategy
-  skips the broker entirely and keeps its paper fills out of the live daily
-  ceilings. `check_settings.py` section 0 lists the desks and every
-  strategy's mode.
+- **Live since 9 Dec 2026, as an app-workflow test, losses accepted.** The
+  scanner on VM 161 runs `APPLICATION_MODE=LIVE`, `LIVE_TRADING_ENABLED=true`
+  (`.env`-only master locks; the UI shows them read-only and must never be
+  able to change them). `execution_approval_mode` is `TELEGRAM_APPROVAL`:
+  every entry waits for a tap, which needs the Telegram webhook registered
+  (the `approval_delivery` readiness gate says whether it is). One strategy
+  sends real orders: **Gap-Up Fade VWAP** (`gap-fade-vwap-v1`, SHORT only),
+  despite "(paper)" in its stored name. Shamseer's decision (9 Dec): it stays
+  live to test the real order, stop and exit path, not as a proven edge --
+  its holdout was +0.0087R, t 0.27, and that holdout window (Jul 2025 - Nov
+  2026) is spent; only forward results count now. Results-day ORB
+  (`results-orb-v1`) is paper. Swing Trend Pullback and Base Breakout are
+  paper. `live_orders: false` on a strategy skips the broker entirely and
+  keeps its paper fills out of the live daily ceilings. `check_settings.py`
+  section 0 lists the desks and every strategy's mode.
+- **To end live exposure now:** Trading card › *Close all positions* (`POST /safety/close-all`, typed CLOSE ALL). It engages the emergency stop, cancels working intraday orders and market-closes every INTRADAY position; delivery is never touched. The emergency stop alone does not close anything.
 - **Monthly portfolio desk** (`app/services/portfolio_live.py`, UI: Monthly
   portfolio):
   - Settings: ₹1L a month SIP, NRI TDS, `MANUAL` mode on Zerodha Kite (read-only Kite: Claude plans, Shamseer places the orders and books the fills).
