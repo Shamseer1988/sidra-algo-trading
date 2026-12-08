@@ -15,7 +15,7 @@ from app.services import build_info as build
 from app.services.firstock.market_data import CONNECTION_STATE_KEY
 from app.services.infra_telemetry import read_infrastructure_snapshot
 from app.services.strategy_governance import build_strategy_governance
-from app.services.trading_calendar import MARKET_TIMEZONE, CalendarCoverageState, TradingCalendar
+from app.services.trading_calendar import MARKET_TIMEZONE, CalendarCoverageState, TradingCalendar, load_trading_calendar
 
 router = APIRouter(prefix="/system", tags=["System"])
 
@@ -38,11 +38,11 @@ _CALENDAR_STATUS = {
 }
 
 
-def calendar_status(checked_at: datetime) -> "ServiceStatus":
+def calendar_status(checked_at: datetime, calendar: TradingCalendar | None = None) -> "ServiceStatus":
     """The NSE calendar's coverage, in the shape every other service card uses."""
     try:
-        calendar = TradingCalendar.from_settings(get_settings())
-        coverage = calendar.coverage(checked_at.astimezone(MARKET_TIMEZONE).date())
+        effective = calendar or TradingCalendar.from_settings(get_settings())
+        coverage = effective.coverage(checked_at.astimezone(MARKET_TIMEZONE).date())
     except Exception as exc:  # noqa: BLE001 - a status card must not take the overview down
         return ServiceStatus(
             status="unknown", detail=f"Calendar unreadable: {type(exc).__name__}", checked_at=checked_at
@@ -101,16 +101,20 @@ async def version() -> VersionResponse:
 
 
 @router.get("/market-session", response_model=MarketSessionStatus)
-async def market_session(_: CurrentUser, at: datetime | None = None) -> MarketSessionStatus:
+async def market_session(_: CurrentUser, session: DbSession, at: datetime | None = None) -> MarketSessionStatus:
     settings = get_settings()
-    calendar = TradingCalendar.from_settings(settings)
+    calendar = await load_trading_calendar(session, settings)
     status = calendar.status_at(at or datetime.now(UTC))
     return MarketSessionStatus.model_validate(status.as_dict())
 
 
 @router.get("/overview", response_model=SystemOverview)
-async def overview(_: CurrentUser) -> SystemOverview:
+async def overview(_: CurrentUser, session: DbSession) -> SystemOverview:
     settings = get_settings()
+    try:
+        effective_calendar = await load_trading_calendar(session, settings)
+    except Exception:  # noqa: BLE001 - calendar fallback must never fail /overview
+        effective_calendar = None
     checked_at = datetime.now(UTC)
     database = ServiceStatus(status="offline", detail="Database unavailable", checked_at=checked_at)
     redis_status = ServiceStatus(status="offline", detail="Redis unavailable", checked_at=checked_at)
@@ -168,7 +172,7 @@ async def overview(_: CurrentUser) -> SystemOverview:
             ),
             checked_at=checked_at,
         ),
-        calendar=calendar_status(checked_at),
+        calendar=calendar_status(checked_at, effective_calendar),
         build=BuildStatus(**_this_build()),
     )
 

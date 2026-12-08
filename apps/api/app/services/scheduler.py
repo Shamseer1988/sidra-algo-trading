@@ -21,13 +21,22 @@ from apscheduler.triggers.cron import CronTrigger
 from app.core.config import Settings
 from app.db.models import AuditLog
 from app.db.session import SessionLocal
-from app.services.trading_calendar import MARKET_TIMEZONE, TradingCalendar
+from app.services.trading_calendar import MARKET_TIMEZONE, TradingCalendar, load_trading_calendar
 from app.services.upstox_auto_auth import UpstoxAutoAuthError, perform_auto_login
 
 logger = structlog.get_logger("scheduler")
 
 # Redis key that surfaces the last auto-auth result to the status API
 AUTO_AUTH_STATUS_KEY = "upstox:auto_auth:last_result"
+
+
+async def _effective_calendar(settings: Settings, fallback: TradingCalendar) -> TradingCalendar:
+    """Resolve DB-stored calendar overrides on top of .env settings, falling back cleanly if DB is stubbed."""
+    try:
+        async with SessionLocal() as session:
+            return await load_trading_calendar(session, settings)
+    except Exception:  # noqa: BLE001
+        return fallback
 
 
 async def _persist_audit(event_type: str, metadata: dict) -> None:
@@ -228,7 +237,8 @@ def _make_fyers_refresh_job(settings: Settings, calendar: TradingCalendar):
         from app.services.credential_store import effective_settings
 
         today = datetime.now(UTC).astimezone(MARKET_TIMEZONE).date()
-        if calendar.session_for(today) is None:
+        effective_cal = await _effective_calendar(settings, calendar)
+        if effective_cal.session_for(today) is None:
             return
         effective = await effective_settings(settings)
         if not effective.fyers_auto_refresh_is_configured:
@@ -279,10 +289,11 @@ def _make_job_func(settings: Settings, calendar: TradingCalendar):
         from app.services.credential_store import effective_settings
 
         effective = await effective_settings(settings)
+        effective_cal = await _effective_calendar(settings, calendar)
         if not effective.upstox_auto_auth_is_configured:
             logger.info("scheduler.auto_renewal_not_configured")
         else:
-            result = await run_upstox_auto_renewal(effective, calendar)
+            result = await run_upstox_auto_renewal(effective, effective_cal)
             status_data = {
                 "last_run_at": datetime.now(UTC).isoformat(),
                 "success": result is not None,
@@ -293,7 +304,7 @@ def _make_job_func(settings: Settings, calendar: TradingCalendar):
         # The swing desk's own account, when it trades on the one that is not
         # active. After the active account, and separately: a failure here is
         # that account's alone and never touches the intraday login above.
-        await _renew_swing_account(settings, calendar)
+        await _renew_swing_account(settings, effective_cal)
 
     return _job
 
@@ -673,8 +684,9 @@ def _make_session_open_job(settings: Settings, calendar: TradingCalendar):
     async def _job() -> None:
         from app.services.live_session_open import open_live_session
 
+        effective_cal = await _effective_calendar(settings, calendar)
         try:
-            result = await open_live_session(settings, calendar)
+            result = await open_live_session(settings, effective_cal)
         except Exception as exc:
             logger.exception("scheduler.session_open_unexpected_error")
             await _persist_audit("scheduler.live_session_open_error", {"error": f"{type(exc).__name__}: {exc}"})
@@ -691,7 +703,7 @@ def _make_session_open_job(settings: Settings, calendar: TradingCalendar):
         # on that would train the operator to ignore this channel.
         if result.step != "runtime":
             try:
-                warning = calendar_note(calendar)
+                warning = calendar_note(effective_cal)
             except Exception as exc:  # noqa: BLE001 - a note must never stop the morning alert
                 logger.warning("scheduler.calendar_note_failed", error=str(exc))
                 warning = None
@@ -711,7 +723,7 @@ def _make_reconciliation_refresh_job(settings: Settings, calendar: TradingCalend
     async def _job() -> None:
         from app.services.live_session_open import refresh_reconciliation
 
-        result = await refresh_reconciliation(settings, calendar)
+        result = await refresh_reconciliation(settings, await _effective_calendar(settings, calendar))
         if not result.ran:
             logger.debug("scheduler.reconciliation_refresh_skipped", step=result.step, detail=result.detail)
             return
@@ -772,7 +784,7 @@ def _make_exit_sweep_job(settings: Settings, calendar: TradingCalendar):
     async def _job() -> None:
         from app.services.live_exit_manager import sweep_live_exits
 
-        result = await sweep_live_exits(settings, calendar)
+        result = await sweep_live_exits(settings, await _effective_calendar(settings, calendar))
         if not result.ran:
             logger.debug("scheduler.exit_sweep_skipped", step=result.step, detail=result.detail)
             return
@@ -894,7 +906,8 @@ def _make_demotion_job(settings: Settings, calendar: TradingCalendar):
         from app.services import demotion_rule
 
         today = datetime.now(UTC).astimezone(MARKET_TIMEZONE).date()
-        if calendar.session_for(today) is None:
+        effective_cal = await _effective_calendar(settings, calendar)
+        if effective_cal.session_for(today) is None:
             return
         try:
             async with SessionLocal() as session:
@@ -918,8 +931,9 @@ def _make_portfolio_live_job(settings: Settings, calendar: TradingCalendar):
     async def _job() -> None:
         from app.services.portfolio_live import tick
 
+        effective_cal = await _effective_calendar(settings, calendar)
         try:
-            step = await tick(settings, calendar)
+            step = await tick(settings, effective_cal)
         except Exception as exc:  # noqa: BLE001 - a failed run is retried in two minutes
             logger.exception("scheduler.portfolio_live_failed", error=str(exc))
             return
@@ -935,8 +949,9 @@ def _make_sip_reminder_job(settings: Settings, calendar: TradingCalendar):
     async def _job() -> None:
         from app.services.portfolio_manual import remind
 
+        effective_cal = await _effective_calendar(settings, calendar)
         try:
-            step = await remind(settings, calendar)
+            step = await remind(settings, effective_cal)
         except Exception as exc:  # noqa: BLE001
             logger.exception("scheduler.sip_reminder_failed", error=str(exc))
             return
@@ -1192,7 +1207,7 @@ async def check_and_renew_on_startup(settings: Settings) -> None:
         pass  # token missing or expired → proceed with renewal
 
     logger.info("scheduler.startup_renewal_needed")
-    calendar = TradingCalendar.from_settings(settings)
+    calendar = await _effective_calendar(settings, TradingCalendar.from_settings(settings))
     result = await run_upstox_auto_renewal(settings, calendar, trigger="Server Startup")
     if result:
         await _publish_status_to_redis(

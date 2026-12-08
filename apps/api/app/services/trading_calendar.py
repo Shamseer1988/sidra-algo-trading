@@ -134,6 +134,12 @@ def _parse_special_sessions(value: str) -> dict[date, TradingSession]:
     return sessions
 
 
+# DB application_settings key for operator-confirmed calendar years / holidays /
+# special sessions so confirming an upcoming year's official NSE circular takes
+# effect immediately without editing .env or restarting containers.
+CALENDAR_OVERRIDES_KEY = "nse_calendar_overrides"
+
+
 class TradingCalendar:
     """Classifies NSE session state using confirmed calendars and overrides."""
 
@@ -142,14 +148,20 @@ class TradingCalendar:
         *,
         confirmed_years: set[int] | None = None,
         holiday_overrides: set[date] | None = None,
+        holiday_labels: dict[date, str] | None = None,
         special_sessions: dict[date, TradingSession] | None = None,
     ) -> None:
         self._confirmed_years = confirmed_years or {2026}
         self._holidays: dict[date, str] = {}
         for table in BUILT_IN_HOLIDAYS.values():
             self._holidays.update(table)
-        self._override_years = {item.year for item in holiday_overrides or set()}
-        self._holidays.update({item: "Operator-configured exchange holiday" for item in holiday_overrides or set()})
+        all_overrides: dict[date, str] = {
+            item: "Operator-configured exchange holiday" for item in (holiday_overrides or set())
+        }
+        if holiday_labels:
+            all_overrides.update(holiday_labels)
+        self._override_years = {item.year for item in all_overrides}
+        self._holidays.update(all_overrides)
         self._special_sessions = special_sessions or {}
 
     def has_holiday_list(self, year: int) -> bool:
@@ -220,6 +232,52 @@ class TradingCalendar:
             special_sessions=special_sessions,
         )
 
+    @classmethod
+    def from_settings_and_overrides(cls, settings: Settings, overrides: dict | None) -> "TradingCalendar":
+        """Build a calendar merging DB-stored operator overrides on top of .env settings.
+
+        Still enforces fail-closed semantics: a year is usable only when both
+        confirmed AND backed by at least one holiday date (built-in or supplied).
+        """
+        base = cls.from_settings(settings)
+        if not overrides or not isinstance(overrides, dict):
+            return base
+        years = set(base._confirmed_years)
+        for y in overrides.get("confirmed_years") or []:
+            years.add(int(y))
+        holiday_labels: dict[date, str] = {}
+        for item in overrides.get("holidays") or []:
+            if isinstance(item, str) and item.strip():
+                holiday_labels[date.fromisoformat(item.strip())] = "Operator-configured exchange holiday"
+            elif isinstance(item, dict) and item.get("date"):
+                d = date.fromisoformat(str(item["date"]).strip())
+                lbl = str(item.get("label") or "Operator-configured exchange holiday").strip()
+                holiday_labels[d] = lbl or "Operator-configured exchange holiday"
+        special = dict(base._special_sessions)
+        for item in overrides.get("special_sessions") or []:
+            if isinstance(item, str) and item.strip():
+                special.update(_parse_special_sessions(item))
+            elif isinstance(item, dict) and item.get("date") and item.get("open") and item.get("close"):
+                d = date.fromisoformat(str(item["date"]).strip())
+                o_t = time.fromisoformat(str(item["open"]).strip())
+                c_t = time.fromisoformat(str(item["close"]).strip())
+                special[d] = TradingSession(
+                    trading_date=d,
+                    pre_open=o_t,
+                    regular_open=o_t,
+                    regular_close=c_t,
+                    post_market_close=c_t,
+                    is_special=True,
+                    label=str(item.get("label") or "NSE special trading session"),
+                )
+        env_overrides = _parse_dates(settings.nse_holiday_overrides)
+        return cls(
+            confirmed_years=years,
+            holiday_overrides=env_overrides,
+            holiday_labels=holiday_labels,
+            special_sessions=special,
+        )
+
     def session_for(self, trading_date: date) -> TradingSession | None:
         special = self._special_sessions.get(trading_date)
         if special is not None:
@@ -268,3 +326,15 @@ class TradingCalendar:
 
 
 DEFAULT_TRADING_CALENDAR = TradingCalendar()
+
+
+async def load_trading_calendar(session, settings: Settings) -> TradingCalendar:  # noqa: ANN001
+    """Load the runtime trading calendar merging DB overrides on top of .env settings."""
+    from app.db.models import ApplicationSetting
+
+    row = await session.get(ApplicationSetting, CALENDAR_OVERRIDES_KEY)
+    overrides = row.value if row and isinstance(row.value, dict) else None
+    try:
+        return TradingCalendar.from_settings_and_overrides(settings, overrides)
+    except ValueError:
+        return TradingCalendar.from_settings(settings)

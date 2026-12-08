@@ -188,6 +188,11 @@ def _plausible_range(submissions: list[LiveOrderSubmission], position: BrokerPos
     return gross_long, gross_short
 
 
+def _book_name(adapter: BrokerAdapter) -> str:
+    desk = getattr(adapter, "desk", None)
+    return f"{adapter.name}/{desk}" if desk else adapter.name
+
+
 async def reconcile_brokers(session: AsyncSession, adapters: list[BrokerAdapter]) -> LiveReconciliationReport:
     """Reconcile every broker a desk trades through; one verdict for all of them.
 
@@ -202,7 +207,8 @@ async def reconcile_brokers(session: AsyncSession, adapters: list[BrokerAdapter]
     if len(adapters) == 1:
         return await reconcile_live_execution(session, adapters[0])
     reports = [
-        (adapter.name, await reconcile_live_execution(session, adapter, only_this_broker=True)) for adapter in adapters
+        (_book_name(adapter), await reconcile_live_execution(session, adapter, only_this_broker=True))
+        for adapter in adapters
     ]
     findings: list[Finding] = []
     seen: set[tuple] = set()
@@ -297,6 +303,13 @@ async def reconcile_live_execution(
         for item in submissions
         if not this_broker or not (item.broker or "").strip() or item.broker.strip().upper() == this_broker
     ]
+    # Two Upstox accounts (one per desk) are two books: only this account's desk.
+    this_desk = getattr(adapter, "desk", None) if only_this_broker else None
+    if this_desk:
+        from app.services.desks import normalise_desk
+
+        wanted = normalise_desk(this_desk)
+        submissions = [item for item in submissions if normalise_desk(item.desk or "INTRADAY") == wanted]
     # The order book is already in hand and already names every order of ours,
     # so this is where the broker's fills get recorded -- no second call, and
     # nothing extra spent from the rate-limit budget that order placement draws

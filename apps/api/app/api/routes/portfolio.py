@@ -136,6 +136,9 @@ async def portfolio_live(session: DbSession, _: CurrentUser) -> dict:
         "tax": pm.tax_summary(book),
         "zerodha": {"token_valid_until": await zerodha_read.valid_until()},
         "order_text": pm.copy_text(plan) if plan and plan.get("lines") else "",
+        "variants": [
+            {"id": v.id, "name": v.name, "evidence": v.evidence, "note": v.note} for v in pd.VARIANTS.values()
+        ],
         "disclaimer": (
             "Real money. The mechanical output of the chosen rule, not investment advice. "
             + (
@@ -274,13 +277,13 @@ async def manual_replan(
 ) -> dict:
     """Make today's plan now: after a refusal, or without reading Zerodha's holdings."""
     from app.services import portfolio_manual as pm
-    from app.services.trading_calendar import TradingCalendar
+    from app.services.trading_calendar import load_trading_calendar
 
     try:
         return await pm.replan(
             session,
             settings,
-            TradingCalendar.from_settings(settings),
+            await load_trading_calendar(session, settings),
             _today(),
             skip_broker_check=request.skip_broker_check,
             user_id=user.id,
@@ -358,6 +361,106 @@ async def manual_tds(
         return await pm.record_tds(session, request.day, request.amount, user.id)
     except ValueError as exc:
         raise _conflict(exc) from exc
+
+
+class CashAdjustmentRequest(BaseModel):
+    day: date
+    amount: Decimal = Field(ge=-100_000_000, le=100_000_000)
+    note: str = Field(min_length=10, max_length=200)
+
+
+@router.post("/live/cash")
+async def live_cash_adjustment(
+    request: CashAdjustmentRequest, session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> dict:
+    """A deposit (+), withdrawal (-) or broker-cash reconciliation on the live desk's book. Audited."""
+    from app.services import portfolio_live as pl
+
+    try:
+        return await pl.adjust_cash(session, request.day, request.amount, request.note, user.id)
+    except ValueError as exc:
+        raise _conflict(exc) from exc
+
+
+# ---------------------------------------------------------------- NSE calendar (confirm a year from the official circular)
+
+
+class CalendarHoliday(BaseModel):
+    day: date
+    label: str = Field(default="NSE trading holiday", max_length=120)
+
+
+class CalendarOverridesRequest(BaseModel):
+    confirmed_years: list[int] = Field(default_factory=list)
+    holidays: list[CalendarHoliday] = Field(default_factory=list)
+    reason: str = Field(min_length=10, max_length=300)
+
+
+@router.get("/calendar")
+async def get_calendar(session: DbSession, settings: AppSettings, _: CurrentUser) -> dict:
+    """The operator-confirmed NSE calendar years and holidays, and today's coverage verdict."""
+    from app.services.trading_calendar import CALENDAR_OVERRIDES_KEY, load_trading_calendar
+
+    row = await session.get(ApplicationSetting, CALENDAR_OVERRIDES_KEY)
+    stored = row.value if row and isinstance(row.value, dict) else {"confirmed_years": [], "holidays": []}
+    calendar = await load_trading_calendar(session, settings)
+    today = _today()
+    coverage = calendar.coverage(today)
+    return {
+        "overrides": stored,
+        "env_confirmed_years": sorted(settings.calendar_confirmed_years),
+        "usable": {str(y): calendar.year_is_usable(y) for y in (today.year, today.year + 1)},
+        "coverage": {
+            "state": coverage.state.value,
+            "detail": coverage.detail,
+            "current_year": coverage.current_year,
+            "next_year": coverage.next_year,
+            "days_until_next_year": coverage.days_until_next_year,
+        },
+    }
+
+
+@router.put("/calendar")
+async def save_calendar(
+    request: CalendarOverridesRequest,
+    session: DbSession,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """Confirm a year from NSE's official holiday circular. A year with no holiday list stays unusable."""
+    from app.services.trading_calendar import CALENDAR_OVERRIDES_KEY
+
+    holidays_by_year: dict[int, int] = {}
+    for item in request.holidays:
+        holidays_by_year[item.day.year] = holidays_by_year.get(item.day.year, 0) + 1
+    bare = [y for y in request.confirmed_years if not holidays_by_year.get(y) and y > 2026]
+    if bare:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Add the official NSE holidays for {', '.join(map(str, bare))} before confirming the year.",
+        )
+    after = {
+        "confirmed_years": sorted(set(request.confirmed_years)),
+        "holidays": [
+            {"date": h.day.isoformat(), "label": h.label.strip() or "NSE trading holiday"}
+            for h in sorted(request.holidays, key=lambda h: h.day)
+        ],
+    }
+    row = await session.get(ApplicationSetting, CALENDAR_OVERRIDES_KEY)
+    before = row.value if row and isinstance(row.value, dict) else {}
+    if row is None:
+        session.add(ApplicationSetting(key=CALENDAR_OVERRIDES_KEY, value=after, updated_by_user_id=user.id))
+    else:
+        row.value, row.updated_by_user_id = after, user.id
+    await record_revision(session, CALENDAR_OVERRIDES_KEY, after, summarise(before, after), changed_by_user_id=user.id)
+    session.add(
+        AuditLog(
+            user_id=user.id,
+            event_type="settings.nse_calendar_changed",
+            metadata_json={"from": before, "to": after, "reason": request.reason},
+        )
+    )
+    await session.commit()
+    return after
 
 
 @router.post("/live/manual/refund")

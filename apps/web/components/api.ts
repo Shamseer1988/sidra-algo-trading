@@ -565,7 +565,7 @@ export type PortfolioLiveSettings = { enabled: boolean; variant: string; capital
 export type PortfolioLiveLine = { n: number; side: "BUY" | "SELL"; token: string; symbol: string; quantity: number; ref_price: string; limit_price: string; reason: string; status: string; filled: number; average_price: string | null; detail: string; applied?: number; fill_source?: string };
 export type FillReading = { source: "KITE" | "CSV" | "MANUAL"; read_at: string; filename?: string; lines: { n: number; filled: number; average_price: string | null }[]; outside: { symbol: string; side: string; quantity: number; average_price: string | null; note: string }[]; warnings: string[] };
 export type PortfolioLivePlan = { id: string; created_on: string; month: string; variant: string; mode?: string; status: string; lines: PortfolioLiveLine[]; warnings: string[]; refused: string | null; value?: string; peak_value?: string; drawdown?: string; buys_halted?: boolean; cash?: string; signal_date?: string; reading?: FillReading | null; confirmations?: { at: string; tds: string; cash_change: string }[] };
-export type PortfolioLive = { settings: PortfolioLiveSettings; book: { started_on: string; contributed: string; cash: string; peak_value: string; sip_total?: string; lots: { token: string; symbol: string; quantity: number; buy_date: string; price: string }[] } | null; plan: PortfolioLivePlan | null; today: string; disclaimer: string; tax: { tds_estimated: string; tds_actual: string; refunds: string }; zerodha: { token_valid_until: string | null }; order_text: string };
+export type PortfolioLive = { settings: PortfolioLiveSettings; book: { started_on: string; contributed: string; cash: string; peak_value: string; sip_total?: string; lots: { token: string; symbol: string; quantity: number; buy_date: string; price: string }[] } | null; plan: PortfolioLivePlan | null; today: string; disclaimer: string; tax: { tds_estimated: string; tds_actual: string; refunds: string }; zerodha: { token_valid_until: string | null }; order_text: string; variants?: PortfolioVariantInfo[] };
 export type SafetyStatus = { paper_tracking_enabled: boolean; application_mode: string; live_trading_enabled: boolean; live_execution_available: boolean; emergency_stop_active: boolean; emergency_stop_reason: string | null; emergency_stop_source: string | null; emergency_stop_at: string | null };
 export type DrawdownBreaker = { level: "OK" | "REDUCED" | "HALTED" | "WEEK_HALTED" | string; blocks_entries: boolean; risk_multiplier: string; detail: string; capital: string; baseline_date: string; cumulative_net: string; peak_net: string; drawdown_rs: string; week_net: string; reduce_at_rs: string; halt_at_rs: string; week_halt_at_rs: string; last_reset_reason: string | null; last_reset_at: string | null };
 export type TelegramStatus = { configured: boolean; webhook_configured: boolean; inbound_enabled: boolean; detail: string };
@@ -725,6 +725,12 @@ export type PortfolioBook = {
   last_run: PortfolioRun | null;
 };
 export type PortfolioVariantInfo = { id: string; name: string; evidence: string; note: string };
+export type NseCalendar = {
+  overrides: { confirmed_years: number[]; holidays: { date: string; label: string }[] };
+  env_confirmed_years: number[];
+  usable: Record<string, boolean>;
+  coverage: Record<string, unknown> | string;
+};
 export type PortfolioOverview = { settings: PortfolioSettings; paper_only: boolean; books: PortfolioBook[]; variants: PortfolioVariantInfo[]; disclaimer: string };
 export type PortfolioPreview = { as_of: string | null; universe?: number; variants: Record<string, PortfolioRankRow[]> };
 export type InfraHost = { role: string; label: string; hostname: string; cpu_count: number; load_1m: number | null; load_5m: number | null; load_15m: number | null; mem_used_mb: number | null; mem_total_mb: number | null; mem_used_percent: number | null; disk_used_gb: number | null; disk_total_gb: number | null; disk_used_percent: number | null; uptime_seconds: number | null; commit: string; observed_at: string; age_seconds: number | null; status: string };
@@ -816,6 +822,11 @@ export const api = {
     request<unknown>("/portfolio/live/manual/tds", { method: "POST", body: JSON.stringify({ day, amount }) }),
   manualRefund: (day: string, amount: number, note: string) =>
     request<unknown>("/portfolio/live/manual/refund", { method: "POST", body: JSON.stringify({ day, amount, note }) }),
+  portfolioLiveCash: (day: string, amount: number, note: string) =>
+    request<unknown>("/portfolio/live/cash", { method: "POST", body: JSON.stringify({ day, amount, note }) }),
+  nseCalendar: () => request<NseCalendar>("/portfolio/calendar"),
+  saveNseCalendar: (value: { confirmed_years: number[]; holidays: { day: string; label: string }[]; reason: string }) =>
+    request<unknown>("/portfolio/calendar", { method: "PUT", body: JSON.stringify(value) }),
   portfolioSettings: () => request<PortfolioSettings>("/portfolio/settings"),
   savePortfolioSettings: (value: PortfolioSettings & { reason: string | null }) =>
     request<PortfolioSettings>("/portfolio/settings", { method: "PUT", body: JSON.stringify(value) }),
