@@ -1363,11 +1363,56 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
 
 
 async def check_and_renew_on_startup(settings: Settings) -> None:
-    """If the stored token is expired or missing, attempt immediate renewal.
+    """If a stored token is expired or missing, attempt immediate renewal.
 
     Called during FastAPI lifespan startup so a server restart after 08:30
-    still gets a fresh token.
+    still gets a fresh token -- for the active account, then for the swing
+    desk's own account when it trades on the other one.
     """
+    try:
+        await _renew_active_on_startup(settings)
+    finally:
+        await _renew_swing_account_on_startup(settings)
+
+
+async def _renew_swing_account_on_startup(settings: Settings) -> None:
+    """The swing desk's account, only if its token is missing. Never raises.
+
+    On 9 Dec 2026 an api restart at 03:36 renewed the active account alone:
+    Upstox tokens lapse at 03:30, the swing desk trades on Account 2, and the
+    reconcile reads both books, so the 08:45 open would have refused at
+    "broker" had the 08:30 job not got there first. A restart after 08:30
+    would have left the day closed.
+    """
+    from app.services import upstox_accounts
+    from app.services.credential_store import account_settings
+    from app.services.live_execution_gateway import upstox_accounts_in_use
+    from app.services.upstox_oauth import load_access_token
+
+    try:
+        async with SessionLocal() as session:
+            accounts = await upstox_accounts_in_use(session)
+        for account in accounts[1:]:
+            named = await account_settings(settings, account)
+            try:
+                if await load_access_token(named, account):
+                    logger.info("scheduler.startup_token_valid", account=account)
+                    continue
+            except Exception:  # noqa: BLE001,S110 - missing or expired: renew below
+                pass
+            if not named.upstox_auto_auth_is_configured:
+                logger.info("scheduler.auto_renewal_not_configured", account=account)
+                continue
+            label = upstox_accounts.LABELS[account]
+            calendar = await _effective_calendar(settings, TradingCalendar.from_settings(settings))
+            await run_upstox_auto_renewal(
+                named, calendar, trigger=f"Server Startup, swing desk {label}", account=account
+            )
+    except Exception:  # noqa: BLE001 - startup must not fail on the second account
+        logger.exception("scheduler.startup_swing_renewal_failed")
+
+
+async def _renew_active_on_startup(settings: Settings) -> None:
     from app.services.credential_store import effective_settings
 
     settings = await effective_settings(settings)
