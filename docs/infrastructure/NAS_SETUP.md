@@ -5,7 +5,7 @@ address 192.168.150.50. Full step-by-step with screenshots-free instructions: HT
 
 ## Prerequisites
 - DSM installed, a storage pool and `/volume1` created, static IP `192.168.150.50` (router reservation or DSM static) `[TO BE VERIFIED: gateway, DNS]`.
-- Packages: **Container Manager** (provides Docker + `docker compose`), **Git Server** (provides `git`) or Entware git `[TO BE VERIFIED which one provides /usr/bin/git on the current NAS]`.
+- Packages: **Container Manager** (provides Docker + `docker compose`), **Git** (Synology package; `/usr/bin/git` → `/var/packages/Git/target/bin/git`, git 2.39.1).
 - Control Panel → Terminal & SNMP → Enable SSH. Control Panel → User → Advanced → Enable user home service.
 - APC UPS on USB; Control Panel → Hardware & Power → UPS → enable, **Enable network UPS server**, permitted client 192.168.150.35 (Z2).
 
