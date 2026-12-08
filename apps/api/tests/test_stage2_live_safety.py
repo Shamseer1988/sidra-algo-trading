@@ -2,7 +2,6 @@
 
 import sys
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -22,15 +21,17 @@ from app.services.broker_adapter import (
     FirstockAdapter,
     UpstoxAdapter,
 )
+from app.services.exit_rules import BREAKEVEN_AT_R, ExitRules
+from app.services.firstock.client import FirstockSession
 from app.services.firstock.orders import (
-    FirstockOrdersClient,
     FirstockRateLimitError,
+    FirstockReportClient,
     FirstockTransportUnknown,
 )
 from app.services.firstock.orders import (
     shared_rate_limiter as firstock_shared_rate_limiter,
 )
-from app.services.live_exit_manager import ExitRules, ExitSweepOutcome, PositionExit
+from app.services.live_exit_manager import ExitSweepOutcome, PositionExit
 from app.services.live_order_recovery import (
     CONFIRM_NOT_AT_BROKER,
     NEEDS_REVIEW,
@@ -38,19 +39,20 @@ from app.services.live_order_recovery import (
     RESOLVED_PLACED,
     clear_submission,
 )
-from app.services.live_reconciliation import BrokerPosition, _plausible_range
+from app.services.live_reconciliation import _plausible_range
 from app.services.safety import emergency_stop
 from app.services.upstox_orders import (
     RateLimiter,
-    UpstoxOrdersClient,
     UpstoxRateLimitError,
+    UpstoxReportClient,
+    UpstoxSession,
     UpstoxTransportUnknown,
 )
 from app.services.upstox_orders import (
     shared_rate_limiter as upstox_shared_rate_limiter,
 )
 from app.services.upstox_portfolio_streamer import (
-    PortfolioStreamStreamer,
+    UpstoxPortfolioStreamerService,
     canonical_order_status,
     normalize_portfolio_message,
 )
@@ -160,9 +162,10 @@ async def test_b1_clear_submission_marks_not_placed_when_absent_from_book() -> N
 )
 def test_b2_exit_sweep_noteworthy_surfaces_unprotected_states(action: str, expected_noteworthy: bool) -> None:
     outcome = ExitSweepOutcome(
-        checked_at=datetime.now(UTC),
-        live=True,
-        exits=[PositionExit(symbol="RVNL", action=action, detail="test", quantity=10)],
+        ran=True,
+        step="checked",
+        detail="test",
+        exits=[PositionExit(symbol="RVNL", acted=False, step=action, detail="test", quantity=10)],
     )
     assert (len(outcome.noteworthy) == 1) is expected_noteworthy
 
@@ -188,7 +191,6 @@ async def test_b2_trail_stop_aborts_when_live_ltp_already_touched_breakeven() ->
 
     adapter = _FakeTrailAdapter()
     pos = BrokerPositionRecord(
-        exchange="NSE_EQ",
         symbol="RVNL",
         instrument_token="NSE_EQ|INE415G01027",
         net_quantity=Decimal("10"),
@@ -200,7 +202,7 @@ async def test_b2_trail_stop_aborts_when_live_ltp_already_touched_breakeven() ->
         instrument_token="NSE_EQ|INE415G01027",
         side="LONG",
         entry_price=Decimal("100.00"),
-        stop_loss=Decimal("95.00"),
+        stop_price=Decimal("95.00"),
         trailing_stop_price=None,
     )
     working_sub = SimpleNamespace(
@@ -223,13 +225,15 @@ async def test_b2_trail_stop_aborts_when_live_ltp_already_touched_breakeven() ->
         )
     ]
     candle = SimpleNamespace(
-        high=Decimal("103.00"),
+        high=Decimal("106.00"),
         low=Decimal("99.50"),
-        close=Decimal("100.20"),
+        close=Decimal("101.00"),
     )
-    rules = ExitRules(trail_to="BREAKEVEN", breakeven_trigger_r=1.0)
+    rules = ExitRules(trailing_rule=BREAKEVEN_AT_R, trailing_trigger_r=1.0)
     session = AsyncMock()
     session.get = AsyncMock(return_value=None)
+    session.scalar = AsyncMock(return_value=None)
+    session.scalars = AsyncMock(return_value=SimpleNamespace(all=lambda: []))
 
     result = await live_exit_manager._trail_stop(
         session,
@@ -245,7 +249,7 @@ async def test_b2_trail_stop_aborts_when_live_ltp_already_touched_breakeven() ->
         rules,
     )
     assert result is not None
-    assert result.action == "trail_blocked"
+    assert result.step == "trail_blocked"
     assert adapter.cancelled == []
     assert adapter.submitted == []
 
@@ -278,7 +282,6 @@ async def test_b3_late_fill_during_withdraw_never_reports_safely_flat() -> None:
                 return []  # initial poll lagged: shows flat
             return [
                 BrokerPositionRecord(
-                    exchange="NSE_EQ",
                     symbol="RVNL",
                     instrument_token="NSE_EQ|INE415G01027",
                     net_quantity=Decimal("10"),
@@ -324,14 +327,12 @@ async def test_h8_held_quantity_filters_by_canonical_product() -> None:
         async def normalised_positions(self) -> list[BrokerPositionRecord]:
             return [
                 BrokerPositionRecord(
-                    exchange="NSE_EQ",
                     symbol="INFY",
                     instrument_token="NSE_EQ|INE009A01021",
                     net_quantity=Decimal("5"),
                     product="DELIVERY",
                 ),
                 BrokerPositionRecord(
-                    exchange="NSE_EQ",
                     symbol="INFY",
                     instrument_token="NSE_EQ|INE009A01021",
                     net_quantity=Decimal("20"),
@@ -350,7 +351,7 @@ async def test_h8_held_quantity_filters_by_canonical_product() -> None:
 
 async def test_b10_adapters_normalise_position_product() -> None:
     class _UpstoxPosClient:
-        async def get_positions(self) -> list[dict]:
+        async def positions(self) -> list[dict]:
             return [
                 {"exchange": "NSE_EQ", "trading_symbol": "INFY", "instrument_token": "T1", "quantity": 4, "product": "I"},
                 {"exchange": "NSE_EQ", "trading_symbol": "TCS", "instrument_token": "T2", "quantity": 2, "product": "D"},
@@ -379,17 +380,21 @@ async def test_h1_shared_rate_limiters_deduplicate_per_event_loop() -> None:
 
 
 def test_b6_http_5xx_raises_transport_unknown() -> None:
-    client = UpstoxOrdersClient(access_token="tok", sandbox=True)
-    resp = httpx.Response(
-        503,
-        json={"status": "error", "errors": [{"errorCode": "UDAPI1000", "message": "upstream unavailable"}]},
-    )
+    client = UpstoxReportClient(Settings(), UpstoxSession(access_token="tok"))
     with pytest.raises(UpstoxTransportUnknown, match="503"):
-        client._raise_for_error(resp, "POST", "/v3/order/place")
+        client._raise_for_error(
+            "POST",
+            "/v3/order/place",
+            503,
+            {"status": "error", "errors": [{"errorCode": "UDAPI1000", "message": "upstream unavailable"}]},
+        )
 
 
 async def test_b6_firstock_http_502_raises_transport_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
-    client = FirstockOrdersClient(user_id="U1", jkey="J1")
+    client = FirstockReportClient(
+        SimpleNamespace(firstock_rate_limit_per_second=1000.0),  # type: ignore[arg-type]
+        FirstockSession(user_id="U1", session_token="J1"),
+    )
 
     class _FakeAsyncClient:
         def __init__(self, **_kwargs: object) -> None:
@@ -514,7 +519,6 @@ async def test_h2_projected_exposure_refuses_oversized_candidate(monkeypatch: py
         async def normalised_positions(self) -> list[BrokerPositionRecord]:
             return [
                 BrokerPositionRecord(
-                    exchange="NSE_EQ",
                     symbol="T0",
                     instrument_token="NSE_EQ|T0",
                     net_quantity=Decimal("10"),
@@ -526,9 +530,11 @@ async def test_h2_projected_exposure_refuses_oversized_candidate(monkeypatch: py
     order = BrokerOrder(
         instrument_token="NSE_EQ|T2",
         side="BUY",
-        order_type="LIMIT",
         quantity=25,
+        order_type="LIMIT",
+        product="INTRADAY",
         price=Decimal("200"),  # candidate = 5000 => projected 4000 + 2000 + 5000 = 11000 > 10000
+        client_order_id="sidra-h2-1",
     )
     desc = BrokerOrderDescription(resolved=True, exchange="NSE_EQ", symbol="T2")
     chk = await live_risk._live_position_check(_FakeSession(), _FakeAdapter(), _FakeControls(), order, desc)  # type: ignore[arg-type]
@@ -549,9 +555,11 @@ async def test_h3_cost_and_liquidity_gates_refuse_when_configured(monkeypatch: p
     order = BrokerOrder(
         instrument_token="NSE_EQ|INFY",
         side="BUY",
-        order_type="LIMIT",
         quantity=100,
+        order_type="LIMIT",
+        product="INTRADAY",
         price=Decimal("1000.00"),
+        client_order_id="sidra-h3-1",
     )
     checks = await live_risk._cost_and_liquidity_checks(
         session,
@@ -594,7 +602,7 @@ def test_h4_streamer_status_map_and_position_event_key() -> None:
 
 
 async def test_h4_streamer_resets_backoff_after_healthy_connection(monkeypatch: pytest.MonkeyPatch) -> None:
-    streamer = PortfolioStreamStreamer(Settings())
+    streamer = UpstoxPortfolioStreamerService(Settings())
     sleeps: list[float] = []
     outcomes = iter([False, False, True])
 
@@ -626,7 +634,7 @@ async def test_h4_streamer_resets_backoff_after_healthy_connection(monkeypatch: 
 
 
 def test_h5_plausible_range_skips_zero_fill_cancelled_orders() -> None:
-    pos = BrokerPosition(instrument_token="NSE_EQ|RVNL", trading_symbol="RVNL", net_quantity=Decimal("10"))
+    pos = BrokerPositionRecord(symbol="RVNL", net_quantity=Decimal("10"), instrument_token="NSE_EQ|RVNL")
     subs = [
         SimpleNamespace(
             status="ACCEPTED",
