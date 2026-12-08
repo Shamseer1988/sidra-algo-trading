@@ -12,7 +12,7 @@ from app.db.models import ScanUniverseEntry, User, UserRole
 from app.services import watchlist_store
 from app.services.indicator_settings import effective as effective_settings
 from app.services.trading_symbols import resolve_script_names
-from app.services.universe import ranking_is_on, refresh_universe
+from app.services.universe import configured_universe_size, ranking_is_on, refresh_universe
 
 router = APIRouter(prefix="/universe", tags=["Universe"])
 
@@ -93,7 +93,7 @@ async def universe_summary(
     return UniverseSummaryResponse(
         session_date=target.isoformat(),
         enabled=await ranking_is_on(settings),
-        universe_size=settings.universe_size,
+        universe_size=await configured_universe_size(settings),
         total_candidates=len(rows),
         eligible=sum(row.eligible for row in rows),
         selected=sum(row.selected for row in rows),
@@ -118,7 +118,7 @@ async def rebuild_universe(
     return UniverseSummaryResponse(
         session_date=target.isoformat(),
         enabled=await ranking_is_on(settings),
-        universe_size=settings.universe_size,
+        universe_size=await configured_universe_size(settings),
         total_candidates=len(rows),
         eligible=sum(row.eligible for row in rows),
         selected=sum(row.selected for row in rows),

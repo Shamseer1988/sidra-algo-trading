@@ -39,7 +39,7 @@ import { DiagnosticsPanel } from "../features/reports/diagnostics-panel";
 import { SystemHealthPanel } from "../features/system/system-health-panel";
 import { WorkspaceTabs } from "./layout/workspace-tabs";
 import { deskState, deskVisible } from "../lib/desks";
-import { defaultTab, navigationSections, workspaceTabs, type WorkspaceId } from "../lib/navigation";
+import { defaultTab, navigationSections, workspaceMeta, workspaceTabs, type WorkspaceId } from "../lib/navigation";
 import { CheckCircle2, XCircle, Info, X } from "lucide-react";
 
 type ToastKind = "success" | "error" | "info";
@@ -71,6 +71,32 @@ export function AppShell() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [loading, setLoading] = useState(true);
+  const hashSyncedRef = useRef(false);
+  useEffect(() => {
+    const raw = window.location.hash.replace(/^#/, "");
+    if (raw) {
+      const [wsPart, tabPart] = raw.split("/");
+      if (wsPart && wsPart in workspaceMeta) {
+        const nextWs = wsPart as WorkspaceId;
+        setActive(nextWs);
+        const validTabs = workspaceTabs[nextWs];
+        if (tabPart && validTabs?.some((item) => item.id === tabPart)) {
+          setTab(tabPart);
+        } else {
+          setTab(defaultTab(nextWs));
+        }
+      }
+    }
+    hashSyncedRef.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (!hashSyncedRef.current) return;
+    const hash = tab ? `#${active}/${tab}` : `#${active}`;
+    if (window.location.hash !== hash) {
+      window.history.replaceState(null, "", hash);
+    }
+  }, [active, tab]);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const dismissToast = useCallback((id: number) => setToasts((current) => current.filter((item) => item.id !== id)), []);
@@ -214,7 +240,7 @@ export function AppShell() {
       content = <OrdersWorkspace view={showing === "positions" ? "positions" : "orders"} source={orderSource} onOpenHistory={() => selectWorkspace("history")} />;
       break;
     case "history":
-      content = showing === "journal" ? <JournalPanel signals={signals} /> : <HistoryWorkspace canOperate={Boolean(canOperate)} onMessage={setMessage} />;
+      content = showing === "journal" ? <JournalPanel signals={signals} /> : <HistoryWorkspace canOperate={Boolean(canOperate)} safety={safety} onMessage={setMessage} />;
       break;
     case "reports":
       content = showing === "diagnostics" ? <DiagnosticsPanel onMessage={setMessage} /> : <ReportsWorkspace tab={showing ?? "calendar"} onMessage={setMessage} source={reportSource} />;

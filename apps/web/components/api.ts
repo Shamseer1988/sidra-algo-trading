@@ -577,6 +577,17 @@ export type InstrumentRefreshResponse = { status: string; instrument_count: numb
 export type FirstockBrokerStatus = { configured: boolean; user_id_masked: string | null; websocket_status: string; detail: string; updated_at: string | null; subscription_count: number };
 export type UserSession = { id: string; created_at: string; expires_at: string; ip_address: string | null; user_agent: string | null };
 export type AuditLog = { id: string; event_type: string; created_at: string; user_id: string | null; ip_address: string | null; message: string | null; metadata_json: Record<string, unknown> };
+export type UnresolvedSubmission = {
+  id: string;
+  client_order_id: string;
+  trading_symbol: string;
+  transaction_type: string;
+  quantity: number;
+  status: string;
+  resolution_attempts: number;
+  resolution_detail: string | null;
+  created_at: string;
+};
 
 function csrfToken(): string | undefined {
   return document.cookie.split("; ").find((value) => value.startsWith("csrf_token="))?.split("=")[1];
@@ -917,4 +928,12 @@ export const api = {
   refreshUpstoxInstruments: () => request<InstrumentRefreshResponse>("/market-data/upstox/instruments/refresh", { method: "POST" }),
   firstockStatus: () => request<FirstockBrokerStatus>("/broker/firstock/status"),
   testFirstock: () => request<FirstockBrokerStatus>("/broker/firstock/test", { method: "POST" }),
+  unresolvedSubmissions: () => request<UnresolvedSubmission[]>("/live-shadow/submissions/unresolved"),
+  resolveSubmission: (clientOrderId: string) =>
+    request<UnresolvedSubmission>(`/live-shadow/submissions/${encodeURIComponent(clientOrderId)}/resolve`, { method: "POST" }),
+  clearSubmission: (clientOrderId: string, body: { confirmation: string; reason: string }) =>
+    request<UnresolvedSubmission>(`/live-shadow/submissions/${encodeURIComponent(clientOrderId)}/clear`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };

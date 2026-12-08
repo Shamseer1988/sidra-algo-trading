@@ -12,6 +12,7 @@ from app.api.routes.scanner import get_scanner_status
 from app.core.config import get_settings
 from app.db.session import engine
 from app.services import build_info as build
+from app.services.credential_store import effective_settings
 from app.services.firstock.market_data import CONNECTION_STATE_KEY
 from app.services.infra_telemetry import read_infrastructure_snapshot
 from app.services.strategy_governance import build_strategy_governance
@@ -111,6 +112,7 @@ async def market_session(_: CurrentUser, session: DbSession, at: datetime | None
 @router.get("/overview", response_model=SystemOverview)
 async def overview(_: CurrentUser, session: DbSession) -> SystemOverview:
     settings = get_settings()
+    effective = await effective_settings(settings)
     try:
         effective_calendar = await load_trading_calendar(session, settings)
     except Exception:  # noqa: BLE001 - calendar fallback must never fail /overview
@@ -132,10 +134,10 @@ async def overview(_: CurrentUser, session: DbSession) -> SystemOverview:
         pass
     redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
     firstock = ServiceStatus(
-        status="disconnected" if settings.firstock_is_configured else "not_configured",
+        status="disconnected" if effective.firstock_is_configured else "not_configured",
         detail="Credentials configured; scanner is stopped"
-        if settings.firstock_is_configured
-        else "Set server-side Firstock credentials to enable the market feed",
+        if effective.firstock_is_configured
+        else "Set Firstock credentials in Settings › Connections to enable",
         checked_at=checked_at,
     )
     try:
@@ -164,10 +166,10 @@ async def overview(_: CurrentUser, session: DbSession) -> SystemOverview:
         market_data=market_data,
         firstock=firstock,
         telegram=ServiceStatus(
-            status="configured" if settings.telegram_is_configured else "not_configured",
+            status="configured" if effective.telegram_is_configured else "not_configured",
             detail=(
                 "Dedicated-bot alerts are configured"
-                if settings.telegram_is_configured
+                if effective.telegram_is_configured
                 else "Set a dedicated Telegram bot token and chat ID to enable alerts"
             ),
             checked_at=checked_at,

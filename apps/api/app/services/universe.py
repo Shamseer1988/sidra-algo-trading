@@ -56,6 +56,11 @@ async def refresh_time(settings: Settings) -> str:
     return str(value) if value else str(settings.universe_refresh_time)
 
 
+async def configured_universe_size(settings: Settings) -> int:
+    """Saved target size for the dynamic scan universe, else ``settings.universe_size``."""
+    return _whole(await _stored_controls(), "universe_size", settings.universe_size)
+
+
 def _whole(stored: object | None, key: str, fallback: int) -> int:
     """A saved count, or the environment's. Zero is not a size anybody means."""
     value = getattr(stored, key, None) if stored is not None else None

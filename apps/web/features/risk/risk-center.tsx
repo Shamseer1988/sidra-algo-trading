@@ -7,6 +7,7 @@ import { api, type PaperRiskSummary, type SafetyStatus } from "../../components/
 import { formatPrice } from "../../lib/formatting";
 import { TradingCard } from "../controls/trading-card";
 import { LiveExecutionControls } from "../controls/live-controls";
+import { UnresolvedSubmissionsPanel } from "../live/unresolved-submissions-panel";
 import { DrawdownBreakerCard } from "./drawdown-breaker-card";
 
 const emptyRisk: PaperRiskSummary = {
@@ -88,6 +89,8 @@ export function RiskCenter({
       <TradingCard isAdmin={isAdmin} onMessage={onMessage} />
 
       <DrawdownBreakerCard isAdmin={isAdmin} onMessage={onMessage} />
+
+      <UnresolvedSubmissionsPanel isAdmin={isAdmin} onMessage={onMessage} />
 
       {/*
         Not collapsed. The first version of this put the panel inside a

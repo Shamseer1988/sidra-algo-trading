@@ -6,6 +6,7 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { api, type ExecutionQuality } from "../../components/api";
 import { BrokerSelect } from "../orders/source-controls";
 import type { OrderSource } from "../orders/use-order-source";
+import { istDate } from "../../lib/strategy-names";
 import { Money, percent, toNumber } from "../history/money";
 
 /**
@@ -40,10 +41,6 @@ const RANGES = [
   { days: 365, label: "Last year" },
 ];
 
-function isoDate(value: Date): string {
-  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
-}
-
 export function ExecutionQualityPanel({
   onMessage,
   source,
@@ -58,11 +55,10 @@ export function ExecutionQualityPanel({
 
   const load = useCallback(async () => {
     setLoading(true);
-    const to = new Date();
-    const from = new Date();
-    from.setDate(from.getDate() - (days - 1));
+    const to = istDate(0);
+    const from = istDate(days - 1);
     try {
-      setReport(await api.historyQuality({ from_date: isoDate(from), to_date: isoDate(to), broker }));
+      setReport(await api.historyQuality({ from_date: from, to_date: to, broker }));
     } catch (error) {
       onMessage(error instanceof Error ? error.message : "Could not load the execution report");
     } finally {
@@ -207,10 +203,10 @@ export function ExecutionQualityPanel({
                 <Figure label="Gross" value={<Money value={report.gross} signed />} />
                 <Figure
                   label="Charges"
-                  value={<Money value={report.charges_broker ?? report.charges_estimated} />}
+                  value={<Money value={report.charges_broker ?? report.charges_estimated} tone="neutral" />}
                   note={report.charges_broker !== null ? "broker's own" : "this system's estimate"}
                 />
-                <Figure label="Per trade" value={<Money value={report.charges_per_trade} />} />
+                <Figure label="Per trade" value={<Money value={report.charges_per_trade} tone="neutral" />} />
                 <Figure label="Share of gross" value={percent(report.charges_percent_of_gross)} />
               </dl>
               <p className="mt-4 text-xs text-slate-500 dark:text-slate-400">

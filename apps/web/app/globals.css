@@ -174,15 +174,15 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .terminal-table thead { color: var(--muted); background: var(--glass-muted); border-bottom: 1px solid var(--glass-border); @apply text-[10px] font-bold uppercase tracking-[.13em]; }
   .terminal-table th { @apply whitespace-nowrap px-5 py-3; }
   .terminal-table td { color: var(--text-body); border-bottom: 1px solid var(--border-subtle); @apply whitespace-nowrap px-5 py-4; }
-  .terminal-table tbody tr { @apply cursor-pointer transition-colors; }
+  .terminal-table tbody tr { @apply transition-colors; }
+  .terminal-table tbody tr.clickable-row, .terminal-table tbody tr[data-clickable="true"] { @apply cursor-pointer; }
   .terminal-table tbody tr:hover { background: var(--row-hover); }
   .terminal-table td strong { color: var(--foreground); @apply block font-medium; }
   /* A span in a cell is a sub-label under the cell's main value — except when
-     it is a badge. The exclusion list is why this rule can stay a blanket one:
-     without it, a badge inherits display:block from a selector too specific for
-     an inline-flex utility to override, and its icon and text land on separate
-     lines. */
-  .terminal-table td span:not(.status-pill):not(.badge-pill) { color: var(--muted); @apply mt-1 block text-xs; }
+     it is a badge, monetary value, or inline span. Using explicit exclusions
+     keeps legacy table markup intact while never overriding Money P&L colours. */
+  .cell-sub { color: var(--muted); @apply mt-1 block text-xs; }
+  .terminal-table td span:not(.status-pill):not(.badge-pill):not(.money-figure):not(.cell-inline) { color: var(--muted); @apply mt-1 block text-xs; }
   /* A workspace's tabs. Underline rather than pill because the strip sits
      directly under the page title and a row of pills there reads as a second
      navigation menu, which is the thing this restructure removed. */
@@ -256,8 +256,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 :root[data-theme="light"] :is(.text-white, .text-slate-100, .text-slate-200, .hover\:text-white:hover, .hover\:text-slate-200:hover) { color: var(--foreground); }
 :root[data-theme="light"] :is(.text-slate-300, .hover\:text-slate-300:hover) { color: var(--text-body); }
 :root[data-theme="light"] :is(.text-slate-400, .hover\:text-slate-400:hover) { color: #475569; }
-:root[data-theme="light"] .text-slate-500 { color: var(--muted); }
-:root[data-theme="light"] :is(.text-emerald-200, .text-emerald-300, .text-emerald-400, .text-emerald-500, .text-bullish, .hover\:text-emerald-400:hover, .focus\:text-emerald-400:focus) { color: #047857; }
+:root[data-theme="light"] .text-slate-500, :root[data-theme="light"] .text-slate-600 { color: var(--muted); }
+:root[data-theme="light"] :is(.text-emerald-100, .text-emerald-200, .text-emerald-300, .text-emerald-400, .text-emerald-500, .text-bullish, .hover\:text-emerald-400:hover, .focus\:text-emerald-400:focus) { color: #047857; }
 :root[data-theme="light"] :is(.text-rose-200, .text-rose-200\/90, .text-rose-300, .text-rose-400, .text-rose-500, .text-bearish, .hover\:text-rose-200:hover) { color: #be123c; }
 :root[data-theme="light"] .text-rose-100 { color: #881337; }
 :root[data-theme="light"] :is(.text-amber-200, .text-amber-300, .text-amber-400, .text-amber-500, .text-watch) { color: #a15c07; }
@@ -268,7 +268,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 
 :root[data-theme="light"] :is(.bg-slate-800, .bg-slate-800\/40, .bg-slate-800\/60, .bg-slate-700\/40, .bg-slate-900\/50, .bg-slate-950\/60, .hover\:bg-slate-800\/40:hover) { background-color: rgba(15, 23, 42, .05); }
 :root[data-theme="light"] .bg-slate-600 { background-color: #cbd5e1; }
-:root[data-theme="light"] :is(.bg-emerald-950\/20, .bg-emerald-500\/10) { background-color: rgba(16, 185, 129, .1); }
+:root[data-theme="light"] :is(.bg-emerald-950\/20, .bg-emerald-950\/30, .bg-emerald-500\/10) { background-color: rgba(16, 185, 129, .1); }
 :root[data-theme="light"] :is(.bg-rose-950\/20, .bg-rose-950\/25, .bg-rose-950\/30, .bg-rose-950\/40) { background-color: rgba(244, 63, 94, .09); }
 :root[data-theme="light"] :is(.bg-amber-950\/20, .bg-amber-950\/30, .bg-amber-950\/40) { background-color: rgba(245, 158, 11, .12); }
 :root[data-theme="light"] :is(.bg-sky-950\/10, .bg-sky-950\/20) { background-color: rgba(14, 165, 233, .1); }

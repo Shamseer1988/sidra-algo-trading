@@ -152,7 +152,7 @@ export function Dashboard({
           <div className="mt-5 space-y-3 text-sm">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3"><span className="text-slate-500">Execution mode</span><span className={`status-pill ${armed ? "status-bad" : "status-good"}`}>{safety.application_mode}</span></div>
             <div className="flex items-center justify-between border-b border-slate-800 pb-3"><span className="text-slate-500">Broker submission</span><span className={`font-medium ${armed ? "text-rose-300" : "text-slate-300"}`} title={submissionHint}>{armed ? "Open" : "Locked"}</span></div>
-            <div className="flex items-center justify-between"><span className="text-slate-500">Emergency protection</span><span className="flex items-center gap-1.5 font-medium text-emerald-300"><ShieldCheck className="h-4 w-4" />Armed</span></div>
+            <div className="flex items-center justify-between"><span className="text-slate-500">Emergency protection</span>{safety.emergency_stop_active ? <span className="flex items-center gap-1.5 font-medium text-rose-300"><ShieldAlert className="h-4 w-4" />STOPPED</span> : <span className="flex items-center gap-1.5 font-medium text-emerald-300"><ShieldCheck className="h-4 w-4" />Ready</span>}</div>
           </div>
         </article>
       </section>

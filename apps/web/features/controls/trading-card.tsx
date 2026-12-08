@@ -4,6 +4,7 @@ import { Play, ShieldAlert, ShieldOff } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { api, type TradingStatus } from "../../components/api";
+import { Modal } from "../../components/modal";
 
 /**
  * Is it trading, and if not, what is in the way.
@@ -53,6 +54,8 @@ export function TradingCard({
 }) {
   const [status, setStatus] = useState<TradingStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const [stopOpen, setStopOpen] = useState(false);
+  const [stopReason, setStopReason] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -71,8 +74,13 @@ export function TradingCard({
     // Polled because the things that change it — a lapsed activation, a
     // reconciliation going stale, the scanner dying — all happen without
     // anybody pressing anything on this screen.
+    const onSync = () => void load();
+    window.addEventListener("sidra:controls-saved", onSync);
     const timer = setInterval(() => void load(), 20000);
-    return () => clearInterval(timer);
+    return () => {
+      window.removeEventListener("sidra:controls-saved", onSync);
+      clearInterval(timer);
+    };
   }, [load, refreshKey]);
 
   // Rendered even with no status. An operator who cannot be told what is
@@ -85,6 +93,7 @@ export function TradingCard({
       await run();
       onMessage(done);
       await load();
+      window.dispatchEvent(new Event("sidra:controls-saved"));
     } catch (error) {
       onMessage(error instanceof Error ? error.message : "That did not work");
     } finally {
@@ -141,10 +150,8 @@ export function TradingCard({
             <button
               disabled={busy}
               onClick={() => {
-                const reason = window.prompt("Why are you stopping? This is recorded.");
-                if (reason && reason.trim().length >= 3) {
-                  void act(() => api.emergencyStop(reason.trim()), "Emergency stop engaged.");
-                }
+                setStopReason("");
+                setStopOpen(true);
               }}
               className="danger-button"
             >
@@ -153,6 +160,54 @@ export function TradingCard({
             </button>
           )}
         </div>
+      )}
+
+      {stopOpen && (
+        <Modal
+          tone="danger"
+          eyebrow="Immediate halt"
+          title="Engage emergency stop"
+          busy={busy}
+          onClose={() => setStopOpen(false)}
+          footer={
+            <>
+              <button type="button" className="secondary-button" disabled={busy} onClick={() => setStopOpen(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="danger-button"
+                disabled={busy || stopReason.trim().length < 3}
+                onClick={() => {
+                  const clean = stopReason.trim();
+                  if (clean.length < 3) return;
+                  void act(async () => {
+                    await api.emergencyStop(clean);
+                    setStopOpen(false);
+                  }, "Emergency stop engaged.");
+                }}
+              >
+                {busy ? "Stopping…" : "Confirm emergency stop"}
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-4 text-sm text-slate-300">
+            <p>
+              This immediately stops the scanner, blocks all new automated or manual live submissions, and revokes any
+              active live arming window. Existing broker positions must still be verified in your broker app.
+            </p>
+            <label className="field-label">
+              Reason for stopping (at least 3 characters)
+              <input
+                className="field-input mt-1"
+                placeholder="e.g. Unexpected slippage / broker outage"
+                value={stopReason}
+                onChange={(event) => setStopReason(event.target.value)}
+              />
+            </label>
+          </div>
+        </Modal>
       )}
 
       <p className="mt-4 text-xs leading-5 text-slate-600">
