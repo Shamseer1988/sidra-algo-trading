@@ -4507,3 +4507,69 @@ test.describe("Stage 3D guided settings, Data Hub and Research Lab tabs", () => 
     await expect(page.getByRole("button", { name: "Promote", exact: true })).toHaveCount(0);
   });
 });
+
+const PBT_RESULT = {
+  variant: "V3_SHARPE_MOM20",
+  study_name: "P3_SHARPE_MOM_SECCAP20",
+  start_date: "2010-01-01",
+  end_date: "2026-12-08",
+  first_month: "2010-01",
+  last_month: "2010-03",
+  initial_capital: 100000,
+  monthly_sip: 100000,
+  contributed: 300000,
+  final_value: 312345,
+  fees: 1500,
+  tax: 0,
+  portfolio: { cagr_pct: 18.57, max_dd_pct: 31.2, sharpe: 0.88, sortino: 1.2, ann_vol_pct: 20.1 },
+  nifty: { cagr_pct: 10.81, max_dd_pct: 38.0 },
+  excess_cagr_pct: 7.76,
+  curve: [
+    { month: "2010-01", contributed: 100000, value: 101000, benchmark_value: 100500, nav_index: 101, benchmark_index: 100.5, drawdown_pct: 0, benchmark_drawdown_pct: 0 },
+    { month: "2010-02", contributed: 200000, value: 199000, benchmark_value: 200100, nav_index: 99, benchmark_index: 100.2, drawdown_pct: -1.98, benchmark_drawdown_pct: -0.3 },
+    { month: "2010-03", contributed: 300000, value: 312345, benchmark_value: 305000, nav_index: 104, benchmark_index: 102, drawdown_pct: 0, benchmark_drawdown_pct: 0 },
+  ],
+  years: [{ year: 2010, months: 3, return_pct: 4.0, nifty_pct: 2.0, excess_pct: 2.0 }],
+  note: "Survivorship-free NSE bhavcopy data. A reproduction, not new evidence.",
+};
+
+test.describe("Monthly portfolio backtest from the UI", () => {
+  test("a rule is chosen, queued for the research VM, and a finished run shows its figures, curve and years", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockStage3cPortfolio(page);
+    const posts: Record<string, unknown>[] = [];
+    const variants = [
+      { id: "V1_MOM20", name: "Momentum 20", study_name: "P1_MOM20_BASE" },
+      { id: "V3_SHARPE_MOM20", name: "Risk-Adjusted Momentum 20 (Sector Cap 4)", study_name: "P3_SHARPE_MOM_SECCAP20" },
+    ];
+    const base = { variants, earliest: "2010-01-01", today: "2026-12-08", research_window_open: true, note: "n" };
+    const doneRun = {
+      id: "r1", status: "done", queued_at: "2026-12-08T18:00:00Z", finished_at: "2026-12-08T18:03:00Z",
+      params: { variant: "V3_SHARPE_MOM20", start_date: "2010-01-01", end_date: "2026-12-08", initial_capital: 100000, monthly_sip: 100000 },
+      detail: "done", result: PBT_RESULT,
+    };
+    await page.route("**/api/v1/portfolio/backtests", async (route: Route) => {
+      if (route.request().method() === "POST") {
+        posts.push(route.request().postDataJSON() as Record<string, unknown>);
+        const queued = { ...doneRun, id: "r2", status: "queued", result: null, params: { ...doneRun.params, variant: "V1_MOM20", monthly_sip: 0 }, detail: "Queued for the research VM; it starts within a minute." };
+        await route.fulfill({ json: { ...base, runs: [queued, doneRun] } });
+        return;
+      }
+      await route.fulfill({ json: { ...base, runs: [doneRun] } });
+    });
+    await page.goto("/");
+    await go(page, "Monthly portfolio", "Backtest");
+    const panel = page.getByTestId("portfolio-backtest");
+    await expect(panel.getByTestId("backtest-result")).toContainText("18.57%");
+    await expect(panel.getByTestId("backtest-result")).toContainText("excess +7.76%");
+    await expect(panel.getByTestId("backtest-years")).toContainText("2010");
+    await panel.getByLabel("Rule").selectOption("V1_MOM20");
+    await panel.getByLabel("Monthly SIP (₹)").fill("0");
+    await panel.getByRole("button", { name: "Run backtest" }).click();
+    await expect.poll(() => posts.length).toBe(1);
+    expect(posts[0]).toEqual({ variant: "V1_MOM20", start_date: "2010-01-01", end_date: "2026-12-08", initial_capital: 100000, monthly_sip: 0 });
+    await expect(panel.getByTestId("backtest-status")).toContainText("V1_MOM20: Queued for the research VM");
+    await expect(panel.getByRole("button", { name: "Run backtest" })).toBeDisabled();
+    await expect(panel.getByTestId("backtest-runs")).toContainText("queued");
+  });
+});

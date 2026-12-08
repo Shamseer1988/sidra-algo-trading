@@ -11,6 +11,7 @@ import {
   type PortfolioRun,
   type PortfolioSettings,
 } from "../../components/api";
+import { PortfolioBacktestPanel } from "./portfolio-backtest";
 import { PortfolioLivePanel } from "./portfolio-live";
 import { PortfolioOverviewPanel, SleevePlanner } from "./portfolio-pro";
 
@@ -319,11 +320,13 @@ export function PortfolioWorkspace({ tab, isAdmin = false, onMessage }: { tab: s
 
   return (
     <section className="mt-6 space-y-5" data-testid="portfolio-workspace">
-      {tab === "live" || tab === "overview" || tab === "sleeves" ? null : <Banner overview={overview} onRefresh={() => void load()} />}
+      {tab === "live" || tab === "overview" || tab === "sleeves" || tab === "backtest" ? null : <Banner overview={overview} onRefresh={() => void load()} />}
       {tab === "overview" ? (
         <PortfolioOverviewPanel onMessage={onMessage} />
       ) : tab === "sleeves" ? (
         <SleevePlanner isAdmin={isAdmin} onMessage={onMessage} />
+      ) : tab === "backtest" ? (
+        <PortfolioBacktestPanel isAdmin={isAdmin} onMessage={onMessage} />
       ) : tab === "live" ? (
         <PortfolioLivePanel isAdmin={isAdmin} onMessage={onMessage} />
       ) : tab === "preview" ? (

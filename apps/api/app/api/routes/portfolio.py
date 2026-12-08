@@ -626,3 +626,66 @@ async def save_sleeves(
     )
     await session.commit()
     return {**after, "preset": plan.preset()}
+
+
+# --- Monthly portfolio > Backtest ------------------------------------------------------
+
+
+def _research_gate_open(settings) -> bool:  # noqa: ANN001
+    from datetime import UTC, datetime
+
+    from app.services import research_jobs
+    from app.services.trading_calendar import TradingCalendar
+
+    return research_jobs.research_allowed(datetime.now(UTC), TradingCalendar.from_settings(settings)).open
+
+
+async def _backtests_view(session, settings) -> dict:  # noqa: ANN001
+    from app.services import portfolio_backtest as pbt
+
+    gate_open = _research_gate_open(settings)
+    return {
+        "variants": [
+            {"id": key, "name": pd.VARIANTS[key].name, "study_name": study}
+            for key, study in pbt.STUDY_NAMES.items()
+            if key in pd.VARIANTS
+        ],
+        "earliest": pbt.EARLIEST.isoformat(),
+        "today": _today().isoformat(),
+        "research_window_open": gate_open,
+        "note": pbt.NOTE,
+        "runs": [pbt.view(job, gate_open) for job in await pbt.recent(session)],
+    }
+
+
+@router.get("/backtests")
+async def portfolio_backtests(session: DbSession, settings: AppSettings, _user: CurrentUser) -> dict:
+    """The rules that can be backtested and the last runs, newest first. Reads only."""
+    return await _backtests_view(session, settings)
+
+
+@router.post("/backtests")
+async def queue_portfolio_backtest(
+    request: dict,
+    session: DbSession,
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """Queue one backtest for the research VM. Research only: nothing reaches a broker or a setting."""
+    from app.services import portfolio_backtest as pbt
+
+    try:
+        parsed = pbt.BacktestRequest.model_validate({**request, "end_date": request.get("end_date") or _today()})
+    except ValidationError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, exc.errors()[0]["msg"]) from exc
+    if parsed.end_date > _today():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "The end date cannot be in the future.")
+    try:
+        await pbt.enqueue(session, user.id, parsed)
+    except pbt.PortfolioBacktestError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    session.add(
+        AuditLog(user_id=user.id, event_type="portfolio.backtest_queued", metadata_json=parsed.model_dump(mode="json"))
+    )
+    await session.commit()
+    return await _backtests_view(session, settings)

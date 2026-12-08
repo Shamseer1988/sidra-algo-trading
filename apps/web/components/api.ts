@@ -581,6 +581,45 @@ export type PortfolioAnalytics = {
   rule_curve: { source: string; points: PortfolioCurvePoint[]; xirr: number | null; benchmark_xirr: number | null; max_drawdown_pct: number | null };
 };
 export type PortfolioSleeve = { variant: string; weight: number };
+export type PortfolioBacktestMetrics = { months?: number; total_return_pct?: number | null; cagr_pct?: number | null; ann_vol_pct?: number | null; sharpe?: number | null; sortino?: number | null; max_dd_pct?: number | null; calmar?: number | null };
+export type PortfolioBacktestYear = { year: number; months: number; return_pct: number; nifty_pct: number; excess_pct: number };
+export type PortfolioBacktestResult = {
+  variant: string;
+  study_name: string;
+  start_date: string;
+  end_date: string;
+  first_month: string;
+  last_month: string;
+  initial_capital: number;
+  monthly_sip: number;
+  contributed: number | null;
+  final_value: number | null;
+  fees: number | null;
+  tax: number | null;
+  portfolio: PortfolioBacktestMetrics;
+  nifty: PortfolioBacktestMetrics;
+  excess_cagr_pct: number | null;
+  curve: PortfolioCurvePoint[];
+  years: PortfolioBacktestYear[];
+  note: string;
+};
+export type PortfolioBacktestRun = {
+  id: string;
+  status: "queued" | "running" | "done" | "failed";
+  queued_at: string | null;
+  finished_at: string | null;
+  params: { variant: string; start_date: string; end_date: string; initial_capital: number; monthly_sip: number };
+  detail: string;
+  result: PortfolioBacktestResult | null;
+};
+export type PortfolioBacktests = {
+  variants: { id: string; name: string; study_name: string }[];
+  earliest: string;
+  today: string;
+  research_window_open: boolean;
+  note: string;
+  runs: PortfolioBacktestRun[];
+};
 export type PortfolioSleevePlan = {
   sleeves: PortfolioSleeve[];
   rebalance_day: number;
@@ -847,6 +886,9 @@ export const api = {
   researchLake: () =>
     request<{ available: boolean; source: string; parquet_root?: string; datasets?: { dataset_name?: string; timeframe?: string | null; row_count?: number | null; instrument_count?: number | null; min_date?: string | null; max_date?: string | null }[]; benchmarks?: unknown[] }>("/research/lake"),
   portfolioSleeves: () => request<PortfolioSleevePlan>("/portfolio/sleeves"),
+  portfolioBacktests: () => request<PortfolioBacktests>("/portfolio/backtests"),
+  runPortfolioBacktest: (value: { variant: string; start_date: string; end_date: string; initial_capital: number; monthly_sip: number }) =>
+    request<PortfolioBacktests>("/portfolio/backtests", { method: "POST", body: JSON.stringify(value) }),
   savePortfolioSleeves: (value: { sleeves: PortfolioSleeve[]; rebalance_day: number; reason: string }) =>
     request<PortfolioSleevePlan>("/portfolio/sleeves", { method: "PUT", body: JSON.stringify(value) }),
   savePortfolioLiveSettings: (value: PortfolioLiveSettings & { reason: string }) =>
