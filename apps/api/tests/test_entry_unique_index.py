@@ -59,36 +59,36 @@ async def _signal(session) -> PaperSignal:  # noqa: ANN001
 @pytest.mark.asyncio
 async def test_a_second_limit_entry_for_one_signal_is_refused() -> None:
     async with SessionLocal() as session:
-        signal = await _signal(session)
+        signal_id = (await _signal(session)).id
         try:
-            session.add(_row(signal.id, "LIMIT"))
+            session.add(_row(signal_id, "LIMIT"))
             await session.commit()
-            session.add(_row(signal.id, "LIMIT"))
+            session.add(_row(signal_id, "LIMIT"))
             with pytest.raises(IntegrityError):
                 await session.commit()
             await session.rollback()
         finally:
-            await session.execute(delete(LiveOrderSubmission).where(LiveOrderSubmission.paper_signal_id == signal.id))
-            await session.execute(delete(PaperSignal).where(PaperSignal.id == signal.id))
+            await session.execute(delete(LiveOrderSubmission).where(LiveOrderSubmission.paper_signal_id == signal_id))
+            await session.execute(delete(PaperSignal).where(PaperSignal.id == signal_id))
             await session.commit()
 
 
 @pytest.mark.asyncio
 async def test_exits_for_the_same_signal_are_still_accepted() -> None:
     async with SessionLocal() as session:
-        signal = await _signal(session)
+        signal_id = (await _signal(session)).id
         try:
             session.add_all(
                 [
-                    _row(signal.id, "LIMIT"),
-                    _row(signal.id, "SL-M", "BUY"),
-                    _row(signal.id, "SL-M", "BUY"),
-                    _row(signal.id, "MARKET", "BUY"),
-                    _row(signal.id, "MARKET", "SELL"),
+                    _row(signal_id, "LIMIT"),
+                    _row(signal_id, "SL-M", "BUY"),
+                    _row(signal_id, "SL-M", "BUY"),
+                    _row(signal_id, "MARKET", "BUY"),
+                    _row(signal_id, "MARKET", "SELL"),
                 ]
             )
             await session.commit()
         finally:
-            await session.execute(delete(LiveOrderSubmission).where(LiveOrderSubmission.paper_signal_id == signal.id))
-            await session.execute(delete(PaperSignal).where(PaperSignal.id == signal.id))
+            await session.execute(delete(LiveOrderSubmission).where(LiveOrderSubmission.paper_signal_id == signal_id))
+            await session.execute(delete(PaperSignal).where(PaperSignal.id == signal_id))
             await session.commit()
