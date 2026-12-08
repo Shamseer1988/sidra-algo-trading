@@ -42,6 +42,22 @@ export function AlertsPanel({
           {telegram.inbound_enabled ? "ready" : "need an HTTPS webhook and allowed user IDs"}.
         </p>
         <p className="mt-2 text-xs leading-5 text-slate-500">{telegram.detail}</p>
+        {telegram.configured && (
+          // Telegram's own answer, not our configuration: on 9 Dec 2026 everything above read ready
+          // while Telegram had no webhook for the bot, so approval taps could not arrive.
+          <p
+            data-testid="telegram-webhook-state"
+            className={`mt-3 text-sm leading-6 ${telegram.webhook_registered ? "text-emerald-300" : "text-amber-300"}`}
+          >
+            Approval replies:{" "}
+            {telegram.webhook_registered === true
+              ? "Telegram delivers them to this app."
+              : telegram.webhook_registered === false
+                ? "NOT delivered — press Register webhook."
+                : "unknown (Telegram could not be asked)."}{" "}
+            {telegram.webhook_detail && <span className="text-xs text-slate-500">{telegram.webhook_detail}</span>}
+          </p>
+        )}
         {isAdmin && (
           <div className="mt-6 flex flex-wrap gap-3">
             <button disabled={!telegram.configured} onClick={onTelegram} className="secondary-button">

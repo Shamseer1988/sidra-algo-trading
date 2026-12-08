@@ -85,6 +85,11 @@ class TelegramNotificationService:
     async def answer_callback(self, callback_query_id: str, text: str) -> None:
         await self._call("answerCallbackQuery", {"callback_query_id": callback_query_id, "text": text})
 
+    async def webhook_info(self) -> dict[str, Any]:
+        """Telegram's own record of where it delivers this bot's updates. Read-only."""
+        result = (await self._call("getWebhookInfo", {})).get("result")
+        return result if isinstance(result, dict) else {}
+
     async def register_webhook(self) -> None:
         if not self._settings.telegram_webhook_url or not self._settings.telegram_webhook_secret:
             raise TelegramError("Telegram webhook URL and secret are not configured")

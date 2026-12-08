@@ -42,6 +42,11 @@ class TelegramStatus(BaseModel):
     webhook_configured: bool
     inbound_enabled: bool
     detail: str
+    # Telegram's own answer, not our configuration: None when it was not asked
+    # (no bot) or could not be reached. On 9 Dec 2026 everything here read ready
+    # while Telegram had no webhook for the bot, so approvals could not arrive.
+    webhook_registered: bool | None = None
+    webhook_detail: str | None = None
 
 
 class TelegramConfigRequest(BaseModel):
@@ -80,7 +85,18 @@ async def _save_alert(
 
 @router.get("/status", response_model=TelegramStatus)
 async def telegram_status(settings: AppSettings, _: CurrentUser) -> TelegramStatus:
-    return get_telegram_status(await configured_settings(settings))
+    return await _status_with_webhook(settings)
+
+
+async def _status_with_webhook(settings: AppSettings) -> TelegramStatus:
+    """Our configuration, plus Telegram's own answer about where replies go."""
+    from app.services.telegram_webhook import webhook_check
+
+    current = get_telegram_status(await configured_settings(settings))
+    if not current.configured:
+        return current
+    check = await webhook_check(settings)
+    return current.model_copy(update={"webhook_registered": check.registered, "webhook_detail": check.detail})
 
 
 @router.put("/configuration", status_code=status.HTTP_204_NO_CONTENT)
@@ -143,7 +159,11 @@ async def register_webhook(
             AuditLog(user_id=user.id, event_type="telegram.webhook_registered", metadata_json={"url_configured": True})
         )
         await audit_session.commit()
-    return get_telegram_status(settings)
+    # Asked again rather than assumed: the screen should show Telegram's answer.
+    from app.services.telegram_webhook import _forget
+
+    _forget()
+    return await _status_with_webhook(settings)
 
 
 def _callback_parts(payload: dict[str, Any]) -> tuple[str | None, str | None]:
@@ -221,13 +241,9 @@ async def _handle_live_decision(
     controls = TradingControls.model_validate(trading.value if trading else DEFAULT_TRADING_CONTROLS)
 
     desk = INTRADAY_DESK
-    approval = await session.scalar(
-        select(LiveOrderApproval).where(LiveOrderApproval.reference_id == reference_id)
-    )
+    approval = await session.scalar(select(LiveOrderApproval).where(LiveOrderApproval.reference_id == reference_id))
     if approval is not None and approval.paper_signal_id is not None:
-        raw_desk = await session.scalar(
-            select(PaperSignal.desk).where(PaperSignal.id == approval.paper_signal_id)
-        )
+        raw_desk = await session.scalar(select(PaperSignal.desk).where(PaperSignal.id == approval.paper_signal_id))
         if raw_desk:
             desk = normalise_desk(raw_desk)
 

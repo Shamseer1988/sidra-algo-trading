@@ -633,7 +633,7 @@ export type PortfolioSleevePlan = {
 };
 export type SafetyStatus = { paper_tracking_enabled: boolean; application_mode: string; live_trading_enabled: boolean; live_execution_available: boolean; emergency_stop_active: boolean; emergency_stop_reason: string | null; emergency_stop_source: string | null; emergency_stop_at: string | null };
 export type DrawdownBreaker = { level: "OK" | "REDUCED" | "HALTED" | "WEEK_HALTED" | string; blocks_entries: boolean; risk_multiplier: string; detail: string; capital: string; baseline_date: string; cumulative_net: string; peak_net: string; drawdown_rs: string; week_net: string; reduce_at_rs: string; halt_at_rs: string; week_halt_at_rs: string; last_reset_reason: string | null; last_reset_at: string | null };
-export type TelegramStatus = { configured: boolean; webhook_configured: boolean; inbound_enabled: boolean; detail: string };
+export type TelegramStatus = { configured: boolean; webhook_configured: boolean; inbound_enabled: boolean; detail: string; webhook_registered?: boolean | null; webhook_detail?: string | null };
 export type BrokerControls = { upstox_paper_enabled: boolean; firstock_feed_enabled: boolean };
 export type UpstoxOAuthStart = { authorization_url: string };
 export type AutoAuthStatus = { enabled: boolean; configured: boolean; last_run_at: string | null; last_success: boolean | null; expires_at: string | null; error: string | null; next_run: string | null };

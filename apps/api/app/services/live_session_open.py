@@ -41,6 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.db.models import AuditLog, ExecutionReconciliation, User, UserRole
 from app.db.session import SessionLocal
+from app.services import telegram_webhook
 from app.services.auth import hash_password
 from app.services.live_activation import LiveActivationError, activate_live_trading, current_activation
 from app.services.live_execution_gateway import BrokerNotSelectedError, live_report_adapters
@@ -199,6 +200,16 @@ async def _refresh(settings: Settings, calendar: TradingCalendar) -> RefreshOutc
         )
 
 
+async def _approval_mode(session: AsyncSession) -> str:
+    """The execution approval mode from the trading controls, as entries will read it."""
+    from app.api.routes.settings import DEFAULT_TRADING_CONTROLS, TRADING_KEY, TradingControls
+    from app.db.models import ApplicationSetting
+
+    row = await session.get(ApplicationSetting, TRADING_KEY)
+    controls = TradingControls.model_validate(row.value if row else DEFAULT_TRADING_CONTROLS)
+    return (controls.execution_approval_mode or "DISABLED").strip().upper()
+
+
 async def open_live_session(settings: Settings, calendar: TradingCalendar, *, dry_run: bool = False) -> OpenResult:
     """Run the open sequence. Never raises; every failure is a returned result.
 
@@ -266,11 +277,23 @@ async def open_live_session(settings: Settings, calendar: TradingCalendar, *, dr
             findings = [item.get("detail", "") for item in (record.findings or [])]
             return OpenResult(False, "reconcile", record.detail, findings=findings)
 
+        # Can the operator's answer arrive? Under TELEGRAM_APPROVAL every entry
+        # waits for a tap, and on 9 Dec 2026 Telegram had no webhook for the bot:
+        # every approval would have expired unanswered. The real open registers a
+        # missing webhook once (what the Settings button does); a dry run only
+        # looks, because a rehearsal must not change anything outside the app.
+        check = telegram_webhook.approval_delivery_check if dry_run else telegram_webhook.ensure_webhook
+
+        mode = await _approval_mode(session)
+        delivery = await check(settings, mode)
+        if not delivery.passed:
+            return OpenResult(False, "approvals", delivery.detail)
+
         if dry_run:
             return OpenResult(
                 False,
                 "dry_run",
-                "Reconcile passed. Stopping before the arm (dry run).",
+                f"Reconcile passed. {delivery.detail} Stopping before the arm (dry run).",
             )
 
         # Arm. activate_live_trading re-checks every gate, so a gate that
