@@ -33,6 +33,7 @@ from typing import Any
 import annotated_types as at
 
 # Groups, in the order the brief asks for them.
+DESKS = "TRADING_DESKS"
 ACCOUNT = "ACCOUNT_AND_BROKER"
 DAILY_RISK = "DAILY_RISK"
 SESSION = "TRADING_SESSION"
@@ -41,6 +42,7 @@ EXECUTION = "EXECUTION"
 INDICATORS = "INDICATORS"
 
 GROUP_LABELS = {
+    DESKS: "Trading desks",
     ACCOUNT: "Account and broker",
     DAILY_RISK: "Daily risk",
     SESSION: "Trading session",
@@ -139,6 +141,32 @@ def _kind_of(annotation: Any, unit: str) -> str:
 
 
 TRADING_CONTROL_SPECS: tuple[SettingSpec, ...] = (
+    # --- trading desks -----------------------------------------------------
+    SettingSpec(
+        key="intraday_desk_enabled",
+        group=DESKS,
+        label="Intraday trading",
+        help=(
+            "Buy and sell within the day; every position is closed by the square-off time. Turning "
+            "this off stops new intraday trades from the next candle. Positions already open are not "
+            "abandoned: their stops, targets and square-off keep working until they are closed."
+        ),
+        unit=BOOLEAN,
+        effect=NEXT_SIGNAL,
+    ),
+    SettingSpec(
+        key="swing_desk_enabled",
+        group=DESKS,
+        label="Swing trading",
+        help=(
+            "Hold delivery positions for several days. Paper only for now: switched on, the swing desk "
+            "plans trades every evening after the close and simulates them with Rs 1,00,000 of paper "
+            "money, and no swing order reaches the broker. Switched off, it makes no new plans; paper "
+            "positions already open are still managed until they close."
+        ),
+        unit=BOOLEAN,
+        effect=NEXT_SIGNAL,
+    ),
     # --- account and broker ------------------------------------------------
     SettingSpec(
         key="account_capital",
@@ -198,7 +226,35 @@ TRADING_CONTROL_SPECS: tuple[SettingSpec, ...] = (
             "refusal, not a fallback. Changing it does not move an order already placed."
         ),
         unit=CHOICE,
-        choices=("NONE", "UPSTOX", "FIRSTOCK"),
+        choices=("NONE", "UPSTOX", "FIRSTOCK", "FYERS"),
+        effect=IMMEDIATE,
+    ),
+    SettingSpec(
+        key="portfolio_live_broker",
+        group=ACCOUNT,
+        label="Swing & portfolio desk broker",
+        help=(
+            "Where the swing desk's delivery orders go (today the monthly portfolio desk's; the swing "
+            "strategies are paper only). SAME follows the intraday Live broker. Changing either broker is "
+            "refused from 8:15 AM to 3:40 PM on a trading day, while live is armed, or while a live trade "
+            "or order is open; moving to NONE is always allowed."
+        ),
+        unit=CHOICE,
+        choices=("SAME", "NONE", "UPSTOX", "FIRSTOCK", "FYERS"),
+        effect=IMMEDIATE,
+    ),
+    SettingSpec(
+        key="swing_upstox_account",
+        group=ACCOUNT,
+        label="Swing Upstox account",
+        help=(
+            "Which Upstox account the swing desk trades on, when its broker is Upstox. SAME uses the "
+            "intraday desk's account (the active one in Connections). Account 1 or Account 2 keeps the "
+            "two desks on separate accounts; the intraday desk's own account cannot be named here. Both "
+            "accounts in use log in at 8:30 AM. Changing it follows the same rules as changing a broker."
+        ),
+        unit=CHOICE,
+        choices=("SAME", "1", "2"),
         effect=IMMEDIATE,
     ),
     SettingSpec(
@@ -617,6 +673,45 @@ TRADING_CONTROL_SPECS: tuple[SettingSpec, ...] = (
         unit=PERCENT,
         effect=NEXT_SIGNAL,
     ),
+    SettingSpec(
+        key="max_cost_to_risk_percent",
+        group=EXECUTION,
+        label="Maximum cost-to-risk drag",
+        help=(
+            "Rejects paper setups whose estimated round-trip statutory charges plus modeled slippage "
+            "exceed this percentage of planned 1R risk. Tight stops inflate notional and push cost "
+            "drag past 15-30% of R; 12% blocks cost traps automatically. Set to 0 to disable."
+        ),
+        unit=PERCENT,
+        effect=NEXT_SIGNAL,
+        is_ceiling=True,
+    ),
+    SettingSpec(
+        key="max_entry_spread_bps",
+        group=EXECUTION,
+        label="Maximum bid-ask spread (bps)",
+        help=(
+            "Rejects paper entries when the live top-of-book bid-ask spread from the Upstox full "
+            "feed exceeds this many basis points. Protects against illiquid wide-spread fills where "
+            "crossing the spread destroys expectancy. Set to 0 to disable."
+        ),
+        unit=POINTS,
+        effect=NEXT_SIGNAL,
+        is_ceiling=True,
+    ),
+    SettingSpec(
+        key="min_orderbook_depth_multiple",
+        group=EXECUTION,
+        label="Minimum top-5 depth multiple",
+        help=(
+            "Requires top-5 aggressive-side order-book depth (asks for longs, bids for shorts) to be "
+            "at least this multiple of the trade notional before taking a paper entry. Prevents "
+            "slippage in thin order books. Set to 0 to disable."
+        ),
+        unit=MULTIPLE,
+        effect=NEXT_SIGNAL,
+        is_ceiling=True,
+    ),
 )
 
 # --- indicator periods ----------------------------------------------------
@@ -732,4 +827,4 @@ INDICATOR_SPECS_BY_KEY: dict[str, SettingSpec] = {spec.key: spec for spec in IND
 # those settings live under a different key and are served by their own
 # endpoint, so listing the group here would promise a section the trading
 # catalogue cannot fill.
-GROUP_ORDER: tuple[str, ...] = (ACCOUNT, DAILY_RISK, SESSION, SIGNAL_QUALITY, EXECUTION)
+GROUP_ORDER: tuple[str, ...] = (DESKS, ACCOUNT, DAILY_RISK, SESSION, SIGNAL_QUALITY, EXECUTION)

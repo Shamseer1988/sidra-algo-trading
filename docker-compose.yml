@@ -1,9 +1,11 @@
-name: intraday-sentinel
+name: sidra-algo-trading
 
 services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    mem_limit: 1536m
+    shm_size: 256m
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -22,7 +24,8 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    mem_limit: 512m
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "384mb", "--maxmemory-policy", "noeviction"]
     volumes:
       - redis_data:/data
     ports:
@@ -34,10 +37,16 @@ services:
       retries: 10
     networks: [internal]
 
+  # The application services below are one deployment: rebuild them
+  # together, from one commit, every time --
+  #   SIDRA_BUILD_COMMIT=$(git rev-parse HEAD) docker compose up -d --build api scanner-worker swing-worker research-worker web
+  # and check the result with scripts/verify-deployment.sh.
   api:
     build:
       context: .
       dockerfile: infra/docker/api.Dockerfile
+      args:
+        SIDRA_BUILD_COMMIT: ${SIDRA_BUILD_COMMIT:-unknown}
     restart: unless-stopped
     init: true
     stop_grace_period: 30s
@@ -50,6 +59,7 @@ services:
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     pids_limit: 256
+    mem_limit: 768m
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=3)"]
       interval: 15s
@@ -58,23 +68,69 @@ services:
       start_period: 20s
     networks: [internal, edge]
 
-  scanner-worker:
+  # scanner-worker and swing-worker run on Proxmox VM 161 (sidra-compute,
+  # /opt/sidra-compute, its own compose.yml) since 7 Dec 2026, against this
+  # Postgres and Redis. They are deliberately not defined here: a second
+  # scanner on the NAS would act on every signal twice. Removed 8 Dec 2026.
+
+  research-worker:
+    # Research runs on the research VM (Z2, 192.168.150.60) from 28 Nov 2026,
+    # with its own compose file, reaching this Postgres and Redis through a
+    # restricted relay. Behind a profile here so a plain `docker compose up -d`
+    # on the NAS never starts a second worker. To run it on the NAS again:
+    #   docker compose --profile nas-research up -d research-worker
+    # (Two workers are safe -- jobs are claimed FOR UPDATE SKIP LOCKED -- but the
+    # NAS one competes with the trading services for CPU and memory.)
+    profiles: [nas-research]
     build:
       context: .
       dockerfile: infra/docker/api.Dockerfile
+      args:
+        SIDRA_BUILD_COMMIT: ${SIDRA_BUILD_COMMIT:-unknown}
     restart: unless-stopped
     init: true
     stop_grace_period: 30s
-    command: ["python", "-m", "app.worker"]
+    # Lowest scheduling priority instead of a CPU quota: the Synology kernel has
+    # no CFS bandwidth control, so `cpus:` makes Docker refuse to create the
+    # container (found on the first deploy, 28 Nov 2026). nice 10 means the
+    # trading services always get the CPU first.
+    command: ["nice", "-n", "10", "python", "-m", "app.research_worker"]
     env_file: .env
+    environment:
+      UPSTOX_ACCESS_TOKEN: ""
+      UPSTOX_API_KEY: ""
+      UPSTOX_API_SECRET: ""
+      UPSTOX_PIN: ""
+      UPSTOX_TOTP_SECRET: ""
+      UPSTOX_MOBILE_NUMBER: ""
+      UPSTOX_TOKEN_ENCRYPTION_KEY: ""
+      FIRSTOCK_API_KEY: ""
+      FIRSTOCK_PASSWORD: ""
+      FIRSTOCK_TOTP_SECRET: ""
+      FIRSTOCK_USER_ID: ""
+      FIRSTOCK_VENDOR_CODE: ""
+      TELEGRAM_BOT_TOKEN: ""
+      TELEGRAM_CONFIG_ENCRYPTION_KEY: ""
+      # Historical datasets: one gzip CSV per instrument and month (Phase 4).
+      RESEARCH_DATA_DIR: /app/research_data
+      # Processes one replay may use (research_replay.replay_workers). One here:
+      # the NAS has two CPUs and the scanner needs them. The research VM sets 5.
+      RESEARCH_REPLAY_WORKERS: "1"
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
     volumes:
       - app_logs:/app/logs
+      - research_data:/app/research_data
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
-    pids_limit: 256
+    pids_limit: 128
+    # The NAS has 5.8 GB with about 1.6 GB free beside the trading services
+    # (measured 27 Nov 2026), so 1 GB, not more. A sweep needs about 400 MB.
+    mem_limit: 1g
+    # edge for outbound HTTPS to Upstox's public, unauthenticated history
+    # endpoint (the backfill). No ports are published, and it holds no
+    # credentials to send anywhere.
     networks: [internal, edge]
 
   web:
@@ -84,6 +140,7 @@ services:
       args:
         NEXT_PUBLIC_API_BASE_URL: /api
         API_UPSTREAM: http://api:8000
+        SIDRA_BUILD_COMMIT: ${SIDRA_BUILD_COMMIT:-unknown}
     restart: unless-stopped
     init: true
     stop_grace_period: 20s
@@ -98,6 +155,7 @@ services:
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     pids_limit: 256
+    mem_limit: 384m
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 15s
@@ -110,6 +168,7 @@ volumes:
   postgres_data:
   redis_data:
   app_logs:
+  research_data:
 
 networks:
   internal:

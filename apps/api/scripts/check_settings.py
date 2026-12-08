@@ -178,6 +178,34 @@ async def main() -> int:
         strategies_row = await session.get(ApplicationSetting, STRATEGIES_KEY)
         stored = strategies_row.value if strategies_row else DEFAULT_STRATEGIES
 
+        # The desk switches and each strategy's mode, first: they decide whether
+        # anything below is in play at all. Changed in Settings > Trading desks
+        # and in Strategies > Strategy control center.
+        heading("0. Trading desks and strategy modes")
+        print(f"  intraday desk              : {'ON' if controls.intraday_desk_enabled else 'OFF'}")
+        print(f"  swing desk (paper only)    : {'ON' if controls.swing_desk_enabled else 'OFF'}")
+        # Which Upstox account logs in and trades (Settings > Connections).
+        from app.services import upstox_accounts
+
+        try:
+            account_state = await upstox_accounts.load_state()
+        except upstox_accounts.UpstoxAccountError as exc:
+            print(f"  upstox account (active)    : UNREADABLE -- {exc}")
+        else:
+            since = account_state.switched_at
+            when = (
+                f"  since {since.astimezone(MARKET_TIMEZONE):%d %b %Y %I:%M %p} IST" if since else "  (never switched)"
+            )
+            print(f"  upstox account (active)    : {upstox_accounts.LABELS[account_state.active]}{when}")
+        for item in stored:
+            configuration = StrategyConfiguration.model_validate(item)
+            mode = "OFF" if not configuration.enabled else ("LIVE" if configuration.live_orders else "PAPER")
+            print(f"  intraday  {configuration.name[:30]:30} : {mode}")
+        from app.services.swing_paper import SWING_NAMES, swing_modes
+
+        for swing_id, swing_mode in (await swing_modes(session)).items():
+            print(f"  swing     {SWING_NAMES.get(swing_id, swing_id)[:30]:30} : {swing_mode}")
+
         heading("1. What one trade risks")
         per_trade = capital * Decimal(str(controls.risk_per_trade_percent)) / 100
         print(f"  account_capital            : {capital:,.2f}")

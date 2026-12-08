@@ -37,6 +37,34 @@ NSE_2026_HOLIDAYS: dict[date, str] = {
     date(2026, 12, 25): "Christmas",
 }
 
+# Every year whose official NSE holiday circular has been transcribed here.
+# A year is added only from the exchange's own circular, never from a
+# third-party list: those disagree with each other by a day on moving
+# festivals, and one wrong date is a day traded on a closed exchange or a
+# day missed on an open one.
+BUILT_IN_HOLIDAYS: dict[int, dict[date, str]] = {2026: NSE_2026_HOLIDAYS}
+
+# How long before 1 January the operator is warned that next year is not
+# confirmed. NSE usually publishes the next year's circular in mid-December
+# (the 2026 one is dated 12 December 2025), so 45 days starts the warning
+# before the circular is due and leaves about two weeks after it.
+CALENDAR_WARNING_DAYS = 45
+
+
+class CalendarCoverageState(StrEnum):
+    OK = "OK"
+    WARNING = "WARNING"
+    CRITICAL = "CRITICAL"
+
+
+@dataclass(frozen=True)
+class CalendarCoverage:
+    state: CalendarCoverageState
+    detail: str
+    current_year: int
+    next_year: int
+    days_until_next_year: int
+
 
 class MarketPhase(StrEnum):
     CLOSED = "CLOSED"
@@ -106,6 +134,12 @@ def _parse_special_sessions(value: str) -> dict[date, TradingSession]:
     return sessions
 
 
+# DB application_settings key for operator-confirmed calendar years / holidays /
+# special sessions so confirming an upcoming year's official NSE circular takes
+# effect immediately without editing .env or restarting containers.
+CALENDAR_OVERRIDES_KEY = "nse_calendar_overrides"
+
+
 class TradingCalendar:
     """Classifies NSE session state using confirmed calendars and overrides."""
 
@@ -114,12 +148,76 @@ class TradingCalendar:
         *,
         confirmed_years: set[int] | None = None,
         holiday_overrides: set[date] | None = None,
+        holiday_labels: dict[date, str] | None = None,
         special_sessions: dict[date, TradingSession] | None = None,
     ) -> None:
         self._confirmed_years = confirmed_years or {2026}
-        self._holidays = dict(NSE_2026_HOLIDAYS)
-        self._holidays.update({item: "Operator-configured exchange holiday" for item in holiday_overrides or set()})
+        self._holidays: dict[date, str] = {}
+        for table in BUILT_IN_HOLIDAYS.values():
+            self._holidays.update(table)
+        all_overrides: dict[date, str] = {
+            item: "Operator-configured exchange holiday" for item in (holiday_overrides or set())
+        }
+        if holiday_labels:
+            all_overrides.update(holiday_labels)
+        self._override_years = {item.year for item in all_overrides}
+        self._holidays.update(all_overrides)
         self._special_sessions = special_sessions or {}
+
+    def has_holiday_list(self, year: int) -> bool:
+        """Whether any holiday list is known for ``year``, built in or supplied.
+
+        NSE has never had a year without a holiday. A year confirmed with no
+        list at all is a year where somebody added it to
+        NSE_CALENDAR_CONFIRMED_YEARS and forgot the dates -- and would then
+        trade every weekday, Republic Day included.
+        """
+        return year in BUILT_IN_HOLIDAYS or year in self._override_years
+
+    def year_is_usable(self, year: int) -> bool:
+        """Confirmed by the operator *and* backed by a holiday list."""
+        return year in self._confirmed_years and self.has_holiday_list(year)
+
+    def coverage(self, today: date, *, warning_days: int = CALENDAR_WARNING_DAYS) -> CalendarCoverage:
+        """Whether this year and the next can be traded, for the operator to read.
+
+        CRITICAL: this year is not usable, so every day is failing closed now.
+        WARNING: next year is not usable and starts within ``warning_days``.
+        OK otherwise. Never changes what the calendar decides; it only says it.
+        """
+        next_year = today.year + 1
+        days_left = (date(next_year, 1, 1) - today).days
+        if not self.year_is_usable(today.year):
+            why = (
+                "has no holiday list"
+                if today.year in self._confirmed_years
+                else "is not in NSE_CALENDAR_CONFIRMED_YEARS"
+            )
+            return CalendarCoverage(
+                CalendarCoverageState.CRITICAL,
+                f"NSE calendar for {today.year} {why}; every session is failing closed and nothing will trade.",
+                today.year,
+                next_year,
+                days_left,
+            )
+        if days_left <= warning_days and not self.year_is_usable(next_year):
+            return CalendarCoverage(
+                CalendarCoverageState.WARNING,
+                f"NSE calendar for {next_year} is not confirmed. Trading stops on 1 January {next_year} "
+                f"({days_left} days) unless the official NSE holiday circular for {next_year} is added "
+                "and the year confirmed.",
+                today.year,
+                next_year,
+                days_left,
+            )
+        return CalendarCoverage(
+            CalendarCoverageState.OK,
+            f"NSE calendar confirmed for {today.year}"
+            + (f" and {next_year}." if self.year_is_usable(next_year) else "."),
+            today.year,
+            next_year,
+            days_left,
+        )
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "TradingCalendar":
@@ -134,11 +232,57 @@ class TradingCalendar:
             special_sessions=special_sessions,
         )
 
+    @classmethod
+    def from_settings_and_overrides(cls, settings: Settings, overrides: dict | None) -> "TradingCalendar":
+        """Build a calendar merging DB-stored operator overrides on top of .env settings.
+
+        Still enforces fail-closed semantics: a year is usable only when both
+        confirmed AND backed by at least one holiday date (built-in or supplied).
+        """
+        base = cls.from_settings(settings)
+        if not overrides or not isinstance(overrides, dict):
+            return base
+        years = set(base._confirmed_years)
+        for y in overrides.get("confirmed_years") or []:
+            years.add(int(y))
+        holiday_labels: dict[date, str] = {}
+        for item in overrides.get("holidays") or []:
+            if isinstance(item, str) and item.strip():
+                holiday_labels[date.fromisoformat(item.strip())] = "Operator-configured exchange holiday"
+            elif isinstance(item, dict) and item.get("date"):
+                d = date.fromisoformat(str(item["date"]).strip())
+                lbl = str(item.get("label") or "Operator-configured exchange holiday").strip()
+                holiday_labels[d] = lbl or "Operator-configured exchange holiday"
+        special = dict(base._special_sessions)
+        for item in overrides.get("special_sessions") or []:
+            if isinstance(item, str) and item.strip():
+                special.update(_parse_special_sessions(item))
+            elif isinstance(item, dict) and item.get("date") and item.get("open") and item.get("close"):
+                d = date.fromisoformat(str(item["date"]).strip())
+                o_t = time.fromisoformat(str(item["open"]).strip())
+                c_t = time.fromisoformat(str(item["close"]).strip())
+                special[d] = TradingSession(
+                    trading_date=d,
+                    pre_open=o_t,
+                    regular_open=o_t,
+                    regular_close=c_t,
+                    post_market_close=c_t,
+                    is_special=True,
+                    label=str(item.get("label") or "NSE special trading session"),
+                )
+        env_overrides = _parse_dates(settings.nse_holiday_overrides)
+        return cls(
+            confirmed_years=years,
+            holiday_overrides=env_overrides,
+            holiday_labels=holiday_labels,
+            special_sessions=special,
+        )
+
     def session_for(self, trading_date: date) -> TradingSession | None:
         special = self._special_sessions.get(trading_date)
         if special is not None:
             return special
-        if trading_date.year not in self._confirmed_years:
+        if not self.year_is_usable(trading_date.year):
             return None
         if trading_date.weekday() >= 5 or trading_date in self._holidays:
             return None
@@ -149,6 +293,8 @@ class TradingCalendar:
             return "Special trading session"
         if trading_date.year not in self._confirmed_years:
             return f"NSE calendar for {trading_date.year} is not confirmed; failing closed"
+        if not self.has_holiday_list(trading_date.year):
+            return f"NSE calendar for {trading_date.year} is confirmed but has no holiday list; failing closed"
         if trading_date in self._holidays:
             return self._holidays[trading_date]
         if trading_date.weekday() >= 5:
@@ -180,3 +326,15 @@ class TradingCalendar:
 
 
 DEFAULT_TRADING_CALENDAR = TradingCalendar()
+
+
+async def load_trading_calendar(session, settings: Settings) -> TradingCalendar:  # noqa: ANN001
+    """Load the runtime trading calendar merging DB overrides on top of .env settings."""
+    from app.db.models import ApplicationSetting
+
+    row = await session.get(ApplicationSetting, CALENDAR_OVERRIDES_KEY)
+    overrides = row.value if row and isinstance(row.value, dict) else None
+    try:
+        return TradingCalendar.from_settings_and_overrides(settings, overrides)
+    except ValueError:
+        return TradingCalendar.from_settings(settings)

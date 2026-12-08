@@ -282,6 +282,11 @@ class PaperSignal(TimestampMixin, Base):
     strategy_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
     indicator_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
     alert_detail: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Which book this signal belongs to: INTRADAY or SWING (app.services.desks).
+    # Written when the signal is, never inferred later -- the product cannot
+    # tell the desks apart, because intraday without leverage is DELIVERY too.
+    # Every row older than the column is intraday, hence the server default.
+    desk: Mapped[str] = mapped_column(String(16), default="INTRADAY", server_default="INTRADAY")
 
 
 class ScannerEvaluation(TimestampMixin, Base):
@@ -829,6 +834,11 @@ class LiveOrderSubmission(Base):
     oms_order_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("oms_orders.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # The book this order belongs to (app.services.desks). On the order itself,
+    # not only on its signal, because exits and stops must know it even when the
+    # signal link is null -- an exit sent with the wrong product either fails or
+    # opens a position in the other direction.
+    desk: Mapped[str] = mapped_column(String(16), default="INTRADAY", server_default="INTRADAY")
     approval_reference: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
 
     # Which broker this went to. Recorded rather than inferred: once an operator
@@ -1047,3 +1057,409 @@ class BrokerDaySnapshot(Base):
     trade_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class CorporateEvent(TimestampMixin, Base):
+    """A split, bonus, dividend or results date for one share (swing desk).
+
+    Daily candles are stored as the broker sent them. Whether a split shows in
+    them as a real overnight crash or has already been adjusted away depends on
+    the source, and a swing strategy reading an unadjusted split sees a 50%
+    gap that never happened. So adjustments are applied when the candles are
+    read, and only from events in this table -- never inferred on the fly.
+
+    ``confirmed`` separates what an operator checked from what a detector
+    suspected. Only confirmed SPLIT and BONUS rows adjust prices; a suspected
+    one is a question for a person, not an answer.
+
+    ``price_factor`` is what prices before ``ex_date`` are divided by: 2 for a
+    1:2 split or a 1:1 bonus, 1.5 for a 1:2 bonus. Volume is multiplied by it.
+    Dividends carry ``amount`` and adjust nothing; results carry only a date,
+    which the swing desk uses to stay out of a share around its announcement.
+    """
+
+    __tablename__ = "corporate_events"
+    __table_args__ = (
+        UniqueConstraint("instrument_token", "event_type", "ex_date", name="uq_corporate_events_token_type_date"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    instrument_token: Mapped[str] = mapped_column(String(64), index=True)
+    symbol: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(16))
+    ex_date: Mapped[date] = mapped_column(Date, index=True)
+    price_factor: Mapped[Decimal | None] = mapped_column(Numeric(12, 6), nullable=True)
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    confirmed: Mapped[bool] = mapped_column(default=False, server_default="false")
+    source: Mapped[str] = mapped_column(String(60), default="manual")
+    note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
+class SwingPaperPosition(TimestampMixin, Base):
+    """One swing trade on paper, from the evening plan to the day it is closed.
+
+    Its own ledger, apart from ``paper_orders`` and ``paper_positions``. Those
+    belong to the intraday paper engine, which fills on one-minute candles and
+    squares everything off by the afternoon; a swing position put there would
+    be closed by that engine the same day, and its fills would be counted by
+    the intraday desk's daily ceilings.
+
+    Paper only. Nothing reads this table to place, cancel or protect a real
+    order, and the live risk engine refuses every swing order regardless.
+
+    Status runs PLANNED -> OPEN -> CLOSED, or PLANNED -> CANCELLED when the
+    entry trigger is not reached before the plan expires or a pre-open check
+    fails. ``stop_price`` is the stop now; ``initial_stop`` is the one the trade
+    was sized from, kept so R is always measured against what was risked.
+    """
+
+    __tablename__ = "swing_paper_positions"
+    __table_args__ = (
+        UniqueConstraint("paper_signal_id", name="uq_swing_paper_positions_signal"),
+        Index("ix_swing_paper_positions_status_plan", "status", "plan_date"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    paper_signal_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("paper_signals.id", ondelete="SET NULL"), nullable=True
+    )
+    instrument_token: Mapped[str] = mapped_column(String(64), index=True)
+    symbol: Mapped[str] = mapped_column(String(40))
+    sector: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    strategy_version: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(16), default="PLANNED", index=True)
+    plan_date: Mapped[date] = mapped_column(Date)
+    entry_trigger: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    quantity: Mapped[int] = mapped_column(Integer)
+    initial_stop: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    stop_price: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    target_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    risk_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    max_holding_days: Mapped[int] = mapped_column(Integer)
+    entry_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    entry_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    partial_exit_quantity: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    partial_exit_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    exit_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    exit_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    exit_reason: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    gross_pnl: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    charges: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    net_pnl: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    # Why the plan was made and every decision since: the scores, the reasons a
+    # rule was or was not met, each stop move. The columns above say what; this
+    # says why, which is the part a review needs.
+    snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class ResearchJob(Base):
+    """One backtest or sweep to be run by the research worker, never by the API.
+
+    Status runs QUEUED -> RUNNING -> SUCCEEDED | FAILED | CANCELLED. A RUNNING
+    job whose heartbeat stops is returned to QUEUED once per remaining attempt,
+    then FAILED. ``payload`` is the full input as it stood when the job was
+    asked for -- strategies, controls, charges -- so the run is reproducible
+    and a settings change made while it waits does not change what it measures.
+    ``result`` names the rows the job wrote (a backtest run or a sweep).
+    """
+
+    __tablename__ = "research_jobs"
+    __table_args__ = (
+        Index("ix_research_jobs_status_priority", "status", "priority", "created_at"),
+        Index("ix_research_jobs_created_at", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    job_type: Mapped[str] = mapped_column(String(30))
+    status: Mapped[str] = mapped_column(String(20), default="QUEUED", server_default="QUEUED")
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    failure_detail: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_by_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    priority: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    max_attempts: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=7200, server_default="7200")
+    cancel_requested: Mapped[bool] = mapped_column(default=False, server_default="false")
+    worker_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ResearchJobEvent(Base):
+    """Every state change of a research job, and who made it. Append-only."""
+
+    __tablename__ = "research_job_events"
+    __table_args__ = (Index("ix_research_job_events_job_occurred", "job_id", "occurred_at"),)
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    job_id: Mapped[UUID] = mapped_column(ForeignKey("research_jobs.id", ondelete="CASCADE"))
+    from_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    to_status: Mapped[str] = mapped_column(String(20))
+    actor: Mapped[str] = mapped_column(String(80))
+    detail: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# --- Research schema (Research Lab Phase 4) ------------------------------------------
+#
+# Bars themselves are files on the research worker's volume, one per instrument
+# and month; these rows say where each came from and whether it can be trusted.
+# Nothing here is read by the trading engine.
+
+RESEARCH_SCHEMA = "research"
+
+
+class ResearchInstrument(Base):
+    __tablename__ = "instrument"
+    __table_args__ = {"schema": RESEARCH_SCHEMA}
+
+    instrument_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(40))
+    isin: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    industry: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    sector: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    tick_size: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+    source: Mapped[str] = mapped_column(String(80))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ResearchUniverseMembership(Base):
+    """Which instruments were in an index, and from when.
+
+    ``valid_to`` null means still a member. A row whose ``note`` says
+    "current constituents only" records today's list, not the past: a backtest
+    over that list is survivorship-biased and has to say so.
+    """
+
+    __tablename__ = "universe_membership"
+    __table_args__ = (
+        UniqueConstraint("universe", "instrument_key", "valid_from", name="uq_universe_membership"),
+        {"schema": RESEARCH_SCHEMA},
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    universe: Mapped[str] = mapped_column(String(40))
+    instrument_key: Mapped[str] = mapped_column(String(64))
+    valid_from: Mapped[date] = mapped_column(Date)
+    valid_to: Mapped[date | None] = mapped_column(Date, nullable=True)
+    source: Mapped[str] = mapped_column(String(120))
+    note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
+class ResearchDataset(Base):
+    """A named, versioned set of historical bars and where it came from.
+
+    BUILDING while files are being written; COMPLETE once ``content_sha256``
+    -- a hash over every file's own hash -- is fixed. A research result names
+    the dataset it ran on, so it can be reproduced or shown to be stale.
+    """
+
+    __tablename__ = "dataset"
+    __table_args__ = {"schema": RESEARCH_SCHEMA}
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+    source: Mapped[str] = mapped_column(String(80))
+    timeframe: Mapped[str] = mapped_column(String(20))
+    price_adjustment: Mapped[str] = mapped_column(String(30))
+    benchmark_key: Mapped[str] = mapped_column(String(64))
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(20), default="BUILDING", server_default="BUILDING")
+    storage_path: Mapped[str] = mapped_column(String(255))
+    content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    instrument_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    row_count: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    provenance: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ResearchDatasetFile(Base):
+    __tablename__ = "dataset_file"
+    __table_args__ = (
+        UniqueConstraint("dataset_id", "instrument_key", "month", name="uq_dataset_file_month"),
+        {"schema": RESEARCH_SCHEMA},
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    dataset_id: Mapped[UUID] = mapped_column(ForeignKey(f"{RESEARCH_SCHEMA}.dataset.id", ondelete="CASCADE"))
+    instrument_key: Mapped[str] = mapped_column(String(64))
+    month: Mapped[date] = mapped_column(Date)
+    relative_path: Mapped[str] = mapped_column(String(255))
+    rows: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    first_bar_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_bar_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ResearchDatasetCoverage(Base):
+    """One instrument's bars on one session, against the benchmark's bars that session."""
+
+    __tablename__ = "dataset_coverage"
+    __table_args__ = (
+        Index("ix_dataset_coverage_dataset_session", "dataset_id", "session_date"),
+        {"schema": RESEARCH_SCHEMA},
+    )
+
+    dataset_id: Mapped[UUID] = mapped_column(
+        ForeignKey(f"{RESEARCH_SCHEMA}.dataset.id", ondelete="CASCADE"), primary_key=True
+    )
+    instrument_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    bars: Mapped[int] = mapped_column(Integer)
+    expected_bars: Mapped[int] = mapped_column(Integer)
+    missing_bars: Mapped[int] = mapped_column(Integer)
+    duplicates: Mapped[int] = mapped_column(Integer)
+    bad_ohlc: Mapped[int] = mapped_column(Integer)
+    zero_volume: Mapped[int] = mapped_column(Integer)
+    outside_session: Mapped[int] = mapped_column(Integer)
+
+
+class ResearchHypothesis(Base):
+    """A claim to be tested, written before any experiment on it is run."""
+
+    __tablename__ = "hypothesis"
+    __table_args__ = {"schema": RESEARCH_SCHEMA}
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    title: Mapped[str] = mapped_column(String(120))
+    statement: Mapped[str] = mapped_column(Text)
+    rationale: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="OPEN", server_default="OPEN")
+    created_by_user_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ResearchExperiment(Base):
+    """A pre-registered test: everything that decides the answer, fixed before it runs.
+
+    DRAFT may be edited. QUEUED freezes it (``registered_at``). SELECTED means
+    the selection period has been searched and ``chosen_parameters`` fixed.
+    HOLDOUT_SCORED means the sealed period has been used, once, and
+    ``verdict`` is PASSED or FAILED. FAILED_TO_RUN is a job that broke.
+    """
+
+    __tablename__ = "experiment"
+    __table_args__ = {"schema": RESEARCH_SCHEMA}
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    hypothesis_id: Mapped[UUID] = mapped_column(ForeignKey(f"{RESEARCH_SCHEMA}.hypothesis.id", ondelete="RESTRICT"))
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    dataset_id: Mapped[UUID] = mapped_column(ForeignKey(f"{RESEARCH_SCHEMA}.dataset.id", ondelete="RESTRICT"))
+    instruments: Mapped[list] = mapped_column(JSON, default=list)
+    strategy: Mapped[dict] = mapped_column(JSON, default=dict)
+    controls: Mapped[dict] = mapped_column(JSON, default=dict)
+    execution: Mapped[dict] = mapped_column(JSON, default=dict)
+    parameter_grid: Mapped[dict] = mapped_column(JSON, default=dict)
+    variants: Mapped[int] = mapped_column(Integer)
+    selection_start: Mapped[date] = mapped_column(Date)
+    selection_end: Mapped[date] = mapped_column(Date)
+    holdout_start: Mapped[date] = mapped_column(Date)
+    holdout_end: Mapped[date] = mapped_column(Date)
+    train_sessions: Mapped[int] = mapped_column(Integer)
+    test_sessions: Mapped[int] = mapped_column(Integer)
+    success_mean_r: Mapped[Decimal] = mapped_column(Numeric(8, 4))
+    status: Mapped[str] = mapped_column(String(20), default="DRAFT", server_default="DRAFT")
+    chosen_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    chosen_parameters: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    holdout_used: Mapped[bool] = mapped_column(default=False, server_default="false")
+    verdict: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    registered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by_user_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ResearchExperimentResult(Base):
+    """One stage's outcome -- SELECTION or HOLDOUT -- with the code and data it ran on."""
+
+    __tablename__ = "experiment_result"
+    __table_args__ = (
+        UniqueConstraint("experiment_id", "kind", name="uq_experiment_result_kind"),
+        {"schema": RESEARCH_SCHEMA},
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    experiment_id: Mapped[UUID] = mapped_column(ForeignKey(f"{RESEARCH_SCHEMA}.experiment.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(20))
+    job_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    code_fingerprint: Mapped[str] = mapped_column(String(64))
+    dataset_sha256: Mapped[str] = mapped_column(String(64))
+    summary: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PortfolioBook(TimestampMixin, Base):
+    """One monthly portfolio rule's paper account: its cash and its NIFTY SIP benchmark.
+
+    One row per rule (``id`` is the variant, e.g. ``V1_MOM20``). Paper only:
+    nothing reads this table to place an order.
+    """
+
+    __tablename__ = "portfolio_books"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    started_on: Mapped[date] = mapped_column(Date)
+    cash: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    contributed: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    tax_paid: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    charges_paid: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    # The same contributions put into the NIFTY index at each fill day's open.
+    benchmark_units: Mapped[Decimal] = mapped_column(Numeric(24, 8), default=Decimal("0"))
+
+
+class PortfolioLot(TimestampMixin, Base):
+    """One purchase on a portfolio book, FIFO for tax, closed whole when the share is sold."""
+
+    __tablename__ = "portfolio_lots"
+    __table_args__ = (Index("ix_portfolio_lots_book_status", "book_id", "status"),)
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    book_id: Mapped[str] = mapped_column(ForeignKey("portfolio_books.id", ondelete="CASCADE"))
+    instrument_token: Mapped[str] = mapped_column(String(64), index=True)
+    symbol: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(8), default="OPEN")
+    quantity: Mapped[int] = mapped_column(Integer)
+    buy_date: Mapped[date] = mapped_column(Date)
+    buy_price: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    buy_charges: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    sell_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    sell_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    sell_quantity: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    proceeds: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    gain: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    short_term: Mapped[bool | None] = mapped_column(nullable=True)
+
+    @property
+    def basis(self) -> Decimal:
+        return (self.buy_price * self.quantity + self.buy_charges).quantize(Decimal("0.01"))
+
+
+class PortfolioRun(Base):
+    """One month's rebalance on one book: what was decided, from which data, and what it cost."""
+
+    __tablename__ = "portfolio_runs"
+    __table_args__ = (UniqueConstraint("book_id", "month", name="uq_portfolio_runs_book_month"),)
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    book_id: Mapped[str] = mapped_column(ForeignKey("portfolio_books.id", ondelete="CASCADE"), index=True)
+    month: Mapped[date] = mapped_column(Date)  # first day of the month
+    signal_date: Mapped[date] = mapped_column(Date)
+    fill_date: Mapped[date] = mapped_column(Date)
+    contribution: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    tax_paid: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    charges: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    cash_after: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    value_after: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    benchmark_value_after: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    # The trades with their reasons, the top of the ranking with its scores, and
+    # anything skipped. The columns say how much; this says why.
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

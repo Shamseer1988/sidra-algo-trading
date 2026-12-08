@@ -14,7 +14,10 @@ from sqlalchemy import select
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
 from app.db.models import AuditLog, MarketCandle, User, UserRole
 from app.db.session import SessionLocal
+from app.services import watchlist_store
 from app.services.broker_controls import BrokerControls, load_broker_controls, save_broker_controls
+from app.services.credential_store import effective_settings
+from app.services.day_type import read_day_type
 from app.services.scheduler import AUTO_AUTH_STATUS_KEY, send_auto_auth_telegram_alert
 from app.services.upstox_auto_auth import UpstoxAutoAuthError, perform_auto_login
 from app.services.upstox_instruments import InstrumentRefreshError, refresh_upstox_instruments
@@ -132,6 +135,43 @@ async def market_regime(settings: AppSettings, _: CurrentUser) -> MarketRegimeRe
     )
 
 
+class DayTypeResponse(BaseModel):
+    """Today's advisory day type. Nothing that places a trade reads it."""
+
+    available: bool
+    advisory: bool = True
+    day_type: str | None = None
+    allowed_sides: list[str] = []
+    reasons: list[str] = []
+    metrics: dict = {}
+    version: str | None = None
+    session_date: str | None = None
+    computed_at: str | None = None
+    changes: list[dict] = []
+
+
+@router.get("/day-type", response_model=DayTypeResponse)
+async def day_type(settings: AppSettings, _: CurrentUser) -> DayTypeResponse:
+    redis = await _redis(settings)
+    try:
+        data, changes = await read_day_type(redis)
+    finally:
+        await redis.aclose()
+    if data is None:
+        return DayTypeResponse(available=False)
+    return DayTypeResponse(
+        available=True,
+        day_type=data.get("day_type"),
+        allowed_sides=data.get("allowed_sides") or [],
+        reasons=data.get("reasons") or [],
+        metrics=data.get("metrics") or {},
+        version=data.get("version"),
+        session_date=data.get("session_date"),
+        computed_at=data.get("computed_at"),
+        changes=changes,
+    )
+
+
 @router.get("/candles/{instrument_token}", response_model=list[MarketCandleResponse])
 async def market_candles(
     instrument_token: str,
@@ -158,10 +198,29 @@ async def market_candles(
     ]
 
 
+def _label(account: str | None) -> str | None:
+    from app.services import upstox_accounts
+
+    return upstox_accounts.LABELS[account] if account else None
+
+
+async def _login_settings(settings, account: str | None):  # noqa: ANN001, ANN202
+    """The credentials a login uses: the named account's, or the active account's when none is named."""
+    if account is None:
+        return await effective_settings(settings)
+    from app.services.credential_store import account_settings
+
+    return await account_settings(settings, account)
+
+
 @router.post("/upstox/authorize", response_model=OAuthStartResponse)
 async def start_upstox_oauth(
-    settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+    account: str | None = Query(default=None, pattern=r"^[12]$"),
 ) -> OAuthStartResponse:
+    """Start a browser login. ``account`` names one Upstox account (the swing desk's); none means the active one."""
+    settings = await _login_settings(settings, account)
     if not settings.upstox_oauth_is_configured:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Upstox OAuth configuration is incomplete")
     state = secrets.token_urlsafe(32)
@@ -169,7 +228,7 @@ async def start_upstox_oauth(
     try:
         await redis.set(
             f"upstox:oauth:state:{state}",
-            json.dumps({"user_id": str(user.id), "created_at": datetime.now(UTC).isoformat()}),
+            json.dumps({"user_id": str(user.id), "created_at": datetime.now(UTC).isoformat(), "account": account}),
             ex=600,
             nx=True,
         )
@@ -217,8 +276,13 @@ async def complete_upstox_oauth(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Unauthorized or inactive admin user")
 
     try:
-        token = await exchange_authorization_code(settings, code)
-        expires_at = await store_access_token(settings, token, user_uuid)
+        # The account the login was started for, carried in the state: the
+        # active account may have changed while the browser was away.
+        account = expected.get("account")
+        if account not in (None, "1", "2"):
+            raise UpstoxOAuthError("The login named an unknown Upstox account")
+        token = await exchange_authorization_code(await _login_settings(settings, account), code)
+        expires_at = await store_access_token(settings, token, user_uuid, account=account)
     except UpstoxOAuthError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     async with SessionLocal() as session:
@@ -226,7 +290,7 @@ async def complete_upstox_oauth(
             AuditLog(
                 user_id=user_uuid,
                 event_type="market_data.upstox_oauth_renewed",
-                metadata_json={"expires_at": expires_at.isoformat()},
+                metadata_json={"expires_at": expires_at.isoformat(), "account": account},
             )
         )
         await session.commit()
@@ -238,7 +302,7 @@ async def refresh_upstox_instrument_master(
     settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))
 ) -> InstrumentRefreshResponse:
     try:
-        result = await refresh_upstox_instruments(settings)
+        result = await refresh_upstox_instruments(await watchlist_store.effective(settings))
     except InstrumentRefreshError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     async with SessionLocal() as session:
@@ -280,6 +344,7 @@ class AutoAuthTriggerResponse(BaseModel):
 @router.get("/upstox/auto-auth/status", response_model=AutoAuthStatus)
 async def upstox_auto_auth_status(settings: AppSettings, _: CurrentUser) -> AutoAuthStatus:
     """Return the current state of the Upstox auto-auth scheduler."""
+    settings = await effective_settings(settings)
     result = AutoAuthStatus(
         enabled=settings.upstox_auto_auth_enabled,
         configured=settings.upstox_auto_auth_is_configured,
@@ -315,16 +380,18 @@ async def upstox_auto_auth_status(settings: AppSettings, _: CurrentUser) -> Auto
 async def trigger_upstox_auto_auth(
     settings: AppSettings,
     user: User = Depends(require_roles(UserRole.ADMIN)),
+    account: str | None = Query(default=None, pattern=r"^[12]$"),
 ) -> AutoAuthTriggerResponse:
-    """Manually trigger the headless Upstox auto-login (admin only)."""
+    """Manually trigger the headless Upstox auto-login (admin only). ``account`` as for the browser login."""
+    settings = await _login_settings(settings, account)
     if not settings.upstox_auto_auth_is_configured:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Upstox auto-auth is not configured. Set UPSTOX_MOBILE_NUMBER, UPSTOX_PIN, UPSTOX_TOTP_SECRET and UPSTOX_AUTO_AUTH_ENABLED in .env",
+            detail="Upstox auto-auth is not configured. Fill in the mobile number, PIN and TOTP secret and turn on Morning auto-login in Settings > Connections",
         )
 
     try:
-        result = await perform_auto_login(settings)
+        result = await perform_auto_login(settings, account)
     except UpstoxAutoAuthError as exc:
         # Log the manual trigger attempt
         async with SessionLocal() as session:
@@ -332,7 +399,7 @@ async def trigger_upstox_auto_auth(
                 AuditLog(
                     user_id=user.id,
                     event_type="market_data.upstox_auto_auth_manual_failed",
-                    metadata_json={"error": str(exc)},
+                    metadata_json={"error": str(exc), "account": account},
                 )
             )
             await session.commit()
@@ -341,6 +408,7 @@ async def trigger_upstox_auto_auth(
             trigger="Manual (Settings / API)",
             success=False,
             error=str(exc),
+            account_label=_label(account),
         )
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
@@ -349,7 +417,7 @@ async def trigger_upstox_auto_auth(
             AuditLog(
                 user_id=user.id,
                 event_type="market_data.upstox_auto_auth_manual_success",
-                metadata_json={"expires_at": result["expires_at"]},
+                metadata_json={"expires_at": result["expires_at"], "account": account},
             )
         )
         await session.commit()
@@ -359,7 +427,13 @@ async def trigger_upstox_auto_auth(
         trigger="Manual (Settings / API)",
         success=True,
         expires_at=result["expires_at"],
+        account_label=_label(account),
     )
+
+    # The morning status shown on the screen is the active account's; a named
+    # account's login is reported by its own row on the Connections screen.
+    if account is not None:
+        return AutoAuthTriggerResponse(status="ok", expires_at=result["expires_at"])
 
     # Update Redis status
     redis = await _redis(settings)

@@ -1,6 +1,6 @@
 "use client";
 
-import { BellRing, Menu, Radio, ShieldAlert, ShieldCheck, Wifi } from "lucide-react";
+import { BellRing, LockKeyhole, Menu, Radio, ShieldAlert, ShieldCheck, Wifi } from "lucide-react";
 
 import type { Overview, SafetyStatus, ScannerStatus, User } from "../api";
 import { statusTone, titleCase } from "../../lib/formatting";
@@ -27,6 +27,26 @@ export function TerminalHeader({
   const broker = overview.market_data.detail.toLowerCase().includes("upstox") ? "Upstox" : overview.firstock.status === "configured" ? "Firstock" : "No feed";
   const brokerTone = broker !== "No feed" && overview.market_data.status.toLowerCase() !== "disconnected" ? statusTone(overview.market_data.status) : "status-bad";
   const meta = workspaceMeta[active];
+  const modeLabel = safety.live_execution_available
+    ? "LIVE ARMED"
+    : safety.application_mode === "LIVE" && safety.live_trading_enabled
+      ? "LIVE LOCKED"
+      : "PAPER";
+  const modeTone = safety.live_execution_available
+    ? "status-bad"
+    : modeLabel === "LIVE LOCKED"
+      ? "status-watch"
+      : "status-good";
+  const modeTitle = safety.live_execution_available
+    ? "Live orders armed and active"
+    : modeLabel === "LIVE LOCKED"
+      ? "Runtime is LIVE; readiness gates or activation hold submission shut"
+      : "Runtime is PAPER; no order can reach a broker";
+  const ModeIcon = safety.live_execution_available
+    ? ShieldAlert
+    : modeLabel === "LIVE LOCKED"
+      ? LockKeyhole
+      : ShieldCheck;
   return (
     <header className="sticky top-0 z-10 flex min-h-16 items-center justify-between gap-3 border-b border-slate-800 px-4 py-2 sm:px-6">
       <div className="flex min-w-0 items-center gap-3">
@@ -44,7 +64,7 @@ export function TerminalHeader({
         <span className={`status-pill hidden xl:inline-flex ${brokerTone}`} title={`Selected market-data connector: ${broker} (${titleCase(overview.market_data.status)})`}><Wifi className="h-3 w-3" />{broker}</span>
         <span className={`status-pill hidden md:inline-flex ${statusTone(overview.market_data.status)}`} title={overview.market_data.detail}><Wifi className="h-3 w-3" />{titleCase(overview.market_data.status)}</span>
         <span className={`status-pill hidden sm:inline-flex ${statusTone(scanner.status)}`} title={scanner.detail}><Radio className="h-3 w-3" />{titleCase(scanner.status)}</span>
-        <span className="status-pill status-good" title="Live execution is locked"><ShieldCheck className="h-3.5 w-3.5" />PAPER</span>
+        <span className={`status-pill ${modeTone}`} title={modeTitle}><ModeIcon className="h-3.5 w-3.5" />{modeLabel}</span>
         <button className={`icon-button ${safety.emergency_stop_active ? "text-rose-300" : "text-slate-400"}`} title="Open emergency controls" onClick={onOpenControls}>
           {safety.emergency_stop_active ? <ShieldAlert className="h-4 w-4" /> : <BellRing className="h-4 w-4" />}
           <span className="sr-only">Open emergency controls</span>

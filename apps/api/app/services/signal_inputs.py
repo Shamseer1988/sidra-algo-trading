@@ -60,6 +60,21 @@ DEFAULT_REQUIRED_INPUTS = {
     "ema-momentum-v1": [ATR, EMA, RVOL],
     # The whole premise is outperformance against the benchmark.
     "rs-pullback-v1": [ATR, EMA, RELATIVE_STRENGTH],
+    # Levels come from daily candles and the first hour, which the strategy
+    # checks itself and refuses without. ATR is what the stop floor is sized
+    # against, and fourteen 1-minute candles have long existed by 10:15 AM.
+    "cpr-breakout-v1": [ATR],
+    # The entry side is checked against VWAP, and ATR sizes the stop floor.
+    # The session volume, daily ATR and yesterday's close it checks itself.
+    "sip-momentum-v1": [ATR, VWAP],
+    # The 9:15-9:30 range and the results calendar it checks itself. ATR is
+    # what plan_trade sizes its (tiny, 0.1x) volatility floor against, and
+    # fourteen 1-minute candles exist long before the first 9:35 decision.
+    "results-orb-v1": [ATR],
+    # Gap (+2% to +9.5%), 15m opening RVOL (>= 1.5) and session high are
+    # checked inside the strategy; VWAP triggers the breakdown and ATR is
+    # passed to plan_trade (pinned to 0.1x so the 1.5% floor governs).
+    "gap-fade-vwap-v1": [ATR, VWAP],
 }
 
 

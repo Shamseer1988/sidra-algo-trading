@@ -13,6 +13,9 @@ from app.api.routes import (
     backtesting,
     broker,
     broker_books,
+    charges,
+    connections,
+    diagnostics,
     events,
     health,
     history,
@@ -22,13 +25,22 @@ from app.api.routes import (
     market_data,
     oms,
     paper,
+    portfolio,
+    research,
+    results_calendar,
     risk,
     safety,
     scanner,
     shadow,
+    strategy_builder,
+    swing,
+    swing_settings,
+    swing_tools,
     system,
     telegram,
     universe,
+    users,
+    watchlist,
 )
 from app.api.routes import settings as settings_routes
 from app.core.config import get_settings
@@ -37,6 +49,7 @@ from app.db.base import Base
 from app.db.session import SessionLocal, engine
 from app.services.oms import reconcile_paper_oms
 from app.services.scheduler import check_and_renew_on_startup, init_upstox_scheduler
+from app.services.upstox_portfolio_streamer import UpstoxPortfolioStreamerService
 
 settings = get_settings()
 configure_logging(settings.log_level)
@@ -90,8 +103,18 @@ async def lifespan(_: FastAPI):
         except Exception as exc:
             logger.warning("startup.auto_renewal_check_failed", error=str(exc))
 
+    # ── Upstox Portfolio Streamer (read-only observer, Part 6.1) ─────
+    portfolio_streamer: UpstoxPortfolioStreamerService | None = None
+    if settings.upstox_portfolio_stream_enabled:
+        portfolio_streamer = UpstoxPortfolioStreamerService(settings)
+        portfolio_streamer.start()
+        logger.info("startup.portfolio_streamer_started")
+
     yield
 
+    if portfolio_streamer:
+        await portfolio_streamer.stop()
+        logger.info("shutdown.portfolio_streamer_stopped")
     if scheduler:
         scheduler.shutdown(wait=False)
         logger.info("shutdown.scheduler_stopped")
@@ -159,3 +182,15 @@ app.include_router(broker_books.router, prefix="/api/v1")
 app.include_router(live.router, prefix="/api/v1")
 app.include_router(live_shadow.router, prefix="/api/v1")
 app.include_router(universe.router, prefix="/api/v1")
+app.include_router(swing.router, prefix="/api/v1")
+app.include_router(portfolio.router, prefix="/api/v1")
+app.include_router(charges.router, prefix="/api/v1")
+app.include_router(connections.router, prefix="/api/v1")
+app.include_router(swing_tools.router, prefix="/api/v1")
+app.include_router(diagnostics.router, prefix="/api/v1")
+app.include_router(users.router, prefix="/api/v1")
+app.include_router(strategy_builder.router, prefix="/api/v1")
+app.include_router(watchlist.router, prefix="/api/v1")
+app.include_router(swing_settings.router, prefix="/api/v1")
+app.include_router(research.router, prefix="/api/v1")
+app.include_router(results_calendar.router, prefix="/api/v1")

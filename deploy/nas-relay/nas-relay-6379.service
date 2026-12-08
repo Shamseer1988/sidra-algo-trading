@@ -1,0 +1,11 @@
+[Unit]
+Description=Relay 127.0.0.1:6379 to the NAS Redis over SSH forced command
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=sidra
+ExecStart=/usr/bin/socat TCP-LISTEN:6379,bind=127.0.0.1,reuseaddr,fork EXEC:"ssh -q nas-relay 6379"
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

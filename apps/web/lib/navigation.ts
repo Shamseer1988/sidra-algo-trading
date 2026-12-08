@@ -2,92 +2,75 @@ import {
   Activity,
   BriefcaseBusiness,
   CalendarRange,
-  ClipboardList,
   DatabaseZap,
   FileBarChart,
-  Ghost,
-  Landmark,
-  LineChart,
+  FlaskConical,
+  Layers,
+  PieChart,
   RadioTower,
   ScrollText,
   Settings2,
   ShieldAlert,
   SlidersHorizontal,
-  TimerReset,
-  WalletCards,
   type LucideIcon,
 } from "lucide-react";
 
-/**
- * Seven places to work, and a drawer for the instruments.
- *
- * The old menu had twenty-four entries across five sections, three of which
- * rendered "unavailable", two of which were the same component behind different
- * labels, and one of which (Telegram) was a second copy of a card already shown
- * inside Risk. An operator looking for "where do I see what I traded" had five
- * plausible answers and no correct one.
- *
- * The rule now: a primary entry is somewhere you go during a trading day. A
- * related view that answers the same question is a tab inside it, not a
- * sibling in the menu. Everything that exists to diagnose the machine rather
- * than to trade moves to Admin & diagnostics, which is collapsed by default.
- *
- * Moving a screen into Admin changes navigation only. Every service, gate and
- * check behind those screens keeps running exactly as before — hiding a page
- * has never been a way to switch anything off in this system, and the readiness
- * gates in particular are enforced server-side whether or not anybody is
- * looking at them.
- */
+import type { Desk } from "./desks";
 
+/**
+ * Clean workspace map (consolidated from 19 legacy workspaces down to 10+1).
+ *
+ * Removing redundant admin/duplicate consoles here only changes UI navigation:
+ * server-side services, readiness gates, protective stops, and APScheduler
+ * jobs keep enforcing independently.
+ */
 export type WorkspaceId =
-  // Primary
   | "dashboard"
+  | "portfolio"
   | "strategies"
   | "scanner"
   | "orders"
   | "history"
   | "reports"
   | "risk"
+  | "research"
+  | "swing"
   | "settings"
-  // Admin & diagnostics
-  | "backtesting"
-  | "oms"
-  | "shadow"
-  | "liveGates"
-  | "upstox"
-  | "firstock"
-  | "scheduler"
   | "system"
   | "audit";
 
-export type NavigationItem = { id: WorkspaceId; label: string; icon: LucideIcon };
+export type NavigationItem = { id: WorkspaceId; label: string; icon: LucideIcon; desk?: Desk };
 export type NavigationSection = { label: string; items: NavigationItem[]; collapsible?: boolean };
 
 export const navigationSections: NavigationSection[] = [
   {
-    label: "Trading",
+    label: "Trading & Portfolio",
     items: [
       { id: "dashboard", label: "Dashboard", icon: Activity },
+      { id: "portfolio", label: "Monthly portfolio", icon: PieChart },
       { id: "strategies", label: "Strategies", icon: SlidersHorizontal },
-      { id: "scanner", label: "Scanner & Universe", icon: RadioTower },
+      { id: "scanner", label: "Scanner & Universe", icon: RadioTower, desk: "intraday" },
       { id: "orders", label: "Orders & Positions", icon: BriefcaseBusiness },
       { id: "history", label: "History", icon: CalendarRange },
       { id: "reports", label: "Reports", icon: FileBarChart },
       { id: "risk", label: "Risk", icon: ShieldAlert },
-      { id: "settings", label: "Settings", icon: Settings2 },
     ],
+  },
+  {
+    label: "Research & Desks",
+    items: [
+      { id: "research", label: "Research Lab", icon: FlaskConical },
+      { id: "swing", label: "Swing desk", icon: Layers, desk: "swing" },
+    ],
+  },
+  {
+    label: "Configuration",
+    items: [{ id: "settings", label: "Settings", icon: Settings2 }],
   },
   {
     label: "Admin & diagnostics",
     collapsible: true,
     items: [
-      { id: "backtesting", label: "Backtesting", icon: LineChart },
-      { id: "oms", label: "OMS", icon: ClipboardList },
-      { id: "shadow", label: "Shadow comparison", icon: Ghost },
-      { id: "liveGates", label: "Live readiness", icon: ShieldAlert },
-      { id: "upstox", label: "Upstox console", icon: Landmark },
-      { id: "firstock", label: "Firstock console", icon: WalletCards },
-      { id: "scheduler", label: "Scheduler", icon: TimerReset },
       { id: "system", label: "System health", icon: DatabaseZap },
       { id: "audit", label: "Audit log", icon: ScrollText },
     ],
@@ -96,66 +79,120 @@ export const navigationSections: NavigationSection[] = [
 
 export const workspaceMeta: Record<WorkspaceId, { eyebrow: string; title: string }> = {
   dashboard: { eyebrow: "Operations overview", title: "Dashboard" },
-  strategies: { eyebrow: "Scanner configuration", title: "Strategies" },
+  portfolio: { eyebrow: "Monthly rules-based portfolio vs NIFTY", title: "Monthly portfolio" },
+  strategies: { eyebrow: "Strategy control", title: "Strategies" },
   scanner: { eyebrow: "What we are watching today", title: "Scanner & Universe" },
   orders: { eyebrow: "Execution workspace", title: "Orders & Positions" },
   history: { eyebrow: "Trading record", title: "History" },
   reports: { eyebrow: "What the record adds up to", title: "Reports" },
-  risk: { eyebrow: "Safety controls", title: "Risk" },
+  risk: { eyebrow: "Safety & live gates", title: "Risk" },
+  research: { eyebrow: "Evidence before money", title: "Research Lab" },
+  swing: { eyebrow: "Daily trades held 3-12 days — paper only, no real orders", title: "Swing desk" },
   settings: { eyebrow: "Configuration", title: "Settings" },
-  backtesting: { eyebrow: "Research", title: "Backtesting" },
-  oms: { eyebrow: "Execution lifecycle", title: "OMS operations" },
-  shadow: { eyebrow: "Zero-submission comparison", title: "Shadow comparison" },
-  liveGates: { eyebrow: "Pre-live checklist", title: "Live readiness" },
-  upstox: { eyebrow: "Broker connectivity", title: "Upstox console" },
-  firstock: { eyebrow: "Broker connectivity", title: "Firstock console" },
-  scheduler: { eyebrow: "Automation", title: "Scheduler" },
-  system: { eyebrow: "Infrastructure", title: "System health" },
+  system: { eyebrow: "Infrastructure & live jobs", title: "System health" },
   audit: { eyebrow: "Security & operations", title: "Audit log" },
 };
 
-/**
- * The tabs inside a workspace.
- *
- * Each one used to be its own menu entry. They are grouped here because they
- * answer the same question as the workspace that holds them — "what are we
- * looking at today", "what is open", "what happened" — and a menu that lists
- * four answers to one question makes the reader choose before they have the
- * information to choose with.
- *
- * The first tab is the default, and the ids are stable because they appear in
- * the URL hash and in tests.
- */
 export type WorkspaceTab = { id: string; label: string };
 
 export const workspaceTabs: Partial<Record<WorkspaceId, WorkspaceTab[]>> = {
+  strategies: [
+    { id: "control", label: "Control center" },
+    { id: "builder", label: "Builder" },
+  ],
   scanner: [
     { id: "scanner", label: "Scanner" },
+    { id: "watchlist", label: "Watchlist" },
     { id: "universe", label: "Universe" },
     { id: "signals", label: "Signals" },
     { id: "market", label: "Market" },
+    { id: "results", label: "Results calendar" },
   ],
   orders: [
     { id: "orders", label: "Orders" },
     { id: "positions", label: "Positions" },
   ],
-  history: [
-    { id: "trades", label: "Trades" },
-    { id: "journal", label: "Signal journal" },
-  ],
+  history: [{ id: "trades", label: "Trades" }],
   reports: [
-    { id: "calendar", label: "P&L calendar" },
-    { id: "pnl", label: "P&L summary" },
+    { id: "calendar", label: "Performance & calendar" },
+    { id: "strategies", label: "By strategy" },
     { id: "quality", label: "Execution quality" },
   ],
+  research: [
+    { id: "studies", label: "Studies" },
+    { id: "forward", label: "Forward tests" },
+    { id: "experiments", label: "Experiments" },
+    { id: "data", label: "Data & jobs" },
+  ],
+  swing: [
+    { id: "portfolio", label: "Portfolio" },
+    { id: "plan", label: "Tomorrow's plan" },
+    { id: "history", label: "History" },
+    { id: "backtest", label: "Backtest" },
+    { id: "data", label: "Data & events" },
+  ],
+  portfolio: [
+    { id: "overview", label: "Overview" },
+    { id: "books", label: "Books" },
+    { id: "preview", label: "If the month ended today" },
+    { id: "history", label: "Months" },
+    { id: "live", label: "Live (real money)" },
+    { id: "sleeves", label: "Sleeve planner" },
+    { id: "backtest", label: "Backtest" },
+    { id: "settings", label: "Settings" },
+  ],
   settings: [
-    { id: "trading", label: "Trading controls" },
-    { id: "indicators", label: "Indicator periods" },
-    { id: "alerts", label: "Alerts" },
-    { id: "data", label: "Market data" },
-    { id: "security", label: "Sessions" },
+    { id: "setup", label: "Setup & Status" },
+    { id: "desks", label: "Desks & Trading" },
+    { id: "brokers", label: "Brokers & Data Hub" },
+    { id: "alerts", label: "Notifications & Approvals" },
+    { id: "charges", label: "Charges & Rate Cards" },
+    { id: "account", label: "Account, Access & Backups" },
   ],
 };
+
+/**
+ * Settings has six guided tabs; three of them hold sections. A section id is the
+ * old tab id (``connections``, ``intraday``, ``users``...), so every deep link
+ * and every ``setTab("general")`` written before the regrouping still lands on
+ * the same form.
+ */
+export const settingsSections: Record<string, WorkspaceTab[]> = {
+  desks: [
+    { id: "general", label: "Desks" },
+    { id: "intraday", label: "Intraday trading" },
+    { id: "swing", label: "Swing trading" },
+  ],
+  brokers: [
+    { id: "connections", label: "Connections" },
+    { id: "data", label: "Market data feed" },
+    { id: "hub", label: "Data Hub" },
+  ],
+  account: [
+    { id: "users", label: "Users" },
+    { id: "security", label: "My sessions" },
+    { id: "revisions", label: "Backups & revisions" },
+  ],
+};
+
+const SETTINGS_ALIASES: Record<string, string> = { trading: "general", indicators: "intraday" };
+
+/** Where a settings address points: the tab to highlight and the section inside it. */
+export function settingsLocation(raw: string | null | undefined): { tab: string; section: string | null } {
+  const id = SETTINGS_ALIASES[raw ?? ""] ?? raw ?? "setup";
+  if (workspaceTabs.settings?.some((item) => item.id === id)) {
+    return { tab: id, section: settingsSections[id]?.[0]?.id ?? null };
+  }
+  for (const [tab, sections] of Object.entries(settingsSections)) {
+    if (sections.some((item) => item.id === id)) return { tab, section: id };
+  }
+  return { tab: "setup", section: null };
+}
+
+/** True for any settings address the shell should accept: a tab, a section, or an old alias. */
+export function isSettingsAddress(raw: string): boolean {
+  return settingsLocation(raw).tab !== "setup" || raw === "setup";
+}
 
 export function defaultTab(workspace: WorkspaceId): string | null {
   return workspaceTabs[workspace]?.[0]?.id ?? null;

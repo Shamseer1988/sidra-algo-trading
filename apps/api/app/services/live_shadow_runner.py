@@ -33,12 +33,15 @@ from app.db.models import ApplicationSetting, PaperSignal
 from app.db.session import SessionLocal
 from app.services.broker_adapter import (
     BROKER_FIRSTOCK,
+    BROKER_FYERS,
     BROKER_UPSTOX,
     BrokerAdapter,
     FirstockAdapter,
+    FyersAdapter,
     UpstoxAdapter,
 )
 from app.services.firstock.client import FirstockError
+from app.services.fyers_orders import FyersError
 from app.services.live_execution_gateway import BrokerNotSelectedError, selected_live_broker
 from app.services.live_shadow import shadow_paper_signal
 from app.services.upstox_orders import UpstoxError
@@ -48,7 +51,7 @@ logger = logging.getLogger(__name__)
 # Imported eagerly, unlike the clients themselves, because they are needed in an
 # except clause and a lazy import inside one is a second failure waiting to
 # happen.
-_AUTH_FAILURES = (BrokerNotSelectedError, FirstockError, UpstoxError)
+_AUTH_FAILURES = (BrokerNotSelectedError, FirstockError, UpstoxError, FyersError)
 
 
 @dataclass
@@ -83,13 +86,13 @@ async def _report_client(settings: Settings, broker: str) -> Any:  # noqa: ANN40
         if not token:
             raise BrokerNotSelectedError("Upstox has no stored access token")
         client: Any = UpstoxReportClient(settings, UpstoxSession(access_token=token))
-    elif broker == BROKER_FIRSTOCK:
-        from app.services.firstock.client import FirstockClient
-        from app.services.firstock.orders import FirstockReportClient
+    elif broker in {BROKER_FIRSTOCK, BROKER_FYERS}:
+        # The gateway's own read-only constructors, so the shadow reads the same
+        # screen credentials the live path would trade on.
+        from app.services.live_execution_gateway import _firstock_client, _fyers_client
 
-        if not settings.firstock_is_configured:
-            raise BrokerNotSelectedError("Firstock credentials are not configured")
-        client = FirstockReportClient(settings, await FirstockClient(settings).login())
+        build = _firstock_client if broker == BROKER_FIRSTOCK else _fyers_client
+        client = await build(settings, submitting=False)
     else:
         raise BrokerNotSelectedError(f"Broker {broker} has no adapter")
 
@@ -100,6 +103,8 @@ async def _report_client(settings: Settings, broker: str) -> Any:  # noqa: ANN40
 def _adapter_for(broker: str, client: Any, session: Any) -> BrokerAdapter:  # noqa: ANN401
     if broker == BROKER_UPSTOX:
         return UpstoxAdapter(client)
+    if broker == BROKER_FYERS:
+        return FyersAdapter(client, session)
     return FirstockAdapter(client, session)
 
 
@@ -127,7 +132,7 @@ async def run_live_shadow(settings: Settings, signal: PaperSignal, oms_order_id)
         logger.exception("Live shadow could not read the selected broker")
         return
 
-    if broker not in {BROKER_UPSTOX, BROKER_FIRSTOCK}:
+    if broker not in {BROKER_UPSTOX, BROKER_FIRSTOCK, BROKER_FYERS}:
         logger.debug("Live shadow is enabled but no broker is selected; skipping signal %s", signal.id)
         return
 

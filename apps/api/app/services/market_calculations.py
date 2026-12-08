@@ -38,6 +38,7 @@ class CompletedCandle:
     close: Decimal
     volume: int
     tick_count: int
+    is_synthetic: bool = False
 
     @property
     def session_date(self) -> date:
@@ -48,7 +49,12 @@ def _decimal(value: Decimal) -> float:
     return float(value.quantize(Decimal("0.0001")))
 
 
-def session_candles(candles: list[CompletedCandle], session: date | None = None) -> list[CompletedCandle]:
+def session_candles(
+    candles: list[CompletedCandle],
+    session: date | None = None,
+    *,
+    calendar: TradingCalendar | None = None,
+) -> list[CompletedCandle]:
     """Return one ordered India-market session; incomplete candles cannot enter."""
     if not candles:
         return []
@@ -58,7 +64,7 @@ def session_candles(candles: list[CompletedCandle], session: date | None = None)
             candle
             for candle in candles
             if candle.session_date == resolved_session
-            and is_regular_market_timestamp(candle.opened_at)
+            and is_regular_market_timestamp(candle.opened_at, calendar)
             and candle.closed_at.astimezone(MARKET_TIMEZONE).time() <= MARKET_CLOSE
         ),
         key=lambda candle: candle.opened_at,
@@ -191,6 +197,51 @@ def time_of_day_relative_volume(
     return round(active[-1].volume / average, 4)
 
 
+def session_relative_volume(
+    active: list[CompletedCandle],
+    baseline: dict[str, float] | None,
+) -> float | None:
+    """Volume traded so far this session over what the same minutes usually trade.
+
+    The per-bar ``time_of_day_rvol`` asks whether one candle was busy; this asks
+    whether the whole morning has been, which is how a "stock in play" is
+    recognised. Only minutes the baseline knows are counted, on both sides of
+    the ratio, so a minute missing from history neither inflates nor dilutes it.
+    """
+    if not active or not baseline:
+        return None
+    traded = 0
+    expected = 0.0
+    for candle in active:
+        average = baseline.get(candle.opened_at.astimezone(MARKET_TIMEZONE).strftime("%H:%M"))
+        if average and average > 0:
+            traded += candle.volume
+            expected += average
+    if expected <= 0:
+        return None
+    return round(traded / expected, 4)
+
+
+def opening_15m_relative_volume(
+    active: list[CompletedCandle],
+    baseline: dict[str, float] | None,
+) -> float | None:
+    """Volume traded in 09:15-09:29 IST over the baseline for those same minutes.
+
+    Returns None until the 15-minute opening window has completed (09:30 IST)
+    so partial bars inside the first 15 minutes never trigger an early check.
+    """
+    if not active or not baseline:
+        return None
+    if not opening_range(active, 15).get("complete"):
+        return None
+    session = active[-1].session_date
+    start = datetime.combine(session, MARKET_OPEN, tzinfo=MARKET_TIMEZONE)
+    end = start + timedelta(minutes=15)
+    window = [candle for candle in active if start <= candle.opened_at.astimezone(MARKET_TIMEZONE) < end]
+    return session_relative_volume(window, baseline)
+
+
 def opening_range(candles: list[CompletedCandle], minutes: int) -> dict[str, float | bool | None]:
     if not candles:
         return {"high": None, "low": None, "complete": False}
@@ -208,6 +259,59 @@ def opening_range(candles: list[CompletedCandle], minutes: int) -> dict[str, flo
         "high": _decimal(max(candle.high for candle in range_candles)),
         "low": _decimal(min(candle.low for candle in range_candles)),
         "complete": candles[-1].closed_at.astimezone(MARKET_TIMEZONE) >= end,
+    }
+
+
+FIRST_HOUR_MINUTES = 60
+
+
+def _pivot_levels(high: Decimal, low: Decimal, close: Decimal) -> dict[str, float]:
+    """Floor-trader pivot and Central Pivot Range from one day's high, low and close.
+
+    TC and BC are swapped when the formula puts BC above TC (a close below the
+    day's midpoint), so ``tc`` is always the top of the range and ``bc`` its
+    bottom. Width is the range as a percent of the pivot.
+    """
+    pivot = (high + low + close) / Decimal("3")
+    bc = (high + low) / Decimal("2")
+    tc = pivot * Decimal("2") - bc
+    tc, bc = max(tc, bc), min(tc, bc)
+    span = high - low
+    return {
+        "pivot": _decimal(pivot),
+        "tc": _decimal(tc),
+        "bc": _decimal(bc),
+        "r1": _decimal(pivot * Decimal("2") - low),
+        "s1": _decimal(pivot * Decimal("2") - high),
+        "r2": _decimal(pivot + span),
+        "s2": _decimal(pivot - span),
+        "width_percent": _decimal((tc - bc) / pivot * Decimal("100")) if pivot > 0 else 0.0,
+    }
+
+
+def cpr_levels(daily_candles: list[CompletedCandle], session: date) -> dict[str, object]:
+    """Today's and yesterday's CPR, plus yesterday's high, low and close.
+
+    Today's levels come from the last completed day before ``session``;
+    yesterday's from the day before that. Only days strictly before the session
+    are used, so a daily row for the session itself -- if one is ever stored
+    mid-day -- can never leak today's prices into today's levels.
+    """
+    prior = sorted(
+        (candle for candle in daily_candles if candle.session_date < session),
+        key=lambda candle: candle.opened_at,
+    )
+    if len(prior) < 2:
+        return {"today": None, "yesterday": None, "prior_day": None}
+    yesterday, day_before = prior[-1], prior[-2]
+    return {
+        "today": _pivot_levels(yesterday.high, yesterday.low, yesterday.close),
+        "yesterday": _pivot_levels(day_before.high, day_before.low, day_before.close),
+        "prior_day": {
+            "high": _decimal(yesterday.high),
+            "low": _decimal(yesterday.low),
+            "close": _decimal(yesterday.close),
+        },
     }
 
 
@@ -272,6 +376,37 @@ def nifty_regime(candles: list[CompletedCandle], fast_period: int, slow_period: 
         "ema_slow": _decimal(slow),
         "vwap": _decimal(vwap) if vwap else None,
         "anchor": "VWAP" if vwap is not None else "SESSION_OPEN",
+    }
+
+
+def session_trend(candles: list[CompletedCandle]) -> dict[str, float | None]:
+    """The session's open, its move since then, and how straight that move was.
+
+    ``efficiency`` is Kaufman's efficiency ratio over the session's 5-minute
+    closes: the net move divided by the sum of every close-to-close move. 1.0 is
+    a straight line; a day that went nowhere through a lot of movement is near
+    0. Five minutes, not the feed's one: one-minute noise drags the ratio down
+    on every day alike, and the thresholds were measured on 5-minute bars
+    (861 sessions, 2022 to mid-2025). Used by ``day_type.py`` only.
+    """
+    if not candles:
+        return {"open": None, "move_percent": None, "efficiency": None}
+    first_open = candles[0].open
+    last_close = candles[-1].close
+    bucket_closes: dict[datetime, Decimal] = {}
+    for candle in candles:
+        opened = candle.opened_at
+        bucket_closes[opened.replace(minute=opened.minute - opened.minute % 5, second=0, microsecond=0)] = candle.close
+    path = Decimal("0")
+    previous = first_open
+    for close in bucket_closes.values():
+        path += abs(close - previous)
+        previous = close
+    net = last_close - first_open
+    return {
+        "open": _decimal(first_open),
+        "move_percent": _decimal(net / first_open * Decimal("100")) if first_open > 0 else None,
+        "efficiency": _decimal(abs(net) / path) if path > 0 else 0.0,
     }
 
 
@@ -397,7 +532,10 @@ def indicator_snapshot(
     bands = vwap_bands(active)
     opening = opening_range(active, opening_range_minutes)
 
-    daily = daily_candles or []
+    # Only days before this session, whoever loaded them -- the same rule
+    # ``cpr_levels`` applies. Previous close, gap and daily ATR are all
+    # "yesterday and before" quantities.
+    daily = [c for c in (daily_candles or []) if not active or c.session_date < active[-1].session_date]
     prior = prior_day_levels(daily)
     prior_close = Decimal(str(prior["close"])) if prior["close"] is not None else None
     session_open = active[0].open if active else None
@@ -446,6 +584,19 @@ def indicator_snapshot(
         "distance_to_prior_high_atr": _distance_atr(prior["high"]),
         "distance_to_prior_low_atr": _distance_atr(prior["low"]),
         "time_of_day_rvol": time_of_day_relative_volume(active, time_of_day_volume_baseline),
+        # For the Stocks-in-Play momentum strategy: the session's volume so far
+        # against the same minutes of the baseline sessions.
+        "session_rvol": session_relative_volume(active, time_of_day_volume_baseline),
+        # For the CPR breakout strategy: pivot levels from the two prior days,
+        # and the 9:15-10:15 range, independent of opening_range_minutes.
+        "cpr": cpr_levels(daily, active[-1].session_date) if active else None,
+        "first_hour": opening_range(active, FIRST_HOUR_MINUTES),
+        # For the results-day breakout: the 9:15-9:30 range, independent of opening_range_minutes.
+        "opening_range_15": opening_range(active, 15),
+        # For gap-fade-vwap-v1: running session high up to the latest candle and
+        # opening 15-minute relative volume once 09:30 has completed.
+        "session_high": _decimal(max(candle.high for candle in active)) if active else None,
+        "opening_15m_rvol": opening_15m_relative_volume(active, time_of_day_volume_baseline),
     }
     values["relative_strength"] = (
         {
@@ -457,4 +608,5 @@ def indicator_snapshot(
         else relative_strength(active, active_benchmark)
     )
     values["nifty_regime"] = nifty_regime(active, fast_ema_period, slow_ema_period) if is_nifty else None
+    values["session_trend"] = session_trend(active) if is_nifty else None
     return values

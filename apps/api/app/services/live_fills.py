@@ -39,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import LiveOrderSubmission
 from app.services.broker_adapter import BUY, SELL, BrokerOrderRecord
+from app.services.desks import normalise_desk
 
 logger = logging.getLogger(__name__)
 
@@ -252,8 +253,19 @@ async def sweep_session_fills(settings, session: AsyncSession, session_date) -> 
     if not submissions:
         return 0
 
-    adapter = await live_report_adapter(settings, session)
-    changed = record_fills(submissions, await adapter.normalised_orders())
+    # Each submission is read back from the broker it was sent to: with the
+    # desks routed to different brokers, one book does not hold every order.
+    # A row with no broker recorded predates routing and uses the intraday one.
+    # Grouped by desk too: the swing desk may trade on the other Upstox account,
+    # and an order is only in the book of the account it was sent to.
+    by_broker: dict[tuple[str, str], list[LiveOrderSubmission]] = {}
+    for submission in submissions:
+        key = ((submission.broker or "").strip().upper(), normalise_desk(submission.desk))
+        by_broker.setdefault(key, []).append(submission)
+    changed = 0
+    for (broker, desk), rows in by_broker.items():
+        adapter = await live_report_adapter(settings, session, broker or None, desk=desk)
+        changed += record_fills(rows, await adapter.normalised_orders())
     if changed:
         await session.commit()
     return changed

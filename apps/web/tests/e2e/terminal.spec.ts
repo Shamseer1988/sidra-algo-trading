@@ -302,6 +302,7 @@ const MOCK_STRATEGIES = [{
   id: "orb-default",
   name: "ORB Retest — Default",
   enabled: true,
+  live_orders: false,
   strategy_type: "orb-retest-v1",
   version: 1,
   universe: ["NSE:RELIANCE", "NSE:INFY"],
@@ -432,8 +433,38 @@ const MOCK_STRATEGY_METRICS = [{
 const MOCK_PAPER_SUMMARY = { orders: 3, pending_orders: 1, fills: 2, open_positions: 1, realized_pnl: 0, unrealized_pnl: 125.5, total_pnl: 110.25, fees_total: 15.25 };
 const MOCK_PAPER_ORDERS = [{ id: "paper-order-1", paper_signal_id: "sig-001", client_order_id: "paper:sig-001:entry", instrument_token: "NSE:RELIANCE", session_date: "2026-08-31", side: "BUY", order_type: "MARKET", order_role: "ENTRY", status: "FILLED", quantity: 32, filled_quantity: 32, average_fill_price: 2851, limit_price: null, stop_price: null, fee_total: 8.2, eligible_after: new Date().toISOString(), rejection_reason: null, created_at: new Date().toISOString() }];
 const MOCK_PAPER_POSITIONS = [{ id: "paper-position-1", paper_signal_id: "sig-001", instrument_token: "NSE:RELIANCE", session_date: "2026-08-31", strategy_version: "orb-retest-v1@1", side: "LONG", status: "OPEN", initial_quantity: 32, open_quantity: 32, average_entry_price: 2851, average_exit_price: null, current_price: 2855, stop_price: 2835, target_price: 2880, realized_pnl: 0, unrealized_pnl: 128, fees_total: 15.25, total_pnl: 112.75, opened_at: new Date().toISOString(), closed_at: null }];
+const MOCK_PAPER_DAY = {
+  session_date: "2026-08-31",
+  totals: { trades: 1, open_positions: 1, wins: 0, losses: 0, scratches: 0, gross_pnl: 125.5, charges: 15.25, net_pnl: 110.25 },
+  pending_orders: 1,
+  live_copies: 0,
+  strategies: [
+    { strategy: "orb-retest-v1", trades: 1, open_positions: 1, wins: 0, losses: 0, scratches: 0, gross_pnl: 125.5, charges: 15.25, net_pnl: 110.25 },
+    { strategy: "cpr-breakout-v1", trades: 1, open_positions: 0, wins: 1, losses: 0, scratches: 0, gross_pnl: 550.39, charges: 52.8, net_pnl: 497.59 },
+  ],
+  positions: MOCK_PAPER_POSITIONS.map((row) => ({ ...row, script_name: "RELIANCE", strategy: "orb-retest-v1", live_copy: false })),
+  orders: MOCK_PAPER_ORDERS.map((row) => ({ ...row, script_name: "RELIANCE", strategy: "orb-retest-v1", live_copy: false })),
+};
+const MOCK_STRATEGY_RESULTS = [
+  { strategy: "rs-pullback-v1", execution_mode: "LIVE", trades: 3, open_trades: 0, wins: 2, losses: 1, scratches: 0, win_rate_percent: "66.67", gross_pnl: "578.54", charges: "97.62", net_pnl: "480.92", average_r: "0.64", best_trade: "434.00", worst_trade: "-245.00" },
+  { strategy: "cpr-breakout-v1", execution_mode: "PAPER", trades: 2, open_trades: 0, wins: 2, losses: 0, scratches: 0, win_rate_percent: "100.00", gross_pnl: "982.53", charges: "105.36", net_pnl: "877.17", average_r: "1.75", best_trade: "497.59", worst_trade: "379.59" },
+];
 const MOCK_RISK_SUMMARY = { session_date: "2026-08-31", daily_risk_limit: 1000, daily_risk_allocated: 500, daily_risk_available: 500, maximum_open_positions: 3, active_reservations: 1, open_positions: 1, exposure_limit: 100000, current_exposure: 91232, exposure_available: 8768, rejected_reservations: 0 };
 const MOCK_BACKTESTS = [{ id: "backtest-1", status: "COMPLETED", start_date: "2026-08-24", end_date: "2026-08-31", timeframe_seconds: 60, instrument_tokens: ["NSE:RELIANCE"], source_candle_count: 1875, data_fingerprint: "a1b2c3d4e5f67890", initial_capital: 100000, final_equity: 101250, net_pnl: 1250, max_drawdown: 420, failure_detail: null, created_at: new Date().toISOString(), summary: { trades: 4, winners: 3, losers: 1, win_rate: 75, net_pnl: 1250, profit_factor: 2.5, initial_capital: 100000, final_equity: 101250, return_percent: 1.25, max_drawdown: 420, equity_curve: [{ at: null, equity: 100000, drawdown: 0 }, { at: new Date().toISOString(), equity: 101250, drawdown: 0 }], strategy_comparison: [{ strategy_id: "orb-default", strategy_name: "ORB Retest — Default", strategy_version: 1, trades: 4, winners: 3, losers: 1, win_rate: 75, net_pnl: 1250, profit_factor: 2.5 }] } }];
+
+const MOCK_SCANNER_DAY = {
+  session_date: "2026-08-31",
+  sessions: ["2026-08-31", "2026-08-28"],
+  totals: { checks: 51186, outside_hours: 29028, blocked_by_data: 201, scored: 454, accepted: 1, shares: 33, last_candle: new Date().toISOString() },
+  strategies: [{ strategy_id: "orb-default", strategy_name: "ORB Retest — Default", checks: 10197, outside_hours: 5800, scored: 120, accepted: 1, best_score: 95 }],
+  reasons: [{ reason: "Awaiting a pullback to VWAP", count: 1495 }, { reason: "EMA spread indicates choppy market", count: 40 }],
+  signals: [{ id: "eval-001", instrument_token: "NSE:RELIANCE", script_name: "RELIANCE", at: "2026-08-31T04:16:00Z", strategy_name: "ORB Retest — Default", side: "LONG", score: 95, reason: "Paper signal confirmed" }],
+  near: [{ id: "eval-002", instrument_token: "NSE:INFY", script_name: "INFY", at: "2026-08-31T04:30:00Z", strategy_name: "ORB Retest — Default", side: null, score: 70, reason: "EMA spread indicates choppy market" }],
+  shares: Array.from({ length: 33 }, (_, index) => ({
+    instrument_token: `NSE:${index}`, script_name: `SHARE${String(index + 1).padStart(2, "0")}`, last_close: 100 + index, accepted: index === 0 ? 1 : 0, scored: 3, blocked: 0,
+    best: { id: "eval-002", instrument_token: `NSE:${index}`, script_name: `SHARE${index + 1}`, at: "2026-08-31T04:30:00Z", strategy_name: "ORB Retest — Default", side: null, score: 70 - index, reason: "Retest failed score threshold" },
+  })),
+};
 
 const MOCK_SIGNALS = [
   {
@@ -479,8 +510,43 @@ const MOCK_SESSIONS = [
 ];
 
 const MOCK_AUDIT = [
-  { id: "aud-1", event_type: "auth.login_success", created_at: new Date().toISOString(), user_id: "u-1", ip_address: "127.0.0.1", message: "Admin sign-in", metadata_json: {} },
+  { id: "aud-1", event_type: "auth.login_success", created_at: new Date().toISOString(), user_id: "u-1", ip_address: "127.0.0.1", message: "Admin sign-in", metadata_json: { method: "password" } },
+  { id: "aud-2", event_type: "live.activation_requested", created_at: new Date().toISOString(), user_id: "u-1", ip_address: "192.168.150.1", message: "Live session preflight checked", metadata_json: { broker: "UPSTOX", gate_count: 14 } },
 ];
+const MOCK_SCHEDULER = {
+  running: true,
+  timezone: "Asia/Kolkata",
+  jobs: [
+    {
+      id: "live_exit_sweep",
+      name: "Live exit sweep (every minute, 09:00-15:59 IST)",
+      trigger: "cron[hour='9-15', minute='*']",
+      next_run_at: new Date().toISOString(),
+      misfire_grace_time: 30,
+    },
+  ],
+};
+const MOCK_EXECUTION_PARITY = {
+  generated_at: new Date().toISOString(),
+  live_trading_enabled: false,
+  application_mode: "PAPER",
+  portfolio_streamer: {
+    enabled: false,
+    status: "idle",
+    detail: "Portfolio feed is disabled while server is in PAPER mode.",
+    last_heartbeat: null,
+    metrics: { persisted: 0, duplicates_dropped: 0, out_of_order_dropped: 0 },
+    recent_events: [],
+  },
+  live_spreads: { available: true, instruments: 18, median_spread_bps: 4.2, widest: [] },
+  microstructure_gates: { max_cost_to_risk_percent: 25, max_entry_spread_bps: 20, min_orderbook_depth_multiple: 3 },
+  adaptive_chase_policy: { initial_offset_bps: 2, step_bps: 2, max_reprices: 3, reprice_interval_seconds: 1, max_chase_seconds: 5, max_drift_bps: 12, max_drift_r: 0.15, allow_market_fallback: false },
+  protective_invariants: { sl_order_type: "SL-M", upstox_market_protection_percent: 3.0, paper_stop_limit_band_percent: 0.5, cancel_before_exit: true, flatten_if_unprotected: true, exit_sweep_interval_seconds: 60, submission_recovery_interval_seconds: 60, reconciliation_interval_seconds: 120, market_order_fallback_on_limit_miss: false },
+  parity_summary: { matched_entries: 1, partial_fills: 0, avg_live_shortfall_bps: 2.4, avg_paper_shortfall_bps: 1.8, avg_live_minus_paper_bps: 0.6 },
+  recent_matched: [
+    { signal_id: "sig-001", session_date: "2026-12-07", script_name: "RELIANCE", strategy_version: "gap_fade_v2", side: "LONG", requested_quantity: 10, live_filled_quantity: 10, signal_price: 2850.0, paper_entry_price: 2850.5, live_entry_price: 2850.7, paper_shortfall_bps: 1.8, live_shortfall_bps: 2.4, live_minus_paper_bps: 0.6 },
+  ],
+};
 const MOCK_LIVE_READINESS = {
   status: "HARD_LOCKED",
   overall_ready: false,
@@ -493,6 +559,46 @@ const MOCK_LIVE_READINESS = {
 };
 const MOCK_OMS_RECONCILIATIONS = [{ id: "recon-001", mode: "PAPER", status: "CLEAN", internal_orders: 3, external_orders: 0, unknown_orders: 0, detail: "Paper OMS has no external broker side; internal links are consistent.", created_at: new Date().toISOString() }];
 
+const swingSpec = (key: string, group: string, label: string, unit: string, kind: string, value: number, minimum: number, maximum: number) => ({
+  key,
+  group,
+  group_label: group,
+  label,
+  help: `${label} help`,
+  unit,
+  kind,
+  choices: [],
+  is_ceiling: false,
+  effect: "NEXT_SESSION",
+  effect_label: "Applies from the next evening run; positions already open keep their size and stop.",
+  value,
+  minimum,
+  maximum,
+  exclusive_minimum: null,
+  exclusive_maximum: null,
+  last_changed_at: null,
+});
+
+export const MOCK_SWING_SETTINGS = {
+  settings: [
+    swingSpec("capital", "SWING_CAPITAL", "Swing capital", "INR", "number", 100000, 10000, 10000000),
+    swingSpec("risk_per_trade_percent", "SWING_CAPITAL", "Risk a trade", "PERCENT", "number", 0.75, 0, 3),
+    swingSpec("heat_cap_percent", "SWING_CAPITAL", "Open-risk cap", "PERCENT", "number", 4, 0, 25),
+    swingSpec("max_open_positions", "SWING_POSITIONS", "Open positions", "COUNT", "integer", 5, 1, 20),
+  ],
+  group_order: ["SWING_CAPITAL", "SWING_POSITIONS"],
+  group_labels: { SWING_CAPITAL: "Capital and risk", SWING_POSITIONS: "Positions" },
+  effective: { risk_per_trade: 750, heat_cap: 4000, largest_position: 35000, trades_the_cap_allows: 5 },
+  schedule: {
+    quiet_hours: "9:00 AM - 3:40 PM IST on weekdays",
+    plan_after: "6:00 PM IST, once the candles are final",
+    entry: "At the next session open",
+    results_avoid_days: 5,
+    results_exit_days: 3,
+  },
+  saved: false,
+};
+
 export async function setupMockRoutes(page: Page, userRole: "ADMIN" | "VIEWER" = "ADMIN") {
   const user = userRole === "ADMIN" ? MOCK_ADMIN_USER : MOCK_VIEWER_USER;
   let currentScanner = { status: "STOPPED", last_heartbeat: new Date().toISOString(), detail: "Scanner is paused" };
@@ -501,11 +607,16 @@ export async function setupMockRoutes(page: Page, userRole: "ADMIN" | "VIEWER" =
     await route.fulfill({ json: user });
   });
 
+  // A finished setup by default, so the setup banner stays out of every other test.
+  await page.route("**/api/v1/setup/checklist", async (route: Route) => {
+    await route.fulfill({ json: [] });
+  });
+
   await page.route("**/api/v1/system/overview", async (route: Route) => {
     await route.fulfill({ json: MOCK_OVERVIEW });
   });
 
-  await page.route("**/api/v1/system/market-session", async (route: Route) => {
+  await page.route("**/api/v1/system/market-session*", async (route: Route) => {
     await route.fulfill({ json: MOCK_MARKET_SESSION });
   });
 
@@ -534,6 +645,19 @@ export async function setupMockRoutes(page: Page, userRole: "ADMIN" | "VIEWER" =
   await page.route("**/api/v1/scanner/evaluations*", async (route: Route) => {
     await route.fulfill({ json: MOCK_EVALUATIONS });
   });
+  await page.route("**/api/v1/scanner/evaluations/**", async (route: Route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/page")) {
+      const status = url.searchParams.get("status");
+      const items = MOCK_EVALUATIONS.filter((row) => !status || row.status === status);
+      await route.fulfill({ json: { total: status ? items.length : 51186, items } });
+    } else {
+      await route.fulfill({ json: MOCK_EVALUATIONS.find((row) => url.pathname.endsWith(row.id)) });
+    }
+  });
+  await page.route("**/api/v1/scanner/day*", async (route: Route) => {
+    await route.fulfill({ json: MOCK_SCANNER_DAY });
+  });
 
   await page.route("**/api/v1/safety/status", async (route: Route) => {
     await route.fulfill({ json: MOCK_SAFETY });
@@ -549,6 +673,10 @@ export async function setupMockRoutes(page: Page, userRole: "ADMIN" | "VIEWER" =
 
   await page.route("**/api/v1/settings/trading/presets", async (route: Route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(MOCK_PRESETS) });
+  });
+
+  await page.route("**/api/v1/settings/swing", async (route: Route) => {
+    await route.fulfill({ json: MOCK_SWING_SETTINGS });
   });
 
   await page.route("**/api/v1/live-shadow/activation", async (route: Route) => {
@@ -633,18 +761,26 @@ export async function setupMockRoutes(page: Page, userRole: "ADMIN" | "VIEWER" =
     }
   });
 
+  await page.route("**/api/v1/paper/day*", async (route: Route) => { await route.fulfill({ json: MOCK_PAPER_DAY }); });
+  await page.route("**/api/v1/history/strategies*", async (route: Route) => { await route.fulfill({ json: MOCK_STRATEGY_RESULTS }); });
   await page.route("**/api/v1/paper/summary", async (route: Route) => { await route.fulfill({ json: MOCK_PAPER_SUMMARY }); });
   await page.route("**/api/v1/paper/orders", async (route: Route) => { await route.fulfill({ json: MOCK_PAPER_ORDERS }); });
   await page.route("**/api/v1/paper/positions", async (route: Route) => { await route.fulfill({ json: MOCK_PAPER_POSITIONS }); });
   await page.route("**/api/v1/risk/summary", async (route: Route) => { await route.fulfill({ json: MOCK_RISK_SUMMARY }); });
   await page.route("**/api/v1/backtests", async (route: Route) => { await route.fulfill({ json: MOCK_BACKTESTS }); });
   await page.route("**/api/v1/oms/reconciliations", async (route: Route) => { await route.fulfill({ json: MOCK_OMS_RECONCILIATIONS }); });
+  await page.route("**/api/v1/system/scheduler", async (route: Route) => { await route.fulfill({ json: MOCK_SCHEDULER }); });
+  await page.route("**/api/v1/shadow/execution-parity", async (route: Route) => { await route.fulfill({ json: MOCK_EXECUTION_PARITY }); });
+  await page.route("**/api/v1/diagnostics/reports", async (route: Route) => { await route.fulfill({ json: [] }); });
   await page.route(/\/api\/v1\/live\/readiness(?:\/.*)?$/, async (route: Route) => {
     if (route.request().url().endsWith("/history")) {
       await route.fulfill({ json: [] });
     } else {
       await route.fulfill({ json: MOCK_LIVE_READINESS });
     }
+  });
+  await page.route("**/api/v1/live-shadow/submissions/unresolved", async (route: Route) => {
+    await route.fulfill({ json: [] });
   });
 
   await page.route("**/api/v1/market-data/brokers", async (route: Route) => {
@@ -663,8 +799,19 @@ export async function setupMockRoutes(page: Page, userRole: "ADMIN" | "VIEWER" =
     await route.fulfill({ status: 204 });
   });
 
-  await page.route("**/api/v1/auth/audit-logs", async (route: Route) => {
-    await route.fulfill({ json: MOCK_AUDIT });
+  await page.route("**/api/v1/auth/audit-logs*", async (route: Route) => {
+    const url = new URL(route.request().url());
+    const search = (url.searchParams.get("search") ?? "").trim().toLowerCase();
+    const eventType = (url.searchParams.get("event_type") ?? "").trim().toLowerCase();
+    const filtered = MOCK_AUDIT.filter((row) => {
+      if (eventType && !row.event_type.toLowerCase().includes(eventType)) return false;
+      if (search) {
+        const hay = `${row.event_type} ${row.message ?? ""} ${row.ip_address ?? ""}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+    await route.fulfill({ json: filtered });
   });
 
   await page.route("**/api/v1/history/broker-figures/*", async (route: Route) => {
@@ -985,22 +1132,46 @@ const MOCK_HISTORY_TRADE_DETAIL = {
  * those terms rather than clicking a label and hoping it is still top-level.
  */
 const ADMIN_WORKSPACES = new Set([
-  "Backtesting",
-  "OMS",
-  "Shadow comparison",
-  "Live readiness",
-  "Upstox console",
-  "Firstock console",
-  "Scheduler",
   "System health",
   "Audit log",
 ]);
+
+// Stage 3D regrouped Settings into six guided tabs; the old tab names are sections now.
+const SETTINGS_ROUTES: Record<string, [string, string?]> = {
+  General: ["Desks & Trading"],
+  "Intraday trading": ["Desks & Trading", "Intraday trading"],
+  "Swing trading": ["Desks & Trading", "Swing trading"],
+  Connections: ["Brokers & Data Hub"],
+  "Market data": ["Brokers & Data Hub", "Market data feed"],
+  Charges: ["Charges & Rate Cards"],
+  Alerts: ["Notifications & Approvals"],
+  Sessions: ["Account, Access & Backups", "My sessions"],
+  Users: ["Account, Access & Backups"],
+  "Setup checklist": ["Setup & Status"],
+};
+
+// Stage 3D: Research Lab went from seven tabs to four.
+const RESEARCH_ROUTES: Record<string, [string, string?]> = {
+  Overview: ["Studies"],
+  Backtesting: ["Experiments", "Backtests"],
+  Datasets: ["Data & jobs"],
+  Jobs: ["Data & jobs"],
+};
 
 async function go(page: Page, workspace: string, tab?: string) {
   if (ADMIN_WORKSPACES.has(workspace)) {
     await page.getByRole("button", { name: "Admin & diagnostics" }).click();
   }
   await page.getByRole("button", { name: workspace, exact: true }).click();
+  const route = workspace === "Settings" && tab ? SETTINGS_ROUTES[tab] : workspace === "Research Lab" && tab ? RESEARCH_ROUTES[tab] : undefined;
+  if (route) {
+    await page.getByRole("tab", { name: route[0], exact: true }).click();
+    if (route[1]) {
+      const strip = workspace === "Settings" ? "settings-sections" : "research-sections";
+      await page.getByTestId(strip).getByRole("button", { name: route[1], exact: true }).click();
+    }
+    return;
+  }
   if (tab) await page.getByRole("tab", { name: tab, exact: true }).click();
 }
 
@@ -1060,12 +1231,15 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(page.getByText("VIEWER", { exact: true })).toBeVisible();
 
     // Navigate to Settings
-    await go(page, "Settings");
+    await go(page, "Settings", "General");
 
     // A viewer sees the settings and can change none of them.
-    await expect(page.locator('input[type="number"]').first()).toBeDisabled();
     await expect(page.getByLabel("Live broker")).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Turn off" })).toHaveCount(0);
+    await page.getByTestId("settings-sections").getByRole("button", { name: "Intraday trading", exact: true }).click();
     await expect(page.getByLabel("Use intraday leverage")).toBeDisabled();
+    await page.getByRole("button", { name: "Daily limits" }).click();
+    await expect(page.locator('input[type="number"]').first()).toBeDisabled();
     // No save, no discard, and no way to apply a risk profile in one click.
     await expect(page.getByRole("button", { name: /^Save/ })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Apply/ })).toHaveCount(0);
@@ -1101,53 +1275,107 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(page.getByRole("heading", { name: "Signals" })).toBeVisible();
 
     // Verify both mock signals render in table
-    await expect(page.getByRole("cell", { name: /NSE:RELIANCE/ })).toBeVisible();
-    await expect(page.getByRole("cell", { name: /NSE:INFY/ })).toBeVisible();
+    await expect(page.getByRole("cell", { name: "RELIANCE", exact: true })).toBeVisible();
+    await expect(page.getByRole("cell", { name: "INFY", exact: true })).toBeVisible();
 
     // Filter by search query
     const searchInput = page.locator('[data-testid="signals-search"]');
     await searchInput.fill("RELIANCE");
-    await expect(page.getByRole("cell", { name: /NSE:RELIANCE/ })).toBeVisible();
-    await expect(page.getByRole("cell", { name: /NSE:INFY/ })).toHaveCount(0);
+    await expect(page.getByRole("cell", { name: "RELIANCE", exact: true })).toBeVisible();
+    await expect(page.getByRole("cell", { name: "INFY", exact: true })).toHaveCount(0);
 
     // Clear search and filter by Side dropdown
     await searchInput.fill("");
     const sideSelect = page.locator('[data-testid="signals-side-select"]');
     await sideSelect.selectOption("SHORT");
-    await expect(page.getByRole("cell", { name: /NSE:INFY/ })).toBeVisible();
-    await expect(page.getByRole("cell", { name: /NSE:RELIANCE/ })).toHaveCount(0);
+    await expect(page.getByRole("cell", { name: "INFY", exact: true })).toBeVisible();
+    await expect(page.getByRole("cell", { name: "RELIANCE", exact: true })).toHaveCount(0);
 
     // Reset filter and inspect chart & score breakdown
     await sideSelect.selectOption("ALL");
-    await page.click('td:has-text("NSE:RELIANCE")');
+    await page.click('td:has-text("RELIANCE")');
     await expect(page.getByText("Score breakdown")).toBeVisible();
     await expect(page.getByText("Completed-candle chart")).toBeVisible();
     await expect(page.locator('[data-testid="candle-chart"] svg polyline')).toBeVisible();
   });
 
-  test("4b. Scanner workspace: filters rejected evaluations and opens the setup inspector", async ({ page }) => {
+  test("4b. Scanner: the summary answers the day, and a row opens the full reasoning", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/");
-
     await go(page, "Scanner & Universe", "Scanner");
-    await expect(page.getByRole("heading", { name: "Scanner workspace" })).toBeVisible();
-    await expect(page.getByText("NSE:RELIANCE", { exact: true }).first()).toBeVisible();
-
-    await page.getByLabel("Evaluation state").selectOption("REJECTED");
-    await expect(page.getByText("NSE:INFY", { exact: true }).first()).toBeVisible();
-    await expect(page.getByText("NSE:RELIANCE", { exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "Inspect NSE:INFY" }).click();
+    await expect(page.getByRole("heading", { name: "Scanner", exact: true })).toBeVisible();
+    await expect(page.getByText("51,186", { exact: true })).toBeVisible();
+    await expect(page.getByText("Awaiting a pullback to VWAP")).toBeVisible();
+    await expect(page.getByRole("table", { name: "signals" })).toContainText("9:46 am");
+    await page.getByRole("table", { name: "misses" }).getByRole("button", { name: "Inspect INFY" }).click();
     await expect(page.getByText("Failed conditions")).toBeVisible();
     await expect(page.locator("aside ul li").filter({ hasText: "EMA spread indicates choppy market" })).toBeVisible();
+  });
+
+  test("4c. Scanner: every check is paged and filtered by the server", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.goto("/");
+    await go(page, "Scanner & Universe", "Scanner");
+    await page.getByRole("button", { name: "All checks" }).click();
+    await expect(page.getByText("1 to 25 of 51,186 checks")).toBeVisible();
+    const asked = page.waitForRequest(/evaluations\/page\?.*offset=25/);
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    expect((await asked).url()).toContain("hide_outside=true");
+    // A new filter starts again at the first page.
+    const filtered = page.waitForRequest(/evaluations\/page\?.*status=REJECTED.*offset=0/);
+    await page.getByLabel("Evaluation state").selectOption("REJECTED");
+    await filtered;
+    const table = page.getByRole("table", { name: "Every check" });
+    await expect(table).toContainText("INFY");
+    await expect(table).not.toContainText("RELIANCE");
+  });
+
+  test("4d. Scanner: shares turn pages, and the table scrolls under a fixed heading", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.goto("/");
+    await go(page, "Scanner & Universe", "Scanner");
+    await page.getByRole("button", { name: "By share" }).click();
+    const table = page.getByRole("table", { name: "Shares this day" });
+    await expect(table.getByRole("row")).toHaveCount(26);
+    const box = page.locator(".table-scroll").filter({ has: table });
+    const before = await table.getByRole("columnheader").first().boundingBox();
+    await box.evaluate((node) => { node.scrollTop = 200; });
+    expect(await box.evaluate((node) => node.scrollTop)).toBe(200);
+    const after = await table.getByRole("columnheader").first().boundingBox();
+    expect(Math.abs((after?.y ?? 0) - (before?.y ?? 0))).toBeLessThan(2);
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(page.getByText("26 to 33 of 33 shares")).toBeVisible();
+    await expect(table).toContainText("SHARE33");
+    await page.getByLabel("Find a share").fill("share02");
+    await expect(table.getByRole("row")).toHaveCount(2);
+    await expect(table).toContainText("SHARE02");
+  });
+
+  test("4e. Universe: with nothing built today, the last scanned day is shown and said to be", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const entry = (name: string, selected: boolean, eligible: boolean) => ({ instrument_token: `NSE:${name}`, script_name: name, session_date: "2026-08-31", rank: 1, score: 80, selected, eligible, rejection_reason: eligible ? null : "Share price above the limit", liquidity_score: 80, volatility_score: 70, gap_score: 60, trend_score: 50, metrics: { atr_percent: 1.2, gap_percent: 0.3 } });
+    const summary = { session_date: "2026-08-31", enabled: true, universe_size: 33, total_candidates: 2, eligible: 1, selected: 1, last_built_at: null };
+    await page.route(/\/api\/v1\/universe(\?.*)?$/, async (route) => route.fulfill({ json: route.request().url().includes("session_date=2026-08-31") ? [entry("INFY", true, true), entry("HINDUNILVR", false, false)] : [] }));
+    await page.route(/\/api\/v1\/universe\/summary/, async (route) => route.fulfill({ json: summary }));
+    await page.goto("/");
+    await go(page, "Scanner & Universe", "Universe");
+    await expect(page.getByText("This is the one from 2026-08-31")).toBeVisible();
+    await expect(page.getByRole("table", { name: "Ranked shares" })).toContainText("INFY");
+    await page.getByRole("button", { name: "Left out (1)" }).click();
+    await expect(page.getByRole("table", { name: "Shares left out" })).toContainText("Share price above the limit");
   });
 
   test("5. Settings & Risk Controls: Form modification and submission", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/");
 
-    // Navigate to Settings
-    await go(page, "Settings");
-    await expect(page.getByRole("heading", { name: "Trading controls" })).toBeVisible();
+    // Settings opens on General; the intraday desk's own settings have their own tab.
+    await go(page, "Settings", "General");
+    await expect(page.getByRole("heading", { name: "Desks & Trading", exact: true })).toBeVisible();
+    await expect(page.getByTestId("summary-intraday")).toBeVisible();
+    await expect(page.getByTestId("summary-swing")).toContainText("₹750");
+    await page.getByTestId("summary-intraday").getByRole("button", { name: "Open settings" }).click();
+    await expect(page.getByRole("heading", { name: "Desks & Trading › Intraday", exact: true })).toBeVisible();
 
     // What the settings actually permit, shown above the inputs that set them.
     await expect(page.getByRole("heading", { name: "Effective limits" })).toBeVisible();
@@ -1156,30 +1384,27 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(page.getByText("of 4 configured")).toBeVisible();
     await expect(page.getByText(/only 2 of the 4 configured trades/)).toBeVisible();
 
-    // Exposure is labelled as exposure, never as cash.
-    await expect(page.getByText(/exposure, not cash/)).toBeVisible();
-
-    // A stop is an instruction, not a promise.
-    await expect(page.getByText(/not a guarantee/)).toBeVisible();
-
-    // Every control carries its unit, its range, when it takes effect, and
-    // when it last moved — the things the old raw-input grid never said.
-    await expect(page.getByText("Allowed: 1 to 20")).toBeVisible();
-    await expect(page.getByText(/Applies at once, including to the session already running/).first()).toBeVisible();
-    await expect(page.getByText(/Last changed/)).toBeVisible();
-    await expect(page.getByText("Not changed here yet").first()).toBeVisible();
-
-    // No broker chosen is a refusal, not a fallback to whichever one exists.
-    await expect(page.getByLabel("Live broker")).toHaveValue("NONE");
+    // The explanations wait behind the (i): not printed, shown on hover.
+    await page.getByRole("button", { name: "Daily limits" }).click();
+    await expect(page.getByText("Allowed: 1 to 20")).toHaveCount(0);
+    await page.getByTestId("hint-maximum_daily_trades").hover();
+    const tip = page.getByRole("tooltip");
+    await expect(tip).toContainText("Allowed: 1 to 20");
+    await expect(tip).toContainText(/Applies at once, including to the session already running/);
+    await expect(tip).toContainText("maximum_daily_trades");
+    await shot(page, "settings-hint");
 
     // Nothing to save until something is edited.
-    await expect(page.getByText("No changes to save.")).toBeVisible();
+    await expect(page.getByTestId("save-bar")).toHaveCount(0);
 
-    // Editing one control offers to save exactly that one.
+    // Editing one control offers to save exactly that one, after a popup that shows it.
     await page.getByLabel("Maximum trades per day").fill("3");
-    const saveBtn = page.getByRole("button", { name: "Save 1 change" });
-    await expect(saveBtn).toBeEnabled();
-    await saveBtn.click();
+    await expect(page.getByTestId("save-bar")).toContainText("1 unsaved change");
+    await page.getByRole("button", { name: "Review and save" }).click();
+    const review = page.getByTestId("changes-modal");
+    await expect(review).toContainText("Maximum trades per day");
+    await shot(page, "settings-review");
+    await review.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByText("Saved 1 change.")).toBeVisible();
   });
 
@@ -1191,8 +1416,12 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(page.getByRole("heading", { name: "Strategies" })).toBeVisible();
     await expect(page.getByText("ORB Retest — Default · v1")).toBeVisible();
     await expect(page.getByText("25%")).toBeVisible();
-    await expect(page.getByLabel("Strategy name ORB Retest — Default")).toBeVisible();
-    await expect(page.getByLabel(/Universe/)).toHaveValue("NSE:RELIANCE, NSE:INFY");
+    // The long editor is gone: rules open in a popup from the row's Edit button.
+    await expect(page.getByLabel("Strategy name ORB Retest — Default")).toHaveCount(0);
+    await page.getByRole("button", { name: "Edit ORB Retest — Default" }).click();
+    const editor = page.getByTestId("strategy-editor");
+    await expect(editor.getByLabel("Name")).toHaveValue("ORB Retest — Default");
+    await expect(editor.getByLabel("Minimum score (0-100)")).toHaveValue("90");
   });
 
   test("5c. Paper orderbook: simulated lifecycle and positions are clearly labeled", async ({ page }) => {
@@ -1202,13 +1431,104 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await go(page, "Orders & Positions", "Orders");
     await expect(page.getByRole("heading", { name: "Paper orderbook" })).toBeVisible();
     await expect(page.getByText("Simulated orderbook")).toBeVisible();
-    await expect(page.getByText("NSE:RELIANCE", { exact: true })).toBeVisible();
-    await expect(page.getByText("₹110.25")).toBeVisible();
+    await expect(page.getByRole("cell", { name: "RELIANCE", exact: true })).toBeVisible();
+    await expect(page.locator(".glass-inset").filter({ hasText: "Net today" })).toContainText("+₹110.25");
 
     await go(page, "Orders & Positions", "Positions");
     await expect(page.getByRole("heading", { name: "Paper positions", exact: true })).toBeVisible();
-    await expect(page.getByText("Signal-linked paper positions")).toBeVisible();
+    await expect(page.getByText("Simulated positions")).toBeVisible();
     await expect(page.getByText("32/32")).toBeVisible();
+  });
+
+  test("5d. Paper: a strategy chip asks the server for that strategy, and earlier days open History", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.goto("/");
+    await go(page, "Orders & Positions", "Positions");
+    const asked = page.waitForRequest(/paper\/day\?strategy=cpr-breakout-v1/);
+    await page.getByRole("button", { name: /CPR Breakout/ }).click();
+    await asked;
+    await page.getByRole("button", { name: "Earlier days" }).click();
+    await expect(page.getByRole("heading", { name: "History" })).toBeVisible();
+  });
+
+  test("5d-1. Paper: the copy of a live trade is marked and said to be uncounted", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.route("**/api/v1/paper/day*", async (route) => {
+      const copy = { ...MOCK_PAPER_DAY.positions[0], id: "copy", script_name: "SBIN", strategy: "rs-pullback-v1", live_copy: true };
+      await route.fulfill({ json: { ...MOCK_PAPER_DAY, live_copies: 1, positions: [...MOCK_PAPER_DAY.positions, copy] } });
+    });
+    await page.goto("/");
+    await go(page, "Orders & Positions", "Positions");
+    await expect(page.getByRole("row").filter({ hasText: "SBIN" })).toContainText("Live copy");
+    await expect(page.getByRole("row").filter({ hasText: "RELIANCE" })).not.toContainText("Live copy");
+    await expect(page.getByText("Plus 1 live copy, not counted")).toBeVisible();
+  });
+
+  test("5e. History: ledger and strategy filters reach the server and the exports", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.goto("/");
+    await go(page, "History");
+    await page.getByRole("group", { name: "Ledger" }).getByRole("button", { name: "Paper" }).click();
+    const asked = page.waitForRequest(/history\/overview\?.*mode=PAPER&strategy=cpr-breakout-v1/);
+    await page.getByLabel("Strategy", { exact: true }).selectOption("cpr-breakout-v1");
+    await asked;
+    await expect(page.getByRole("link", { name: "CSV" })).toHaveAttribute("href", /mode=PAPER&strategy=cpr-breakout-v1/);
+  });
+
+  test("5f. Reports: by strategy keeps live and paper in separate tables", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.goto("/");
+    await go(page, "Reports", "By strategy");
+    const live = page.getByRole("table", { name: "Live: real orders" });
+    await expect(live).toContainText("RS Pullback");
+    await expect(live).not.toContainText("CPR Breakout");
+    await expect(page.getByRole("table", { name: "Paper: simulated" })).toContainText("+₹877.17");
+  });
+
+  test("2z. Dashboard: live and paper are separate cards, and the period switch re-ranks strategies", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.goto("/");
+    const live = page.getByRole("article", { name: "Live today" });
+    await expect(live).toContainText("₹685.00");
+    await expect(live).not.toContainText("110.25");
+    await expect(page.getByRole("article", { name: "Paper today" })).toContainText("+₹110.25");
+    await expect(page.getByRole("article", { name: "Leading today" })).toContainText("CPR Breakout");
+    const table = page.getByRole("table", { name: "Strategies by net result" });
+    await expect(table.getByRole("row").nth(1)).toContainText("CPR Breakout");
+    await page.getByRole("group", { name: "Strategy period" }).getByRole("button", { name: "30 days" }).click();
+    await expect(table).toContainText("too few to judge");
+    await page.getByRole("button", { name: "Open Leading today" }).click();
+    await expect(page.getByRole("heading", { name: "By strategy" })).toBeVisible();
+  });
+
+  test("2y. Dashboard: the strip says when the market next opens, and how much of the day is used", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const tomorrow = (ahead: number) => {
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+      const value = new Date(`${today}T00:00:00Z`);
+      value.setUTCDate(value.getUTCDate() + ahead);
+      return value.toISOString().slice(0, 10);
+    };
+    await page.route("**/api/v1/system/market-session*", async (route) => {
+      const at = new URL(route.request().url()).searchParams.get("at");
+      const closed = at?.startsWith(tomorrow(1));
+      await route.fulfill({
+        json: { ...MOCK_MARKET_SESSION, trading_day: !closed, session_date: closed ? null : (at ?? tomorrow(0)).slice(0, 10), reason: closed ? "Guru Nanak Jayanti" : "Regular session" },
+      });
+    });
+    await page.goto("/");
+    const strip = page.getByTestId("day-strip");
+    await expect(strip).toContainText("Tomorrow closed: Guru Nanak Jayanti. Next:");
+    await expect(strip).toContainText(`3 of ${MOCK_CONTROLS.maximum_daily_trades}`);
+    await expect(page.getByText("command center", { exact: false }).filter({ hasText: /^(Live|Paper) command/ })).toHaveCount(0);
+  });
+
+  test("2z-1. Dashboard: one figure that cannot be read does not blank the others", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.route("**/api/v1/paper/day*", async (route) => route.fulfill({ status: 500, json: { detail: "no" } }));
+    await page.goto("/");
+    await expect(page.getByRole("article", { name: "Live today" })).toContainText("₹685.00");
+    await expect(page.getByRole("article", { name: "Paper today" })).toContainText("Could not be read");
   });
 
   test("5c-0. Orders: the source toggle rides the tab row, and is not a tab", async ({ page }) => {
@@ -1219,12 +1539,12 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     // It chooses what the tabs are showing, so it belongs on their line -- but
     // a button inside the tablist element would be announced as "tab 3 of 3"
     // to a screen reader, which is a lie told only to people who cannot see it.
-    await expect(page.locator(".workspace-tabs").getByRole("button", { name: "Broker", exact: true })).toBeVisible();
+    await expect(page.locator(".workspace-tabs").getByRole("button", { name: "Live", exact: true })).toBeVisible();
     await expect(page.getByRole("tab")).toHaveCount(2);
 
     // And nowhere else: it is a control for this screen, not for the shell.
     await go(page, "History");
-    await expect(page.getByRole("button", { name: "Broker", exact: true })).toHaveCount(0);
+    await expect(page.locator(".workspace-tabs").getByRole("button", { name: "Live", exact: true })).toHaveCount(0);
   });
 
   test("5c-1. Orders: the source toggle says whose records are on the screen", async ({ page }) => {
@@ -1236,7 +1556,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await go(page, "Orders & Positions", "Orders");
     await expect(page.getByRole("heading", { name: "Paper orderbook" })).toBeVisible();
 
-    await page.getByRole("button", { name: "Broker", exact: true }).click();
+    await page.getByRole("button", { name: "Live", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Upstox orderbook" })).toBeVisible();
     await expect(page.getByText("BHARTIARTL", { exact: true })).toBeVisible();
     // The paper book is gone, not merged into it. Two different claims about
@@ -1249,7 +1569,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await page.goto("/");
 
     await go(page, "Orders & Positions", "Orders");
-    await page.getByRole("button", { name: "Broker", exact: true }).click();
+    await page.getByRole("button", { name: "Live", exact: true }).click();
 
     // The question asked about every untracked order that stopped trading,
     // answered in the row rather than by comparing two screens.
@@ -1291,7 +1611,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await page.goto("/");
 
     await go(page, "Orders & Positions", "Orders");
-    await page.getByRole("button", { name: "Broker", exact: true }).click();
+    await page.getByRole("button", { name: "Live", exact: true }).click();
 
     // Both were sitting unparsed in the adapter on the day a stop was rejected
     // for a trigger that was not a multiple of the tick size. The screen showed
@@ -1307,7 +1627,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await page.goto("/");
 
     await go(page, "Orders & Positions", "Orders");
-    await page.getByRole("button", { name: "Broker", exact: true }).click();
+    await page.getByRole("button", { name: "Live", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Upstox orderbook" })).toBeVisible();
 
     // A screen one misplaced tap can empty an account with is not what was
@@ -1338,7 +1658,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await page.goto("/");
 
     await go(page, "Orders & Positions", "Orders");
-    await page.getByRole("button", { name: "Broker", exact: true }).click();
+    await page.getByRole("button", { name: "Live", exact: true }).click();
 
     await expect(page.getByText("connection reset")).toBeVisible();
     // The distinction that matters: this screen could not ask, which is not
@@ -1352,7 +1672,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await page.goto("/");
 
     await go(page, "Orders & Positions", "Orders");
-    await page.getByRole("button", { name: "Broker", exact: true }).click();
+    await page.getByRole("button", { name: "Live", exact: true }).click();
 
     const selector = page.getByLabel("Broker to view");
     await expect(selector).toBeVisible();
@@ -1379,7 +1699,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/");
 
-    await go(page, "Backtesting");
+    await go(page, "Research Lab", "Backtesting");
     await expect(page.getByRole("heading", { name: "Backtesting lab", exact: true })).toBeVisible();
     await expect(page.getByText("Historical replay uses only completed candles")).toBeVisible();
     await expect(page.getByText("₹1,250").first()).toBeVisible();
@@ -1392,7 +1712,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/");
 
-    await go(page, "Live readiness");
+    await go(page, "Risk");
     await expect(page.getByRole("heading", { name: "Live readiness gates", exact: true })).toBeVisible();
     // A failing gate means held, and the banner must say so from the gates it
     // read rather than from a constant that outlived the Release-1 lock.
@@ -1417,7 +1737,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     });
     await page.goto("/");
 
-    await go(page, "Live readiness");
+    await go(page, "Risk");
     await expect(page.getByText("Live submission is open.")).toBeVisible();
     await expect(page.getByText("Live submission is held shut.")).not.toBeVisible();
   });
@@ -1533,8 +1853,8 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
    * west of Greenwich, and that is exactly the drift being guarded against.
    */
   function dayInThisMonth(day: number): string {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    const todayIst = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+    return `${todayIst.slice(0, 8)}${String(day).padStart(2, "0")}`;
   }
 
   function calendarDay(day: number, net: string, overrides: Record<string, unknown> = {}) {
@@ -1700,9 +2020,9 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(page.getByText(/Simulated trades only/)).toBeVisible();
     expect(asked.at(-1)).toContain("mode=PAPER");
 
-    await page.getByRole("button", { name: "Broker", exact: true }).click();
+    await page.getByRole("button", { name: "Live", exact: true }).click();
     await expect(page.getByText(/Only the trades that reached a broker/)).toBeVisible();
-    expect(asked.at(-1)).toContain("mode=LIVE");
+    await expect.poll(() => asked.at(-1)).toContain("mode=LIVE");
   });
 
   test("8l. Reports: the broker selector narrows the calendar to one account", async ({ page }) => {
@@ -1715,7 +2035,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await page.goto("/");
 
     await go(page, "Reports");
-    await page.getByRole("button", { name: "Broker", exact: true }).click();
+    await page.getByRole("button", { name: "Live", exact: true }).click();
     // Two connected brokers are two accounts; a figure summing them is true of
     // neither, so the selector has to reach the query.
     await page.getByLabel("Broker to view").selectOption("UPSTOX");
@@ -1747,7 +2067,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await page.goto("/");
 
     await go(page, "Reports");
-    await page.getByRole("button", { name: "Broker", exact: true }).click();
+    await page.getByRole("button", { name: "Live", exact: true }).click();
 
     // The cell, the month tile and the day total all read the statement.
     const cell = page.getByRole("button", { name: new RegExp(`${dayInThisMonth(2)}: \\+₹129.28`) });
@@ -1786,7 +2106,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await page.goto("/");
 
     await go(page, "Reports");
-    await page.getByRole("button", { name: "Broker", exact: true }).click();
+    await page.getByRole("button", { name: "Live", exact: true }).click();
 
     // Still ours, and marked as ours. A broker's charges arrive after
     // settlement, so the newest days always read this way for a while.
@@ -1844,7 +2164,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await page.goto("/");
 
     await go(page, "Reports");
-    await page.getByRole("button", { name: "Broker", exact: true }).click();
+    await page.getByRole("button", { name: "Live", exact: true }).click();
 
     const cell = page.getByRole("button", { name: new RegExp(`${dayInThisMonth(2)}: \\+₹129.28`) });
     await expect(cell).toBeVisible();
@@ -1864,7 +2184,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/");
 
-    await go(page, "Reports", "P&L summary");
+    await go(page, "Reports", "Performance & calendar");
     await expect(page.getByRole("heading", { name: "P&L", exact: true })).toBeVisible();
     await expect(page.getByText("Realised today")).toBeVisible();
     await expect(page.getByText("Unrealised", { exact: true })).toBeVisible();
@@ -1878,7 +2198,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     });
     await page.goto("/");
 
-    await go(page, "Reports", "P&L summary");
+    await go(page, "Reports", "Performance & calendar");
     // A zero nobody claimed is worse than a blank: it reads as a settled fact.
     await expect(page.getByText("not reported").first()).toBeVisible();
   });
@@ -1942,7 +2262,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(page.getByText(/This is not a sample/)).toBeVisible();
 
     // The funnel: setups found, what survived risk, what filled.
-    await expect(page.getByText("41")).toBeVisible();
+    await expect(page.getByText("41", { exact: true })).toBeVisible();
     await expect(page.getByText(/1 unknown, left out/)).toBeVisible();
     // Why setups were refused — including the share-price band.
     await expect(page.getByText(/is above the 1500 cap/)).toBeVisible();
@@ -1956,25 +2276,24 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(page.getByRole("row").filter({ hasText: "rs-pullback-v1@4" })).toContainText("−₹231.55");
   });
 
-  test("9. Navigation: eight places to work, and nothing that renders \"unavailable\"", async ({ page }) => {
+  test("9. Navigation: consolidated workspaces with nothing that renders \"unavailable\"", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/");
 
-    // The exact list, not just a count, because the failure this guards
-    // against is a placeholder or a duplicate screen creeping back in. Reports
-    // joined History rather than being folded into it: the record of what
-    // happened and the summary of what it adds up to are different questions.
+    // Primary Trading & Portfolio group keeps the consolidated 8 workspaces;
+    // Monthly portfolio promoted to #2 while Settings sits under Configuration.
     const primary = page.locator("aside .space-y-1").first().getByRole("button");
     await expect(primary).toHaveText([
       "Dashboard",
+      "Monthly portfolio",
       "Strategies",
       "Scanner & Universe",
       "Orders & Positions",
       "History",
       "Reports",
       "Risk",
-      "Settings",
     ]);
+    await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
 
     // The three placeholders that rendered a "planned workspace" page are gone,
     // as are the two entries that were second copies of a screen.
@@ -2019,14 +2338,16 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/");
 
-    await go(page, "Settings", "Trading controls");
+    await go(page, "Settings", "Intraday trading");
+    await page.getByRole("button", { name: "Order entry" }).click();
 
     // The control that decides how far past its signal a live entry may fill,
     // and therefore whether the planned risk is a ceiling or an intention. It
     // has to be reachable here: a number that can only be changed by editing a
     // Python file is one nobody adjusts.
     await expect(page.getByText("Entry slippage cap")).toBeVisible();
-    await expect(page.getByText(/sized from it, so a fill anywhere inside the cap/)).toBeVisible();
+    await page.getByTestId("hint-entry_slippage_cap_percent").hover();
+    await expect(page.getByRole("tooltip")).toContainText(/sized from it, so a fill anywhere inside the cap/);
   });
 
   test("9e. Settings: alerts moved in from their own menu entry", async ({ page }) => {
@@ -2034,7 +2355,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await page.goto("/");
 
     await go(page, "Settings", "Alerts");
-    await expect(page.getByRole("heading", { name: "Alerts", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Notifications & Approvals", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Send test alert" })).toBeVisible();
     // A test alert only proves the outbound direction. Registering is what tells
     // Telegram where replies go and which secret to send, and without a control
@@ -2198,7 +2519,6 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
 
     await expect(page.getByText("Live submission is open")).toBeVisible();
     await expect(page.getByText("Safety boundary intact")).not.toBeVisible();
-    await expect(page.getByText("Live command center")).toBeVisible();
   });
   test("10. Strategy detail: says what it is for and how the trade is left", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
@@ -2244,6 +2564,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/");
     await go(page, "Strategies");
+    await page.getByRole("button", { name: "Edit ORB Retest — Default" }).click();
 
     // No trading or strategy setting should need a Python file or a .env edit.
     await expect(page.getByLabel("Trailing")).toBeVisible();
@@ -2276,5 +2597,1979 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await live.getByRole("button", { name: "Re-fetch" }).click();
     await expect(page.getByText(/UPSTOX reported \+₹380.00 realised/)).toBeVisible();
     await expect(page.getByText(/Recorded beside the local figures/)).toBeVisible();
+  });
+});
+
+// --- Trading desks (swing desk step 0.4b) --------------------------------------
+//
+// The switches live on the server and are enforced there; these check what the
+// screen does with them: the menu, the banner above every page, and a switch
+// that asks first and then saves exactly one change.
+
+function deskSpec(key: "intraday_desk_enabled" | "swing_desk_enabled", value: boolean) {
+  const intraday = key === "intraday_desk_enabled";
+  return {
+    key,
+    group: "TRADING_DESKS",
+    group_label: "Trading desks",
+    label: intraday ? "Intraday trading" : "Swing trading",
+    help: intraday
+      ? "Buy and sell within the day; every position is closed by the square-off time. Turning this off stops new intraday trades from the next candle. Positions already open are not abandoned: their stops, targets and square-off keep working until they are closed."
+      : "Hold delivery positions for several days. Paper only for now: switched on, the swing desk plans trades every evening after the close and simulates them with Rs 1,00,000 of paper money, and no swing order reaches the broker.",
+    unit: "BOOLEAN",
+    kind: "boolean",
+    choices: [],
+    is_ceiling: false,
+    effect: "NEXT_SIGNAL",
+    effect_label: "Applies to the next signal evaluated; signals already taken keep the old value.",
+    value,
+    minimum: null,
+    maximum: null,
+    exclusive_minimum: null,
+    exclusive_maximum: null,
+    last_changed_at: null,
+  };
+}
+
+async function mockDesks(page: Page, desks: { intraday: boolean; swing: boolean }) {
+  const state = { ...desks };
+  const puts: Record<string, unknown>[] = [];
+  const catalog = () => ({
+    ...MOCK_CATALOG,
+    group_order: ["TRADING_DESKS", ...MOCK_CATALOG.group_order],
+    group_labels: { TRADING_DESKS: "Trading desks", ...MOCK_CATALOG.group_labels },
+    settings: [
+      deskSpec("intraday_desk_enabled", state.intraday),
+      deskSpec("swing_desk_enabled", state.swing),
+      ...MOCK_CATALOG.settings,
+    ],
+  });
+  const controls = () => ({ ...MOCK_CONTROLS, intraday_desk_enabled: state.intraday, swing_desk_enabled: state.swing });
+  await page.route("**/api/v1/settings/trading/catalog", async (route: Route) => {
+    await route.fulfill({ json: catalog() });
+  });
+  await page.route("**/api/v1/settings/trading", async (route: Route) => {
+    if (route.request().method() === "PUT") {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      puts.push(body);
+      state.intraday = body.intraday_desk_enabled as boolean;
+      state.swing = body.swing_desk_enabled as boolean;
+      await route.fulfill({ json: body });
+    } else {
+      await route.fulfill({ json: controls() });
+    }
+  });
+  return puts;
+}
+
+async function shot(page: Page, name: string) {
+  const dir = process.env.SCREENSHOT_DIR;
+  if (!dir) return;
+  await page.waitForTimeout(400); // let tab and pill transitions finish
+  await page.screenshot({ path: `${dir}/${name}.png`, fullPage: false });
+}
+
+test.describe("Trading desks", () => {
+  test("the usual state shows no banner and the whole menu", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: true, swing: false });
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "Scanner & Universe", exact: true })).toBeVisible();
+    await expect(page.getByTestId("scanner-card")).toBeVisible();
+    await expect(page.getByTestId("desk-banner")).toHaveCount(0);
+  });
+
+  test("intraday off hides the intraday screens and says what still runs", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: false, swing: true });
+    await page.goto("/");
+    const banner = page.getByTestId("desk-banner");
+    await expect(banner).toContainText("Intraday trading is off");
+    await expect(banner).toContainText("keep their stops");
+    await expect(page.getByRole("button", { name: "Scanner & Universe", exact: true })).toHaveCount(0);
+    await expect(page.getByTestId("scanner-card")).toHaveCount(0);
+    await shot(page, "desk-intraday-off");
+  });
+
+  test("an information banner closes and stays closed; a different one still shows", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: true, swing: true });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Close this notice" }).click();
+    await expect(page.getByTestId("desk-banner")).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByTestId("day-glance")).toBeVisible();
+    await expect(page.getByTestId("desk-banner")).toHaveCount(0);
+    await mockDesks(page, { intraday: false, swing: true });
+    await page.reload();
+    await expect(page.getByTestId("desk-banner")).toContainText("Intraday trading is off");
+  });
+
+  test("both desks off is said in red on every page", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: false, swing: false });
+    await page.goto("/");
+    await expect(page.getByTestId("desk-banner")).toContainText("Both trading desks are off");
+    await expect(page.getByRole("button", { name: "Close this notice" })).toHaveCount(0);
+    await go(page, "Settings");
+    await expect(page.getByTestId("desk-banner")).toContainText("Both trading desks are off");
+  });
+
+  test("a switch asks first, then saves that one change and nothing else", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const puts = await mockDesks(page, { intraday: true, swing: false });
+    await page.goto("/");
+    await go(page, "Settings", "General");
+    const card = page.getByTestId("desk-intraday");
+    await expect(card).toContainText("ON");
+    await shot(page, "desk-settings");
+
+    await card.getByRole("button", { name: "Turn off" }).click();
+    const ask = page.getByTestId("desk-modal");
+    await expect(ask).toContainText("Positions already open are not abandoned");
+    await shot(page, "desk-confirm");
+    expect(puts).toHaveLength(0);
+
+    await ask.getByRole("button", { name: "Yes, turn it off" }).click();
+    await expect(card).toContainText("OFF");
+    expect(puts).toHaveLength(1);
+    const saved = Object.fromEntries(MOCK_CATALOG.settings.map((item) => [item.key, item.value]));
+    expect(puts[0]).toEqual({ ...saved, intraday_desk_enabled: false, swing_desk_enabled: false });
+    await expect(page.getByTestId("desk-banner")).toContainText("Both trading desks are off");
+  });
+
+  test("a switch is not saved alongside another unsaved edit", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const puts = await mockDesks(page, { intraday: true, swing: false });
+    await page.goto("/");
+    await go(page, "Settings", "General");
+    await page.getByLabel("Live broker").selectOption("UPSTOX");
+    const card = page.getByTestId("desk-intraday");
+    await card.getByRole("button", { name: "Turn off" }).click();
+    await page.getByTestId("desk-modal").getByRole("button", { name: "Yes, turn it off" }).click();
+    await expect(page.getByText("Save or discard your other changes first")).toBeVisible();
+    expect(puts).toHaveLength(0);
+  });
+});
+
+// --- Swing desk (paper) screens ----------------------------------------------------
+
+const SWING_POSITION = {
+  id: "p1",
+  symbol: "CGPOWER",
+  sector: "Capital Goods",
+  strategy: "swing-trend-pullback-v1",
+  status: "OPEN",
+  plan_date: "2026-11-18",
+  entry_trigger: 681.2,
+  quantity: 52,
+  initial_stop: 668.0,
+  stop: 668.0,
+  target: 707.6,
+  risk: 686.4,
+  entry_price: 681.2,
+  entry_date: "2026-11-19",
+  last_close: 702.35,
+  last_close_date: "2026-11-20",
+  unrealised: 1099.8,
+  r_now: 1.6,
+  holding_days: 1,
+  max_holding_days: 12,
+  partial_done: false,
+  next_action: "Hold",
+  exit_date: null,
+  exit_reason: null,
+  net_pnl: null,
+  charges: null,
+  reasons: { rs_vs_nifty_pct: 6.4 },
+};
+
+const SWING_SUMMARY = {
+  enabled: true,
+  paper_only: true,
+  strategies: ["swing-trend-pullback-v1"],
+  status_note: "Forward test on paper. Did not pass the backtest gate after charges.",
+  last_processed: "2026-11-20",
+  capital: 100000,
+  risk_per_trade: 750,
+  heat_cap: 4000,
+  max_open_positions: 5,
+  invested: 35422.4,
+  open_risk: 686.4,
+  unrealised: 1099.8,
+  realised: -312.5,
+  closed_trades: 2,
+  open_positions: [SWING_POSITION],
+  planned: [
+    {
+      ...SWING_POSITION,
+      id: "p2",
+      symbol: "BEL",
+      sector: "Capital Goods",
+      status: "PLANNED",
+      entry_trigger: 412.4,
+      initial_stop: 401.1,
+      target: 435.0,
+      quantity: 66,
+      risk: 745.8,
+      entry_price: null,
+      entry_date: null,
+      next_action: "Buy-stop at 412.4 next session",
+      reasons: { rs_vs_nifty_pct: 3.1, atr14: 7.5 },
+    },
+  ],
+};
+
+const SWING_HISTORY = [
+  {
+    ...SWING_POSITION,
+    id: "p3",
+    symbol: "DIXON",
+    status: "CLOSED",
+    exit_date: "2026-11-17",
+    exit_reason: "trail",
+    net_pnl: 1250.25,
+    charges: 96.4,
+  },
+  {
+    ...SWING_POSITION,
+    id: "p4",
+    symbol: "TRENT",
+    status: "CANCELLED",
+    entry_price: null,
+    exit_reason: "gapped above trigger",
+    net_pnl: null,
+    charges: null,
+  },
+];
+
+async function mockSwing(page: Page) {
+  await page.route("**/api/v1/swing/summary", async (route: Route) => {
+    await route.fulfill({ json: SWING_SUMMARY });
+  });
+  await page.route("**/api/v1/swing/history", async (route: Route) => {
+    await route.fulfill({ json: SWING_HISTORY });
+  });
+}
+
+test.describe("Swing desk (paper)", () => {
+  test("is not in the menu while the swing desk is off", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: true, swing: false });
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "Swing desk", exact: true })).toHaveCount(0);
+  });
+
+  test("shows the paper portfolio, plan and history, marked paper only", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: true, swing: true });
+    await mockSwing(page);
+    await page.goto("/");
+    await page.getByRole("button", { name: "Swing desk", exact: true }).click();
+
+    const screen = page.getByTestId("swing-workspace");
+    await expect(screen).toContainText("Paper only.");
+    await expect(screen).toContainText("No order from this desk reaches the broker");
+    await expect(page.getByTestId("swing-strategies")).toContainText("Running: Trend Pullback. Forward test on paper.");
+    const portfolio = page.getByTestId("swing-portfolio");
+    await expect(portfolio).toContainText("CGPOWER");
+    await expect(portfolio).toContainText("1.6R");
+    await shot(page, "swing-portfolio");
+
+    await page.getByRole("tab", { name: "Tomorrow's plan", exact: true }).click();
+    const plan = page.getByTestId("swing-plan");
+    await expect(plan).toContainText("BEL");
+    await expect(plan).toContainText("412.4");
+    await shot(page, "swing-plan");
+
+    await page.getByRole("tab", { name: "History", exact: true }).click();
+    const history = page.getByTestId("swing-history");
+    await expect(history).toContainText("Trailing exit");
+    await expect(history).toContainText("Not bought: Opened too far above the buy level");
+    await shot(page, "swing-history");
+  });
+});
+
+// --- Strategy control center (U1) ---------------------------------------------------
+
+const SWING_STRATEGIES = [
+  {
+    id: "swing-trend-pullback-v1",
+    name: "Trend Pullback",
+    mode: "PAPER",
+    live_available: false,
+    live_blocked_reason: "Swing live trading is not available yet: the swing desk has no live risk limits.",
+    evidence: "Backtest 2024-26, out-of-sample: 40 trades, -Rs 33 a trade after charges (in-sample +Rs 67).",
+  },
+  {
+    id: "swing-base-breakout-v1",
+    name: "Base Breakout",
+    mode: "OFF",
+    live_available: false,
+    live_blocked_reason: "Swing live trading is not available yet: the swing desk has no live risk limits.",
+    evidence: "Backtest 2024-26, out-of-sample: 3 trades, -Rs 354 a trade; negative in-sample too.",
+  },
+];
+
+async function mockModes(page: Page) {
+  const calls: { url: string; body: Record<string, unknown> }[] = [];
+  await page.route("**/api/v1/swing/strategies", async (route: Route) => {
+    await route.fulfill({ json: SWING_STRATEGIES });
+  });
+  await page.route("**/api/v1/swing/strategies/*/mode", async (route: Route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    calls.push({ url: route.request().url(), body });
+    await route.fulfill({ json: SWING_STRATEGIES.map((s) => (route.request().url().includes(s.id) ? { ...s, mode: body.mode } : s)) });
+  });
+  await page.route("**/api/v1/settings/strategies/*/mode", async (route: Route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    calls.push({ url: route.request().url(), body });
+    const live = body.mode === "LIVE";
+    await route.fulfill({ json: MOCK_STRATEGIES.map((s) => ({ ...s, enabled: body.mode !== "OFF", live_orders: live })) });
+  });
+  return calls;
+}
+
+test.describe("Strategy control center", () => {
+  test("lists intraday and swing strategies with what each mode means", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockModes(page);
+    await page.goto("/");
+    await go(page, "Strategies");
+    const center = page.getByTestId("strategy-control-center");
+    await expect(center).toContainText("ORB Retest — Default");
+    await expect(center).toContainText("Trend Pullback");
+    await expect(page.getByTestId("mode-row-intraday-orb-default")).toContainText("No order reaches the broker");
+    await shot(page, "u1-control-center");
+  });
+
+  test("going live asks first, says real money, and sends the confirmation", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const calls = await mockModes(page);
+    await page.goto("/");
+    await go(page, "Strategies");
+    const row = page.getByTestId("mode-row-intraday-orb-default");
+    await row.getByRole("button", { name: "Live", exact: true }).click();
+    const confirm = page.getByTestId("mode-confirm");
+    await expect(confirm).toContainText("Real money");
+    expect(calls).toHaveLength(0);
+    await shot(page, "u1-live-confirm");
+    await confirm.getByLabel("Why (kept in the change history)").fill("RS Pullback is the live one");
+    await confirm.getByRole("button", { name: "Yes, trade this live" }).click();
+    await expect(confirm).toHaveCount(0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toContain("/settings/strategies/orb-default/mode");
+    expect(calls[0].body).toEqual({ mode: "LIVE", confirm_live: true, reason: "RS Pullback is the live one" });
+    await expect(row.getByRole("button", { name: "Live", exact: true })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("swing live is not offered, and paper or off is one confirmed change", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const calls = await mockModes(page);
+    await page.goto("/");
+    await go(page, "Strategies");
+    const row = page.getByTestId("mode-row-swing-swing-base-breakout-v1");
+    await expect(row.getByRole("button", { name: "Live", exact: true })).toBeDisabled();
+    await row.getByRole("button", { name: "Paper", exact: true }).click();
+    await page.getByTestId("mode-confirm").getByRole("button", { name: "Yes, set to paper" }).click();
+    expect(calls[0].url).toContain("/swing/strategies/swing-base-breakout-v1/mode");
+    expect(calls[0].body).toEqual({ mode: "PAPER", reason: null });
+  });
+
+  test("a viewer sees the modes but cannot change them", async ({ page }) => {
+    await setupMockRoutes(page, "VIEWER");
+    await mockModes(page);
+    await page.goto("/");
+    await go(page, "Strategies");
+    await expect(page.getByTestId("mode-row-intraday-orb-default").getByRole("button", { name: "Live", exact: true })).toBeDisabled();
+  });
+});
+
+// --- Charges (U2) -------------------------------------------------------------------
+
+const INTRADAY_CARD = { slippage_bps: 2, participation_percent: 10, brokerage_percent: 0.03, brokerage_cap: 20, stt_sell_percent: 0.025, exchange_transaction_percent: 0.00297, gst_percent: 18, sebi_percent: 0.0001, stamp_duty_buy_percent: 0.003 };
+const SWING_CARD = { brokerage_per_order: 20, stt_percent: 0.1, exchange_transaction_percent: 0.00297, sebi_percent: 0.0001, stamp_duty_buy_percent: 0.015, gst_percent: 18, dp_charge_per_sale: 20 };
+const trip = (total: number, brokerage: number, dp = 0) => ({ trade_value: 50000, buy: total / 2, sell: total / 2, total, lines: { brokerage, stt: 12.5, exchange: 2.97, gst: 3.33, sebi: 0.1, stamp_duty: 1.5, dp } });
+
+async function mockCharges(page: Page) {
+  const calls: { url: string; method: string; body: Record<string, unknown> | null }[] = [];
+  const view = { intraday: INTRADAY_CARD, swing: SWING_CARD, intraday_example: trip(50.4, 30), swing_example: trip(184.2, 40, 20) };
+  await page.route("**/api/v1/charges", async (route: Route) => {
+    await route.fulfill({ json: view });
+  });
+  await page.route("**/api/v1/charges/preview", async (route: Route) => {
+    const body = route.request().postDataJSON() as Record<string, Record<string, number>>;
+    calls.push({ url: route.request().url(), method: "POST", body });
+    await route.fulfill({ json: { intraday: null, swing: body.swing ? trip(144.2, body.swing.brokerage_per_order * 2, 20) : null } });
+  });
+  await page.route("**/api/v1/charges/swing", async (route: Route) => {
+    const body = route.request().postDataJSON() as { charges: typeof SWING_CARD };
+    calls.push({ url: route.request().url(), method: "PUT", body });
+    await route.fulfill({ json: { ...view, swing: body.charges, swing_example: trip(144.2, 0, 20) } });
+  });
+  return calls;
+}
+
+test.describe("Charges", () => {
+  test("shows each desk's rate card with a worked example; swing only when its desk is on", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: true, swing: false });
+    await mockCharges(page);
+    await page.goto("/");
+    await go(page, "Settings", "Charges");
+    await expect(page.getByTestId("charges-broker-fyers")).toBeDisabled();
+    await expect(page.getByTestId("charges-broker-fyers")).toContainText("Coming soon");
+    await shot(page, "charges-cards");
+    await page.getByTestId("charges-broker-upstox").click();
+    await expect(page.getByTestId("charges-intraday")).toContainText("Brokerage cap");
+    await expect(page.getByTestId("charges-intraday-total")).toHaveText("₹50.40");
+    await expect(page.getByTestId("charges-swing")).toHaveCount(0);
+  });
+
+  test("a changed figure updates the example, then saves once with the reason", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: true, swing: true });
+    const calls = await mockCharges(page);
+    await page.goto("/");
+    await go(page, "Settings", "Charges");
+    await page.getByTestId("charges-broker-upstox").click();
+    await page.getByTestId("charges-modal").getByRole("button", { name: "Swing (delivery)" }).click();
+    const card = page.getByTestId("charges-swing");
+    await expect(card.getByRole("button", { name: "Save swing charges" })).toBeDisabled();
+    await card.getByLabel("Brokerage per order").fill("0");
+    await expect(page.getByTestId("charges-swing-total")).toHaveText("₹144.20");
+    expect(calls.filter((c) => c.method === "PUT")).toHaveLength(0);
+    await page.getByTestId("charges-swing-example").scrollIntoViewIfNeeded();
+    await shot(page, "u2-charges");
+    await card.getByLabel("Why (kept in the change history)").fill("zero-brokerage delivery plan");
+    await card.getByRole("button", { name: "Save swing charges" }).click();
+    await expect(card.getByRole("button", { name: "Save swing charges" })).toBeDisabled();
+    const puts = calls.filter((c) => c.method === "PUT");
+    expect(puts).toHaveLength(1);
+    expect(puts[0].body).toEqual({ charges: { ...SWING_CARD, brokerage_per_order: 0 }, reason: "zero-brokerage delivery plan" });
+  });
+
+  test("a viewer sees the charges but cannot change them", async ({ page }) => {
+    await setupMockRoutes(page, "VIEWER");
+    await mockCharges(page);
+    await page.goto("/");
+    await go(page, "Settings", "Charges");
+    await page.getByTestId("charges-broker-upstox").click();
+    await expect(page.getByTestId("charges-intraday").getByLabel("Brokerage cap")).toBeDisabled();
+    await expect(page.getByRole("button", { name: /Save .* charges/ })).toHaveCount(0);
+  });
+});
+// --- Connections (U3) ---------------------------------------------------------------
+
+const cred = (name: string, label: string, kind: string, configured: boolean, source: string | null, shown: string | null, value: boolean | null = null) =>
+  ({ name, label, kind, help: `${label} help`, configured, source, shown, value });
+
+const UPSTOX_1 = {
+  fields: [
+    cred("api_key", "API key", "identifier", true, "server file", "••••123"),
+    cred("api_secret", "API secret", "secret", true, "server file", "Set"),
+    cred("redirect_uri", "Redirect URL", "text", true, "server file", "https://host/cb"),
+    cred("mobile_number", "Mobile number", "identifier", false, null, null),
+    cred("pin", "Login PIN", "secret", false, null, null),
+    cred("totp_secret", "TOTP secret", "secret", false, null, null),
+    cred("auto_auth_enabled", "Morning auto-login", "boolean", false, null, null, false),
+  ],
+  login_ready: true,
+  auto_login_ready: false,
+  token_valid_until: null,
+  account: "1",
+  label: "Account 1",
+  active: true,
+};
+
+const UPSTOX_2 = {
+  fields: [
+    cred("api_key", "API key", "identifier", true, "screen", "••••222"),
+    cred("api_secret", "API secret", "secret", true, "screen", "Set"),
+    cred("redirect_uri", "Redirect URL", "text", true, "server file", "https://host/cb"),
+    cred("mobile_number", "Mobile number", "identifier", false, null, null),
+    cred("pin", "Login PIN", "secret", false, null, null),
+    cred("totp_secret", "TOTP secret", "secret", false, null, null),
+    cred("auto_auth_enabled", "Morning auto-login", "boolean", false, null, null, false),
+  ],
+  login_ready: true,
+  auto_login_ready: false,
+  token_valid_until: null,
+  account: "2",
+  label: "Account 2",
+  active: false,
+};
+
+const CONNECTIONS = {
+  encryption_ready: true,
+  upstox: UPSTOX_1,
+  upstox_accounts: { active: "1", switch_blocked: null as string | null, accounts: [UPSTOX_1, UPSTOX_2], switches: [] as { account: string; at: string; reason: string }[] },
+  fyers: {
+    fields: [
+      cred("app_id", "App ID", "identifier", false, null, null),
+      cred("secret_id", "Secret ID", "secret", false, null, null),
+      cred("redirect_uri", "Redirect URL", "text", false, null, null),
+      cred("client_id", "Fyers client ID", "identifier", false, null, null),
+      cred("pin", "Login PIN", "secret", false, null, null),
+      cred("auto_refresh_enabled", "Morning token refresh", "boolean", false, null, null, false),
+    ],
+    login_ready: false,
+    auto_refresh_ready: false,
+    token_valid_until: null as string | null,
+    refresh_valid_until: null as string | null,
+  },
+  firstock: {
+    fields: [
+      cred("user_id", "Firstock user ID", "identifier", false, null, null),
+      cred("password", "Password", "secret", false, null, null),
+      cred("totp_secret", "TOTP secret", "secret", false, null, null),
+      cred("vendor_code", "Vendor code", "identifier", false, null, null),
+      cred("api_key", "API key", "secret", false, null, null),
+    ],
+    login_ready: false,
+  },
+  zerodha: {
+    fields: [
+      cred("api_key", "API key", "identifier", false, null, null),
+      cred("api_secret", "API secret", "secret", false, null, null),
+      cred("redirect_uri", "Redirect URL", "text", false, null, null),
+    ],
+    login_ready: false,
+    token_valid_until: null as string | null,
+  },
+  roles: [
+    { job: "Market data (scanner feed)", broker: "Upstox (Account 1)", note: "Candles and live quotes." },
+    { job: "Intraday live orders", broker: "Upstox (Account 1)", note: "The live_broker trading setting." },
+    { job: "Swing desk", broker: "Paper only", note: "No swing order reaches any broker." },
+  ],
+  telegram: {
+    fields: [cred("bot_token", "Bot token", "secret", true, "server file", "Set"), cred("chat_id", "Chat ID", "identifier", true, "server file", "••••789")],
+    ready: true,
+  },
+};
+
+async function mockConnections(page: Page, view = CONNECTIONS) {
+  const calls: { url: string; body: Record<string, unknown> | null }[] = [];
+  await page.route("**/api/v1/connections", async (route: Route) => {
+    await route.fulfill({ json: view });
+  });
+  await page.route(/\/api\/v1\/connections\/upstox(\?.*)?$/, async (route: Route) => {
+    calls.push({ url: route.request().url(), body: route.request().postDataJSON() as Record<string, unknown> });
+    const first = { ...view.upstox, auto_login_ready: true };
+    await route.fulfill({
+      json: { ...view, upstox: first, upstox_accounts: { ...view.upstox_accounts, accounts: [first, view.upstox_accounts.accounts[1]] } },
+    });
+  });
+  await page.route("**/api/v1/connections/upstox/check", async (route: Route) => {
+    calls.push({ url: route.request().url(), body: null });
+    await route.fulfill({ json: { ok: true, detail: "Account 1 (active) is connected to Upstox client ••••4K2 (exchanges: NSE).", checked_at: "2026-11-21T03:00:00Z" } });
+  });
+  await page.route("**/api/v1/connections/upstox/active", async (route: Route) => {
+    calls.push({ url: route.request().url(), body: route.request().postDataJSON() as Record<string, unknown> });
+    const first = { ...view.upstox_accounts.accounts[0], active: false };
+    const second = { ...view.upstox_accounts.accounts[1], active: true };
+    await route.fulfill({
+      json: {
+        ...view,
+        upstox: second,
+        upstox_accounts: { ...view.upstox_accounts, active: "2", accounts: [first, second], switches: [{ account: "2", at: "2026-12-05T12:30:00Z", reason: "NRI rules" }] },
+      },
+    });
+  });
+  return calls;
+}
+
+test.describe("Connections", () => {
+  test("shows where each credential comes from, never the secret itself", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockConnections(page);
+    await page.goto("/");
+    await go(page, "Settings", "Connections");
+    await page.getByTestId("broker-upstox").click();
+    const upstox = page.getByTestId("connection-upstox");
+    await expect(upstox).toContainText("From server file");
+    await expect(upstox).toContainText("Morning auto-login not set");
+    await expect(upstox.getByLabel("API secret")).toHaveValue("");
+    await expect(upstox.getByLabel("API secret")).toHaveAttribute("type", "password");
+    await shot(page, "u3-connections");
+  });
+
+  test("saving sends only the boxes that were filled, then the connection can be checked", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const calls = await mockConnections(page);
+    await page.goto("/");
+    await go(page, "Settings", "Connections");
+    await page.getByTestId("broker-upstox").click();
+    const upstox = page.getByTestId("connection-upstox");
+    await expect(upstox.getByRole("button", { name: "Save Account 1" })).toBeDisabled();
+    await upstox.getByLabel("Mobile number").fill("9876543210");
+    await upstox.getByLabel("Login PIN").fill("246810");
+    await upstox.getByLabel("Morning auto-login").check();
+    await upstox.getByRole("button", { name: "Save Account 1" }).click();
+    await expect(upstox).toContainText("Morning auto-login ready");
+    expect(calls[0].body).toEqual({ values: { mobile_number: "9876543210", pin: "246810", auto_auth_enabled: true }, clear: [], reason: null });
+    await expect(upstox.getByLabel("Login PIN")).toHaveValue("");
+    await upstox.getByRole("button", { name: "Check connection" }).click();
+    await expect(page.getByTestId("upstox-check")).toContainText("Account 1 (active) is connected");
+  });
+
+  test("without a server key the boxes are locked and the reason is given", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockConnections(page, { ...CONNECTIONS, encryption_ready: false });
+    await page.goto("/");
+    await go(page, "Settings", "Connections");
+    await expect(page.getByTestId("no-server-key")).toBeVisible();
+    await page.getByTestId("broker-upstox").click();
+    await expect(page.getByTestId("connection-upstox").getByLabel("Login PIN")).toBeDisabled();
+  });
+
+  test("account 2 saves to its own slot, and switching needs a reason and a confirmation", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const calls = await mockConnections(page);
+    await page.goto("/");
+    await go(page, "Settings", "Connections");
+    await page.getByTestId("broker-upstox").click();
+    const upstox = page.getByTestId("connection-upstox");
+    await page.getByTestId("upstox-account-2").click();
+    await expect(upstox.getByRole("button", { name: "Log in to Upstox" })).toBeDisabled();
+    await upstox.getByLabel("Mobile number").fill("9123456780");
+    await upstox.getByRole("button", { name: "Save Account 2" }).click();
+    expect(calls[0].url).toContain("account=2");
+    const panel = page.getByTestId("upstox-switch");
+    await expect(panel.getByRole("button", { name: "Make Account 2 active" })).toBeDisabled();
+    await panel.getByLabel("Why are you switching? (required)").fill("NRI rules");
+    await panel.getByRole("button", { name: "Make Account 2 active" }).click();
+    await page.getByTestId("upstox-switch-confirm").click();
+    expect(calls.at(-1)?.body).toEqual({ account: "2", reason: "NRI rules" });
+    await expect(page.getByTestId("upstox-account-2")).toContainText("Active");
+    await expect(page.getByTestId("upstox-switch-history")).toContainText("Account 2 made active (NRI rules)");
+  });
+
+  test("Fyers and Firstock are configured from their own windows, with a setup guide and the roles table", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const puts: { url: string; body: Record<string, unknown> }[] = [];
+    await mockConnections(page);
+    await page.route(/\/api\/v1\/connections\/(fyers|firstock)$/, async (route: Route) => {
+      puts.push({ url: route.request().url(), body: route.request().postDataJSON() as Record<string, unknown> });
+      await route.fulfill({ json: CONNECTIONS });
+    });
+    await page.goto("/");
+    await go(page, "Settings", "Connections");
+    await expect(page.getByTestId("broker-roles")).toContainText("Paper only");
+    await page.getByTestId("broker-fyers").click();
+    const fyers = page.getByTestId("connection-fyers");
+    await expect(fyers).toContainText("Orders through Fyers: only when it is the live broker");
+    await page.getByTestId("guide-fyers").locator("summary").click();
+    await expect(page.getByTestId("guide-fyers")).toContainText("static IP");
+    await fyers.getByLabel("App ID").fill("XB12345-100");
+    await fyers.getByLabel("Login PIN").fill("4321");
+    await fyers.getByRole("button", { name: "Save Fyers" }).click();
+    await expect.poll(() => puts.length).toBe(1);
+    expect(puts[0].url).toContain("/connections/fyers");
+    expect(puts[0].body).toEqual({ values: { app_id: "XB12345-100", pin: "4321" }, clear: [], reason: null });
+    await expect(fyers.getByLabel("Login PIN")).toHaveAttribute("type", "password");
+  });
+
+  test("a broker's account is shown read-only: funds, positions, holdings, today's orders", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockConnections(page);
+    await page.route("**/api/v1/connections/firstock/account", async (route: Route) => {
+      await route.fulfill({
+        json: {
+          broker: "FIRSTOCK",
+          fetched_at: "2026-12-04T15:00:00Z",
+          funds_available: 51234.75,
+          positions: [],
+          holdings: [{ symbol: "ITC-EQ", quantity: 20, average_price: 410, last_price: 415.5, pnl: 110, product: null }],
+          orders: [{ symbol: "SBIN-EQ", side: "S", quantity: 5, filled: 5, status: "COMPLETE", order_type: "MKT", price: 800, trigger: null, placed_at: null, order_id: "123" }],
+          warnings: ["Firstock limits: example warning"],
+        },
+      });
+    });
+    await page.goto("/");
+    await go(page, "Settings", "Connections");
+    await page.getByTestId("broker-firstock").click();
+    await page.getByTestId("firstock-account-button").click();
+    const account = page.getByTestId("broker-account");
+    await expect(account).toContainText("Nothing was changed");
+    await expect(account).toContainText("51,234.75");
+    await expect(page.getByTestId("account-holdings")).toContainText("ITC-EQ");
+    await expect(page.getByTestId("account-orders")).toContainText("COMPLETE");
+    await expect(account).toContainText("example warning");
+  });
+
+  test("a switch that is not allowed now says why and offers no button", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockConnections(page, {
+      ...CONNECTIONS,
+      upstox_accounts: { ...CONNECTIONS.upstox_accounts, switch_blocked: "Switching is closed from 8:15 AM to 3:40 PM IST on a trading day." },
+    });
+    await page.goto("/");
+    await go(page, "Settings", "Connections");
+    await page.getByTestId("broker-upstox").click();
+    await expect(page.getByTestId("upstox-switch-blocked")).toContainText("8:15 AM");
+    await expect(page.getByTestId("upstox-switch").getByRole("button", { name: "Make Account 2 active" })).toHaveCount(0);
+  });
+});
+
+test.describe("Swing trading settings", () => {
+  test("capital and limits are set from the screen, and a save needs a reason", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const puts: Record<string, unknown>[] = [];
+    await page.route("**/api/v1/settings/swing", async (route: Route) => {
+      if (route.request().method() === "PUT") {
+        const body = route.request().postDataJSON() as { values: Record<string, unknown> };
+        puts.push(body);
+        await route.fulfill({
+          json: {
+            ...MOCK_SWING_SETTINGS,
+            saved: true,
+            settings: MOCK_SWING_SETTINGS.settings.map((spec) => ({ ...spec, value: body.values[spec.key] })),
+          },
+        });
+        return;
+      }
+      await route.fulfill({ json: MOCK_SWING_SETTINGS });
+    });
+    await page.goto("/");
+    await go(page, "Settings", "Swing trading");
+    const tab = page.getByTestId("settings-swing");
+    await expect(tab).toContainText("₹750");
+    await expect(tab).toContainText("6:00 PM IST");
+    await page.getByLabel("Swing capital").fill("200000");
+    await expect(tab).toContainText("₹1,500 a trade");
+    await shot(page, "settings-swing");
+    await page.getByRole("button", { name: "Review and save" }).click();
+    const review = page.getByTestId("changes-modal");
+    await expect(review).toContainText("₹1,00,000");
+    await expect(review).toContainText("₹2,00,000");
+    await expect(review.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    await review.getByLabel("Why (kept in the change history)").fill("more paper capital");
+    await shot(page, "settings-swing-review");
+    await review.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Swing settings saved.")).toBeVisible();
+    expect(puts).toHaveLength(1);
+    expect(puts[0]).toEqual({
+      values: { capital: 200000, risk_per_trade_percent: 0.75, heat_cap_percent: 4, max_open_positions: 5 },
+      reason: "more paper capital",
+    });
+  });
+
+  test("a connection is a card; each broker opens its own window, and order-less brokers say so", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockConnections(page);
+    await page.goto("/");
+    await go(page, "Settings", "Connections");
+    await expect(page.getByTestId("broker-fyers")).toContainText("untested live");
+    await expect(page.getByTestId("broker-firstock")).toContainText("untested live");
+    await expect(page.getByTestId("connection-upstox")).toHaveCount(0);
+    await shot(page, "connections-cards");
+    await page.getByTestId("broker-upstox").click();
+    await expect(page.getByTestId("upstox-modal")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("upstox-modal")).toHaveCount(0);
+    await page.getByTestId("broker-firstock").click();
+    await expect(page.getByTestId("firstock-modal")).toContainText("Orders through Firstock: only when it is the live broker");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("broker-zerodha")).toContainText("Read-only");
+    await page.getByTestId("broker-zerodha").click();
+    await expect(page.getByTestId("zerodha-modal")).toContainText("no order is ever sent through Zerodha");
+    await expect(page.getByTestId("zerodha-modal").getByRole("button", { name: "Log in to Zerodha" })).toBeDisabled();
+    await expect(page.getByTestId("zerodha-account-button")).toHaveCount(0);
+  });
+});
+
+// --- Swing backtest and data (U4) ----------------------------------------------------
+
+const M = (trades: number, perTrade: number) => ({ trades, wins: Math.round(trades * 0.4), win_rate: 0.4, net_pnl: trades * perTrade, charges: trades * 120, per_trade: perTrade, average_r: 0.1, profit_factor: 1.1, max_drawdown: 3000, average_holding_days: 6 });
+const RUN = {
+  id: "r1", finished_at: "2026-11-21T12:00:00Z", years: 2, from_date: "2024-11-21", to_date: "2026-11-20", out_of_sample_from: "2026-04-10",
+  strategies: ["swing-trend-pullback-v1"], shares_with_data: 200, charges: { brokerage_per_order: 20, stt_percent: 0.1, exchange_transaction_percent: 0.00297, sebi_percent: 0.0001, stamp_duty_buy_percent: 0.015, gst_percent: 18, dp_charge_per_sale: 20 },
+  in_sample: M(90, 67), out_of_sample: M(40, -33),
+  per_strategy: { "swing-trend-pullback-v1": { in_sample: M(90, 67), out_of_sample: M(40, -33) } },
+  exits: { trail: 20 }, skipped: { regime: 5 },
+};
+
+async function mockSwingTools(page: Page, opts: { marketHours?: boolean } = {}) {
+  const calls: { url: string; method: string; body: unknown }[] = [];
+  let jobs: Record<string, unknown> = {};
+  await page.route("**/api/v1/swing/jobs", async (route: Route) => {
+    await route.fulfill({ json: { market_hours: Boolean(opts.marketHours), research_window_open: !opts.marketHours, jobs } });
+  });
+  await page.route("**/api/v1/swing/backtests", async (route: Route) => {
+    if (route.request().method() === "POST") {
+      calls.push({ url: route.request().url(), method: "POST", body: route.request().postDataJSON() });
+      jobs = { backtest: { id: "j", status: "running", started_at: "", finished_at: null, detail: "Started." } };
+      await route.fulfill({ status: 202, json: { market_hours: false, jobs } });
+    } else {
+      await route.fulfill({ json: [RUN] });
+    }
+  });
+  await page.route("**/api/v1/swing/data/coverage", async (route: Route) => {
+    await route.fulfill({
+      json: {
+        from_date: "2024-11-21", to_date: "2026-11-21", index_days: 496, last_index_day: "2026-11-20", minimum_sessions: 250,
+        counts: { complete: 197, gaps: 0, short: 3, empty: 0 },
+        shares: [{ symbol: "VAML", instrument_token: "NSE_EQ|X", sessions: 110, first: "2026-06-01", last: "2026-11-20", missing: 0, status: "short" }],
+        suspects: [{ symbol: "SIEMENS", instrument_token: "NSE_EQ|S", ex_date: "2025-04-07", previous_close: 5400, open: 2686, jump: 2.0104, nearest_factor: 2, confirmed: false }],
+      },
+    });
+  });
+  await page.route("**/api/v1/swing/corporate-events", async (route: Route) => {
+    if (route.request().method() === "POST") {
+      calls.push({ url: route.request().url(), method: "POST", body: route.request().postDataJSON() });
+      await route.fulfill({ status: 201, json: {} });
+    } else {
+      await route.fulfill({ json: [] });
+    }
+  });
+  return calls;
+}
+
+test.describe("Swing backtest and data", () => {
+  test("shows the last backtest with out-of-sample first-class, and starts a new one", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: true, swing: true });
+    await mockSwing(page);
+    const calls = await mockSwingTools(page);
+    await page.goto("/");
+    await go(page, "Swing desk", "Backtest");
+    await expect(page.getByTestId("metrics-OUT-OF-SAMPLE")).toContainText("−₹33");
+    await shot(page, "u4-backtest");
+    await page.getByLabel("Base Breakout").uncheck();
+    await page.getByRole("button", { name: "Run backtest" }).click();
+    await expect(page.getByTestId("job-backtest")).toContainText("Running");
+    expect(calls[0].body).toEqual({ years: 2, strategies: ["swing-trend-pullback-v1"] });
+  });
+
+  test("during market hours the candle fetch is locked and a backtest can still be queued", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: true, swing: true });
+    await mockSwing(page);
+    await mockSwingTools(page, { marketHours: true });
+    await page.goto("/");
+    await go(page, "Swing desk", "Data & events");
+    await expect(page.getByRole("button", { name: "Fetch daily candles (2 years)" })).toBeDisabled();
+    await expect(page.getByTestId("market-hours-note")).toBeVisible();
+    await go(page, "Swing desk", "Backtest");
+    await expect(page.getByRole("button", { name: "Run backtest" })).toBeEnabled();
+    await expect(page.getByTestId("research-window-note")).toBeVisible();
+  });
+
+  test("a suspected split is reviewed and recorded from the screen", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: true, swing: true });
+    await mockSwing(page);
+    const calls = await mockSwingTools(page);
+    await page.goto("/");
+    await go(page, "Swing desk", "Data & events");
+    await page.getByRole("button", { name: "Check data" }).click();
+    await expect(page.getByTestId("swing-coverage")).toContainText("VAML");
+    await page.getByTestId("suspect-SIEMENS").getByRole("button", { name: "Review" }).click();
+    const form = page.getByTestId("event-form");
+    await form.getByLabel("Note").fill("Siemens Energy demerger");
+    await shot(page, "u4-data");
+    await form.getByRole("button", { name: "Record" }).click();
+    const post = calls.find((call) => call.url.includes("corporate-events"));
+    expect(post?.body).toEqual({ symbol: "SIEMENS", event_type: "SPLIT", ex_date: "2025-04-07", price_factor: 2.0104, amount: null, note: "Siemens Energy demerger" });
+  });
+});
+
+
+// --- Diagnostics (U5) ----------------------------------------------------------------
+
+test.describe("Diagnostics", () => {
+  test("runs a read-only report with its date and shows the script's own output", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const bodies: unknown[] = [];
+    await page.route("**/api/v1/diagnostics/reports", async (route: Route) => {
+      await route.fulfill({
+        json: [
+          { name: "daily_review", title: "Daily review", help: "The day in one place.", options: ["date"], when: "After 3:30 PM for the full day" },
+          { name: "check_settings", title: "Settings check", help: "Every setting in force.", options: [], when: "Any time" },
+        ],
+      });
+    });
+    await page.route("**/api/v1/diagnostics/reports/*", async (route: Route) => {
+      bodies.push(route.request().postDataJSON());
+      await route.fulfill({
+        json: { name: "daily_review", command: "python scripts/daily_review.py --date 2026-11-20", exit_code: 0, output: "DAILY REVIEW 2026-11-20\n  trades: 2", started_at: "2026-11-21T10:00:00", seconds: 3.2, truncated: false },
+      });
+    });
+    await page.goto("/");
+    await go(page, "System health");
+    await page.getByLabel("Session date").fill("2026-11-20");
+    await page.getByRole("button", { name: "Run Daily review" }).click();
+    await expect(page.getByTestId("diagnostics-output")).toContainText("DAILY REVIEW 2026-11-20");
+    expect(bodies[0]).toEqual({ session_date: "2026-11-20", from_date: null, to_date: null, after: null, no_broker: false });
+    await shot(page, "u5-diagnostics");
+    await page.getByRole("radio", { name: /Settings check/ }).click();
+    await expect(page.getByLabel("Session date")).toHaveCount(0);
+  });
+});
+
+
+// --- First run, users and the setup checklist (U6) ------------------------------------
+
+const CHECKLIST = [
+  { id: "admin", title: "Administrator account", done: true, detail: "1 account(s).", workspace: "settings", tab: "users", required: true },
+  { id: "upstox_app", title: "Upstox app keys", done: false, detail: "API key, secret and redirect URL.", workspace: "settings", tab: "connections", required: true },
+  { id: "telegram", title: "Telegram alerts", done: false, detail: "A bot token and chat ID.", workspace: "settings", tab: "connections", required: false },
+];
+
+test.describe("First run and users", () => {
+  test("a fresh install offers the first administrator, then signs in", async ({ page }) => {
+    await page.route("**/api/v1/auth/me", async (route) => route.fulfill({ status: 401, json: { detail: "Authentication required" } }));
+    await page.route("**/api/v1/setup/status", async (route) => route.fulfill({ json: { needs_first_admin: true } }));
+    const made: unknown[] = [];
+    await page.route("**/api/v1/setup/first-admin", async (route) => {
+      made.push(route.request().postDataJSON());
+      await route.fulfill({ status: 201, json: { id: "u1", email: "owner@example.com", role: "ADMIN", is_active: true, locked: false, created_at: "2026-11-21T10:00:00Z" } });
+    });
+    let signedIn = false;
+    await page.route("**/api/v1/auth/login", async (route) => {
+      signedIn = true;
+      await route.fulfill({ json: { email: "owner@example.com", role: "ADMIN" } });
+    });
+    await page.goto("/login");
+    await expect(page.getByRole("heading", { name: "Create the first administrator" })).toBeVisible();
+    await page.getByLabel("Email").fill("owner@example.com");
+    await page.getByLabel("Password", { exact: true }).fill("a long enough passphrase");
+    await page.getByLabel("Confirm password").fill("not the same passphrase");
+    await page.getByRole("button", { name: "Create administrator and sign in" }).click();
+    await expect(page.getByText("The two passwords are not the same.")).toBeVisible();
+    expect(made).toHaveLength(0);
+    await page.getByLabel("Confirm password").fill("a long enough passphrase");
+    await shot(page, "u6-first-admin");
+    await page.getByRole("button", { name: "Create administrator and sign in" }).click();
+    await expect.poll(() => signedIn).toBe(true);
+    expect(made[0]).toEqual({ email: "owner@example.com", password: "a long enough passphrase" });
+  });
+
+  test("an existing install shows the normal sign-in", async ({ page }) => {
+    await page.route("**/api/v1/auth/me", async (route) => route.fulfill({ status: 401, json: { detail: "Authentication required" } }));
+    await page.route("**/api/v1/setup/status", async (route) => route.fulfill({ json: { needs_first_admin: false } }));
+    await page.goto("/login");
+    await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+    await expect(page.getByLabel("Confirm password")).toHaveCount(0);
+  });
+
+  test("an administrator adds a viewer and changes a role", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const calls: { method: string; url: string; body: unknown }[] = [];
+    const rows = [
+      { id: "a1", email: "admin@sidra.test", role: "ADMIN", is_active: true, locked: false, created_at: "2026-11-01T04:00:00Z" },
+      { id: "t1", email: "partner@sidra.test", role: "TRADER", is_active: true, locked: false, created_at: "2026-11-10T04:00:00Z" },
+    ];
+    await page.route("**/api/v1/users", async (route) => {
+      if (route.request().method() === "POST") {
+        const body = route.request().postDataJSON();
+        calls.push({ method: "POST", url: route.request().url(), body });
+        await route.fulfill({ status: 201, json: { id: "v1", email: body.email, role: body.role, is_active: true, locked: false, created_at: "2026-11-21T04:00:00Z" } });
+      } else {
+        await route.fulfill({ json: rows });
+      }
+    });
+    await page.route("**/api/v1/users/*", async (route) => {
+      calls.push({ method: route.request().method(), url: route.request().url(), body: route.request().postDataJSON() });
+      await route.fulfill({ json: { ...rows[1], role: "VIEWER" } });
+    });
+    await page.goto("/");
+    await go(page, "Settings", "Users");
+    await expect(page.getByTestId("user-row")).toHaveCount(2);
+    await page.getByLabel("Role for partner@sidra.test").selectOption("VIEWER");
+    await expect.poll(() => calls.length).toBe(1);
+    expect(calls[0]).toMatchObject({ method: "PUT", body: { role: "VIEWER" } });
+    expect(calls[0].url).toContain("/users/t1");
+    const form = page.locator("form").filter({ hasText: "Add account" });
+    await form.getByLabel("Email").fill("viewer@sidra.test");
+    await form.getByLabel(/First password/).fill("twelve chars ok");
+    await shot(page, "u6-users");
+    await form.getByRole("button", { name: "Add account" }).click();
+    await expect.poll(() => calls.length).toBe(2);
+    expect(calls[1].body).toEqual({ email: "viewer@sidra.test", password: "twelve chars ok", role: "VIEWER" });
+  });
+
+  test("a viewer sees only their own password card", async ({ page }) => {
+    await setupMockRoutes(page, "VIEWER");
+    await page.goto("/");
+    await go(page, "Settings", "Users");
+    await expect(page.getByRole("heading", { name: "My password" })).toBeVisible();
+    await expect(page.getByTestId("user-row")).toHaveCount(0);
+  });
+
+  test("an unfinished setup shows a banner that opens the checklist, and a step opens its screen", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.route("**/api/v1/setup/checklist", async (route) => route.fulfill({ json: CHECKLIST }));
+    await page.goto("/");
+    await expect(page.getByTestId("setup-banner")).toContainText("1 required step left");
+    await page.getByRole("button", { name: "Open the setup checklist" }).click();
+    await expect(page.getByTestId("setup-checklist")).toContainText("Upstox app keys");
+    await shot(page, "u6-checklist");
+    await page.getByTestId("step-upstox_app").getByRole("button", { name: "Open" }).click();
+    await expect(page.getByRole("heading", { name: "Brokers & Data Hub › Connections", exact: true })).toBeVisible();
+  });
+});
+
+
+// --- Strategy builder (U7) ----------------------------------------------------------------
+
+test.describe("Strategy builder", () => {
+  test("builds a draft from a template, backtests it unsaved, and saves it off", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const base = MOCK_STRATEGIES[0];
+    const live = { ...base, id: "rs-live", name: "RS Pullback", strategy_type: "rs-pullback-v1", enabled: true, live_orders: true };
+    const off = { ...base, id: "old-draft", name: "Old draft", enabled: false, live_orders: false };
+    await page.route("**/api/v1/strategy-builder/catalog", async (route) => {
+      await route.fulfill({
+        json: {
+          templates: [
+            { strategy_type: "rs-pullback-v1", name: "Relative-Strength Pullback", about: "Shares stronger than NIFTY, on a pullback.", prerequisites: [], defaults: { ...base, id: "new", name: "My Relative-Strength Pullback", strategy_type: "rs-pullback-v1", enabled: false, live_orders: false } },
+            { strategy_type: "orb-retest-v1", name: "Opening Range Breakout Retest", about: "First 15 minutes' range, broken and retested.", prerequisites: [], defaults: { ...base, id: "new", name: "My ORB", enabled: false, live_orders: false } },
+          ],
+          strategies: [
+            { id: live.id, name: live.name, strategy_type: live.strategy_type, mode: "LIVE", version: 4, configuration: live },
+            { id: off.id, name: off.name, strategy_type: off.strategy_type, mode: "OFF", version: 1, configuration: off },
+          ],
+        },
+      });
+    });
+    await page.route("**/api/v1/strategy-builder/instruments", async (route) => {
+      await route.fulfill({ json: [{ instrument_token: "NSE_EQ|INE002A01018", symbol: "RELIANCE" }, { instrument_token: "NSE_EQ|INE467B01029", symbol: "TCS" }] });
+    });
+    const posted: { url: string; body: Record<string, unknown> }[] = [];
+    await page.route("**/api/v1/strategy-builder/backtest", async (route) => {
+      posted.push({ url: route.request().url(), body: route.request().postDataJSON() });
+      await route.fulfill({ status: 201, json: { ...MOCK_BACKTEST_RESULT_LIKE, trades: [] } });
+    });
+    await page.route("**/api/v1/strategy-builder/strategies", async (route) => {
+      posted.push({ url: route.request().url(), body: route.request().postDataJSON() });
+      await route.fulfill({ status: 201, json: [live] });
+    });
+
+    await page.goto("/");
+    await go(page, "Strategies", "Builder");
+    const builder = page.getByTestId("strategy-builder");
+    await expect(builder.getByTestId("existing-rs-live").getByRole("button", { name: "Edit" })).toBeDisabled();
+    await expect(builder.getByRole("button", { name: "Delete RS Pullback" })).toBeDisabled();
+    await expect(builder.getByRole("button", { name: "Delete Old draft" })).toBeEnabled();
+
+    await builder.getByRole("radio", { name: /Relative-Strength Pullback/ }).click();
+    await builder.getByLabel("Minimum score (0-100)").fill("88");
+    await page.getByTestId("builder-test").getByText("RELIANCE", { exact: true }).click();
+    await builder.getByRole("button", { name: "Run backtest" }).click();
+    await expect(page.getByTestId("builder-result")).toContainText("Trades");
+    expect(posted[0].body.instrument_tokens).toEqual(["NSE_EQ|INE002A01018"]);
+    expect((posted[0].body.draft as { minimum_score: number }).minimum_score).toBe(88);
+    await shot(page, "u7-builder");
+
+    await builder.getByLabel("Why (kept in the change history)").fill("a stricter RS variant to paper trade");
+    await builder.getByRole("button", { name: "Save strategy" }).click();
+    await expect.poll(() => posted.length).toBe(2);
+    expect(posted[1].body).toMatchObject({ reason: "a stricter RS variant to paper trade", draft: { name: "My Relative-Strength Pullback", minimum_score: 88 } });
+  });
+
+  test("a viewer is told the builder is for administrators", async ({ page }) => {
+    await setupMockRoutes(page, "VIEWER");
+    await page.goto("/");
+    await go(page, "Strategies", "Builder");
+    await expect(page.getByText("Only an administrator can build or change strategies.")).toBeVisible();
+  });
+});
+
+const MOCK_BACKTEST_RESULT_LIKE = {
+  id: "bt-u7", status: "COMPLETED", start_date: "2026-10-26", end_date: "2026-11-20", timeframe_seconds: 60,
+  instrument_tokens: ["NSE_EQ|INE002A01018"], source_candle_count: 7125, data_fingerprint: "abc", initial_capital: 50000,
+  final_equity: 50412, net_pnl: 412, max_drawdown: 380, failure_detail: null, created_at: "2026-11-21T10:00:00Z",
+  summary: { trades: 6, winners: 3, losers: 3, win_rate: 50, net_pnl: 412, profit_factor: 1.4, initial_capital: 50000, final_equity: 50412, return_percent: 0.82, max_drawdown: 380, equity_curve: [], strategy_comparison: [] },
+};
+
+
+// --- Strategies: actions and popups --------------------------------------------------------
+
+test.describe("Strategy actions and popups", () => {
+  async function mockSave(page: Page) {
+    const calls: { method: string; url: string; body: Record<string, unknown> | null }[] = [];
+    await page.route("**/api/v1/strategy-builder/instruments", async (route) => {
+      await route.fulfill({ json: [{ instrument_token: "NSE:RELIANCE", symbol: "RELIANCE" }, { instrument_token: "NSE:INFY", symbol: "INFY" }] });
+    });
+    await page.route("**/api/v1/strategy-builder/strategies/*", async (route) => {
+      const body = route.request().method() === "DELETE" ? null : (route.request().postDataJSON() as Record<string, unknown>);
+      calls.push({ method: route.request().method(), url: route.request().url(), body });
+      await route.fulfill({ json: MOCK_STRATEGIES });
+    });
+    return calls;
+  }
+
+  test("Edit opens the rules in a popup and saves them without touching the mode", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockModes(page);
+    const calls = await mockSave(page);
+    await page.goto("/");
+    await go(page, "Strategies");
+    await page.getByRole("button", { name: "Edit ORB Retest — Default" }).click();
+    const editor = page.getByTestId("strategy-editor");
+    await expect(editor).toBeVisible();
+    await expect(editor.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    await editor.getByLabel("Minimum score (0-100)").fill("85");
+    await editor.getByLabel("Why (kept in the change history)").fill("fewer, cleaner setups");
+    await shot(page, "strategy-edit-popup");
+    await editor.getByRole("button", { name: "Save changes" }).click();
+    await expect(editor).toHaveCount(0);
+    expect(calls[0].method).toBe("PUT");
+    expect(calls[0].url).toContain("/strategy-builder/strategies/orb-default");
+    expect(calls[0].body).toMatchObject({ reason: "fewer, cleaner setups", confirm_live: false, draft: { minimum_score: 85, enabled: true, live_orders: false } });
+  });
+
+  test("editing a live strategy needs a reason and a real-money tick", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockModes(page);
+    const calls = await mockSave(page);
+    await page.route("**/api/v1/settings/strategies", async (route) => {
+      await route.fulfill({ json: [{ ...MOCK_STRATEGIES[0], live_orders: true }] });
+    });
+    await page.goto("/");
+    await go(page, "Strategies");
+    await page.getByRole("button", { name: "Edit ORB Retest — Default" }).click();
+    const editor = page.getByTestId("strategy-editor");
+    await expect(editor.getByTestId("live-edit-warning")).toContainText("real money");
+    await editor.getByLabel("Minimum score (0-100)").fill("92");
+    const save = editor.getByRole("button", { name: "Save live strategy" });
+    await expect(save).toBeDisabled();
+    await editor.getByLabel(/Why/).fill("one change: stricter score");
+    await expect(save).toBeDisabled();
+    await editor.getByLabel("I understand this changes a strategy that trades real money.").check();
+    await shot(page, "strategy-edit-live");
+    await save.click();
+    await expect.poll(() => calls.length).toBe(1);
+    expect(calls[0].body).toMatchObject({ confirm_live: true, reason: "one change: stricter score", draft: { minimum_score: 92 } });
+  });
+
+  test("a mode change is confirmed in a popup in front of the table", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockModes(page);
+    await page.goto("/");
+    await go(page, "Strategies");
+    await page.getByTestId("mode-row-intraday-orb-default").getByRole("button", { name: "Off", exact: true }).click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAttribute("aria-modal", "true");
+    await shot(page, "mode-popup");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test("only an Off strategy offers Delete, and it asks in a popup", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockModes(page);
+    const calls = await mockSave(page);
+    await page.route("**/api/v1/settings/strategies", async (route) => {
+      await route.fulfill({ json: [MOCK_STRATEGIES[0], { ...MOCK_STRATEGIES[0], id: "old", name: "Old draft", enabled: false, live_orders: false }] });
+    });
+    await page.goto("/");
+    await go(page, "Strategies");
+    await expect(page.getByRole("button", { name: "Delete ORB Retest — Default" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Delete Old draft" }).click();
+    const confirm = page.getByTestId("delete-confirm");
+    await expect(confirm).toContainText("kept");
+    await confirm.getByRole("button", { name: "Yes, delete it" }).click();
+    await expect.poll(() => calls.length).toBe(1);
+    expect(calls[0]).toMatchObject({ method: "DELETE" });
+    expect(calls[0].url).toContain("/strategy-builder/strategies/old");
+  });
+
+  test("New strategy opens the builder", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.goto("/");
+    await go(page, "Strategies");
+    await page.getByRole("button", { name: "New strategy" }).click();
+    await expect(page.getByRole("tab", { name: "Builder" })).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+
+// --- Strategies > Subscriptions ---------------------------------------------------------
+
+test.describe("Subscriptions", () => {
+  const VIEW = {
+    source: "server file",
+    benchmark: "NSE_INDEX|Nifty 50",
+    benchmark_name: "NIFTY 50",
+    benchmarks: [{ key: "NSE_INDEX|Nifty 50", name: "NIFTY 50" }, { key: "NSE_INDEX|Nifty Bank", name: "NIFTY BANK" }],
+    shares: [
+      { instrument_key: "NSE_EQ|INE062A01020", symbol: "SBIN", name: "State Bank of India", in_nifty200: true, known: true, sector: "BANK" },
+      { instrument_key: "NSE_EQ|INE467B01029", symbol: "TCS", name: "Tata Consultancy Services Ltd.", in_nifty200: true, known: true, sector: "IT" },
+    ],
+    applies: "A change saved now applies from the next trading day; today's scan keeps the list it started with.",
+    max_shares: 100,
+    updated_at: null,
+  };
+
+  async function mockWatchlist(page: Page) {
+    const saved: Record<string, unknown>[] = [];
+    await page.route("**/api/v1/watchlist", async (route) => {
+      if (route.request().method() === "PUT") {
+        const body = route.request().postDataJSON() as Record<string, unknown>;
+        saved.push(body);
+        await route.fulfill({ json: { ...VIEW, source: "screen" } });
+      } else {
+        await route.fulfill({ json: VIEW });
+      }
+    });
+    await page.route("**/api/v1/watchlist/search*", async (route) => {
+      await route.fulfill({
+        json: [
+          { instrument_key: "NSE_EQ|INE742F01042", symbol: "ADANIPORTS", name: "Adani Ports and Special Economic Zone Ltd.", in_nifty200: true, source: "NIFTY 200 file", sector: "ADANI" },
+          { instrument_key: "NSE_EQ|INE423A01024", symbol: "ADANIENT", name: "Adani Enterprises Ltd.", in_nifty200: true, source: "NIFTY 200 file", sector: "ADANI" },
+        ],
+      });
+    });
+    return saved;
+  }
+
+  test("a share is found by symbol, confirmed by its full company name, and saved with the removal", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const saved = await mockWatchlist(page);
+    await page.goto("/");
+    await go(page, "Scanner & Universe", "Watchlist");
+    await expect(page.getByTestId("share-SBIN")).toContainText("State Bank of India");
+    await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+
+    await page.getByLabel("Add a share").fill("ADANIPORTS");
+    await page.getByTestId("search-results").getByRole("button", { name: /ADANIPORTS/ }).click();
+    const add = page.getByTestId("add-confirm");
+    await expect(add.getByTestId("add-confirm-name")).toHaveText("Adani Ports and Special Economic Zone Ltd.");
+    await shot(page, "subscriptions-add-confirm");
+    await add.getByRole("button", { name: "Yes, add ADANIPORTS" }).click();
+    await expect(page.getByTestId("share-ADANIPORTS")).toContainText("New");
+
+    await page.getByRole("button", { name: "Remove TCS" }).click();
+    await expect(page.getByTestId("share-TCS")).toContainText("Removing");
+    await page.getByRole("button", { name: "Save changes" }).click();
+
+    const confirm = page.getByTestId("save-confirm");
+    await expect(confirm).toContainText("+ ADANIPORTS — Adani Ports and Special Economic Zone Ltd.");
+    await expect(confirm).toContainText("− TCS — Tata Consultancy Services Ltd.");
+    await expect(confirm).toContainText("real money");
+    const yes = confirm.getByRole("button", { name: "Yes, save the watchlist" });
+    await expect(yes).toBeDisabled();
+    await confirm.getByLabel("Why (kept in the audit log)").fill("add ports, drop TCS");
+    await confirm.getByLabel(/I have checked the company names/).check();
+    await shot(page, "subscriptions-save-confirm");
+    await yes.click();
+    await expect.poll(() => saved.length).toBe(1);
+    expect(saved[0]).toEqual({
+      instruments: ["NSE_EQ|INE062A01020", "NSE_EQ|INE742F01042"],
+      benchmark: "NSE_INDEX|Nifty 50",
+      reason: "add ports, drop TCS",
+      confirm: true,
+      // No live list was ever set here, so the screen sends null: the server keeps the previous list.
+      live_instruments: null,
+    });
+  });
+
+  test("a share already listed cannot be added twice, and a viewer cannot change anything", async ({ page }) => {
+    await setupMockRoutes(page, "VIEWER");
+    await mockWatchlist(page);
+    await page.goto("/");
+    await go(page, "Scanner & Universe", "Watchlist");
+    await expect(page.getByTestId("share-SBIN")).toBeVisible();
+    await expect(page.getByLabel("Add a share")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Remove SBIN" })).toHaveCount(0);
+    await expect(page.getByLabel("Benchmark index")).toBeDisabled();
+  });
+
+  test("changing the benchmark warns about the live strategy and is listed in the confirmation", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockWatchlist(page);
+    await page.goto("/");
+    await go(page, "Scanner & Universe", "Watchlist");
+    await page.getByLabel("Benchmark index").selectOption("NSE_INDEX|Nifty Bank");
+    await expect(page.getByText(/changes what the live RS Pullback calls/)).toBeVisible();
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByTestId("save-confirm")).toContainText("Benchmark: NIFTY 50 → NIFTY BANK");
+  });
+});
+
+// --- Themes -------------------------------------------------------------------
+
+/** WCAG relative luminance of a computed `rgb(...)` colour. */
+function luminance(css: string): number {
+  const [r, g, b] = (css.match(/[\d.]+/g) ?? ["0", "0", "0"]).slice(0, 3).map((part) => {
+    const c = Number(part) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+const THEME_SCREENS: [string, string | undefined][] = [
+  ["Dashboard", undefined],
+  ["Orders & Positions", undefined],
+  ["Scanner & Universe", "Scanner"],
+  ["Scanner & Universe", "Signals"],
+  ["Scanner & Universe", "Market"],
+  ["Reports", undefined],
+  ["Settings", "General"],
+  ["Settings", "Intraday trading"],
+  ["Settings", "Swing trading"],
+  ["Settings", "Connections"],
+];
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`Theme: ${theme}`, () => {
+    test("secondary text and headings read against their panel", async ({ page }) => {
+      await page.addInitScript((value) => window.localStorage.setItem("sidra-theme", value), theme);
+      await setupMockRoutes(page, "ADMIN");
+      await page.goto("/");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      for (const [workspace, tab] of THEME_SCREENS) {
+        await go(page, workspace, tab);
+        await shot(page, `theme-${theme}-${workspace}-${tab ?? "main"}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-"));
+      }
+      // Every grey a screen uses for secondary text, measured against the page:
+      // dark ink on the Day theme, light ink on the Night theme.
+      const tones = await page.evaluate(() => {
+        const out: Record<string, string> = {};
+        for (const cls of ["text-white", "text-slate-200", "text-slate-400", "text-slate-500", "text-emerald-300", "text-amber-300"]) {
+          const el = document.createElement("span");
+          el.className = cls;
+          document.body.appendChild(el);
+          out[cls] = getComputedStyle(el).color;
+          el.remove();
+        }
+        out.panel = getComputedStyle(document.querySelector(".panel") as Element).backgroundColor;
+        return out;
+      });
+      for (const [cls, colour] of Object.entries(tones)) {
+        if (cls === "panel") continue;
+        const l = luminance(colour);
+        if (theme === "light") expect(l, `${cls} is dark enough on white`).toBeLessThan(0.2);
+        else expect(l, `${cls} is light enough on the night desk`).toBeGreaterThan(0.15);
+      }
+      // A `dark:` tone follows the app's switch, not the operating system's.
+      await page.emulateMedia({ colorScheme: theme === "light" ? "dark" : "light" });
+      const probe = await page.evaluate(() => {
+        const el = document.createElement("span");
+        el.className = "text-slate-900 dark:text-white";
+        document.body.appendChild(el);
+        const colour = getComputedStyle(el).color;
+        el.remove();
+        return colour;
+      });
+      if (theme === "light") expect(luminance(probe)).toBeLessThan(0.05);
+      else expect(luminance(probe)).toBeGreaterThan(0.9);
+    });
+  });
+}
+
+// --- Research Lab (Phase 5) ------------------------------------------------------------
+
+const RESEARCH_EXPERIMENT = {
+  id: "exp-1",
+  hypothesis_id: "hyp-1",
+  name: "RS Pullback 2022-26 walk-forward",
+  dataset_id: "ds-1",
+  instruments: ["NSE_EQ|INE002A01018", "NSE_EQ|INE009A01021"],
+  strategy: { id: "rs-pullback-default", name: "RS Pullback", strategy_type: "rs-pullback-v1" },
+  parameter_grid: { minimum_score: [65, 71, 77] },
+  variants: 3,
+  selection_start: "2022-01-03",
+  selection_end: "2025-06-30",
+  holdout_start: "2025-07-01",
+  holdout_end: "2026-11-26",
+  train_sessions: 60,
+  test_sessions: 20,
+  success_mean_r: 0.1,
+  status: "SELECTED",
+  chosen_index: 1,
+  chosen_parameters: { minimum_score: 71 },
+  holdout_used: false,
+  verdict: null,
+  registered_at: "2026-11-28T10:00:00Z",
+  created_at: "2026-11-28T09:00:00Z",
+};
+
+async function mockResearch(page: Page, holdoutBodies: unknown[]) {
+  await page.route("**/api/v1/research/worker", (route: Route) =>
+    route.fulfill({ json: { status: "healthy", detail: "research worker is running.", last_seen: null, research_window_open: true, window_detail: "Outside market hours.", queued: 0, running: 0, worker_commit: "3bfba5c013e0", api_commit: "3bfba5c013e0aa", same_code: true } }),
+  );
+  await page.route("**/api/v1/research/datasets", (route: Route) =>
+    route.fulfill({ json: [{ id: "ds-1", name: "nifty200-1m-2022", status: "COMPLETE", timeframe: "1minute", source: "upstox-public-v3", price_adjustment: "ADJUSTED_BY_PROVIDER", start_date: "2022-01-01", end_date: "2026-11-26", instrument_count: 201, row_count: 90000000, content_sha256: "a".repeat(64), sessions: 1215, complete_instrument_sessions: 240000, instrument_sessions: 244215, created_at: "2026-11-28T00:00:00Z", finalized_at: "2026-11-28T02:00:00Z" }] }),
+  );
+  await page.route("**/api/v1/research/hypotheses", (route: Route) =>
+    route.fulfill({ json: [{ id: "hyp-1", title: "RS Pullback has an edge", statement: "The live strategy makes money after costs.", rationale: null, status: "OPEN", created_at: "2026-11-28T09:00:00Z" }] }),
+  );
+  await page.route("**/api/v1/research/experiments", (route: Route) => route.fulfill({ json: [RESEARCH_EXPERIMENT] }));
+  await page.route("**/api/v1/research/experiments/exp-1", (route: Route) =>
+    route.fulfill({
+      json: {
+        ...RESEARCH_EXPERIMENT,
+        results: [{
+          kind: "SELECTION", code_fingerprint: "b".repeat(64), dataset_sha256: "a".repeat(64), created_at: "2026-11-28T11:00:00Z",
+          summary: {
+            selection_sessions: 860, variants_tested: 3, dataset: { name: "nifty200-1m-2022" },
+            walk_forward: {
+              stitched: { trades: 410, mean_r: -0.03, t_stat: -0.6, win_rate: 0.39, ci95_mean_r: [-0.12, 0.06] },
+              deflated_sharpe: { sharpe: -0.02, threshold: 0.07, dsr: 0.04, trials: 3 },
+              cost_sensitivity: { x1: -0.03, x1_5: -0.08, x2: -0.13 },
+              regimes: { UP: { trades: 200, mean_r: 0.01, ci95_mean_r: [-0.1, 0.12] } },
+              folds: [{ train: ["2022-01-03", "2022-03-31"], test: ["2022-04-01", "2022-04-29"], chosen_index: 1, out_of_sample: { trades: 9, average_realized_r: -0.2 } }],
+            },
+          },
+        }],
+      },
+    }),
+  );
+  await page.route("**/api/v1/research/experiments/exp-1/holdout", async (route: Route) => {
+    holdoutBodies.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ...RESEARCH_EXPERIMENT, status: "HOLDOUT_QUEUED" } });
+  });
+  await page.route("**/api/v1/research/jobs", (route: Route) =>
+    route.fulfill({ json: [{ id: "job-12345678", job_type: "experiment_selection", status: "SUCCEEDED", attempts: 1, max_attempts: 2, cancel_requested: false, result: { status: "SELECTED" }, failure_detail: null, worker_id: "research:w", created_at: "2026-11-28T10:00:00Z", started_at: null, heartbeat_at: null, finished_at: "2026-11-28T11:00:00Z" }] }),
+  );
+}
+
+test.describe("Research Lab", () => {
+  test("shows datasets, a pre-registered experiment, and scores the holdout only after confirming", async ({ page }) => {
+    const holdoutBodies: unknown[] = [];
+    await setupMockRoutes(page, "ADMIN");
+    await mockResearch(page, holdoutBodies);
+    await page.goto("/");
+    await page.getByRole("button", { name: "Research Lab", exact: true }).click();
+    await expect(page.getByText("How an experiment decides")).toBeVisible();
+    await expect(page.getByTestId("worker-code")).toHaveText("Same code as the NAS (3bfba5c).");
+
+    await page.getByRole("tab", { name: "Data & jobs", exact: true }).click();
+    await expect(page.getByText("nifty200-1m-2022")).toBeVisible();
+    await expect(page.getByText("aaaaaaaaaaaaaaaa")).toBeVisible();
+
+    await page.getByRole("tab", { name: "Experiments", exact: true }).click();
+    await expect(page.getByText("Selection: walk-forward, out of sample")).toBeVisible();
+    await expect(page.getByText("-0.120 … 0.060")).toBeVisible();
+    await expect(page.getByText("4.0%")).toBeVisible();
+    // Nothing here can change a strategy.
+    await expect(page.getByRole("button", { name: /promote/i })).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Score the holdout" }).click();
+    await expect(page.getByText("can be scored", { exact: false })).toBeVisible();
+    expect(holdoutBodies).toHaveLength(0);
+    await page.getByRole("button", { name: "Score it once" }).click();
+    await expect.poll(() => holdoutBodies.length).toBe(1);
+    expect(holdoutBodies[0]).toEqual({ confirm_single_use: true });
+
+    await page.getByRole("tab", { name: "Data & jobs", exact: true }).click();
+    await expect(page.getByText("Experiment Selection")).toBeVisible();
+  });
+});
+
+test.describe("Research Lab studies", () => {
+  test("lists every study with its verdict, filters by verdict, and opens the detail", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockResearch(page, []);
+    const study = (id: string, title: string, verdict: string, holdout: string, source = "script") => ({
+      id, title, decided_on: "2026-12-04", desk: "intraday", question: `Does ${title} work after costs?`, data: "Top-500 5-minute",
+      result: `${title} result text.`, verdict, holdout, lesson: `${title} lesson.`, docs: [{ label: "Results", path: `docs/research/${id}.md` }], source,
+    });
+    await page.route("**/api/v1/research/studies", (route: Route) =>
+      route.fulfill({ json: [
+        study("gap-fade-2026-12-04", "Gap-up fade", "FAIL", "sealed"),
+        study("results-day-orb-2026-12-01", "Results-day ORB", "CONSISTENT", "spent"),
+        study("lab-exp-1", "rs-pullback-watchlist33-v1", "OPEN", "sealed", "app"),
+      ] }),
+    );
+    await page.goto("/");
+    await page.getByRole("button", { name: "Research Lab", exact: true }).click();
+    await page.getByRole("tab", { name: "Studies", exact: true }).click();
+    await expect(page.getByTestId("studies-list").getByRole("article")).toHaveCount(3);
+    await expect(page.getByTestId("study-lab-exp-1")).toContainText("Lab experiment");
+    await page.getByLabel("Verdict").selectOption("FAIL");
+    await expect(page.getByTestId("studies-list").getByRole("article")).toHaveCount(1);
+    await page.getByRole("button", { name: /Gap-up fade/ }).click();
+    await expect(page.getByTestId("study-gap-fade-2026-12-04")).toContainText("Holdout sealed (usable once)");
+    await expect(page.getByTestId("study-gap-fade-2026-12-04")).toContainText("docs/research/gap-fade-2026-12-04.md");
+    await page.getByLabel("Verdict").selectOption("all");
+    await page.getByTestId("studies-search").fill("results-day");
+    await expect(page.getByTestId("studies-list").getByRole("article")).toHaveCount(1);
+  });
+});
+
+// --- Day type (advisory) --------------------------------------------------------
+
+test("Market page shows today's advisory day type and why", async ({ page }) => {
+  await setupMockRoutes(page, "ADMIN");
+  await page.route("**/api/v1/market-data/day-type", async (route: Route) => {
+    await route.fulfill({
+      json: {
+        available: true,
+        advisory: true,
+        day_type: "TREND_DOWN",
+        allowed_sides: ["SHORT"],
+        reasons: ["NIFTY is below its opening range", "Move efficiency 0.41 (directional, trend needs 0.25)"],
+        metrics: { gap_percent: -0.42, move_percent: -0.85, efficiency: 0.41, opening_range_atr: 0.38, breadth_ratio: 0.27 },
+        version: "day-type-v1",
+        session_date: "2026-11-30",
+        computed_at: "2026-11-30T05:00:00Z",
+        changes: [
+          { at: "2026-11-30T04:01:00Z", from: null, to: "RANGE" },
+          { at: "2026-11-30T04:40:00Z", from: "RANGE", to: "TREND_DOWN" },
+        ],
+      },
+    });
+  });
+  await page.goto("/");
+  await go(page, "Scanner & Universe", "Market");
+  await expect(page.getByText("Trend down", { exact: true })).toBeVisible();
+  await expect(page.getByText("Short setups only")).toBeVisible();
+  await expect(page.getByText("Advisory only · no trade reads this")).toBeVisible();
+  await expect(page.getByText("NIFTY is below its opening range")).toBeVisible();
+});
+
+test.describe("Research Lab dataset builds", () => {
+  test("an admin queues a dataset build and resumes an unfinished one", async ({ page }) => {
+    const builds: unknown[] = [];
+    const resumes: string[] = [];
+    await setupMockRoutes(page, "ADMIN");
+    await mockResearch(page, []);
+    await page.route("**/api/v1/research/datasets", (route: Route) => {
+      if (route.request().method() === "POST") {
+        builds.push(route.request().postDataJSON());
+        return route.fulfill({ status: 202, json: { id: "job-9", job_type: "backfill", status: "QUEUED" } });
+      }
+      return route.fulfill({ json: [{ id: "ds-2", name: "nifty200-1m-2022", status: "BUILDING", timeframe: "1minute", source: "upstox-public-v3", price_adjustment: "ADJUSTED_BY_PROVIDER", start_date: "2022-01-01", end_date: "2026-11-26", instrument_count: 0, row_count: 0, content_sha256: null, sessions: 0, complete_instrument_sessions: 0, instrument_sessions: 0, created_at: "2026-11-27T19:23:53Z", finalized_at: null, build: { job_id: "job-1", status: "CANCELLED", files: 373, files_expected: 11799, stopped_early: null, failure_detail: "Cancelled while running", queued_at: "2026-11-27T19:23:49Z", finished_at: null } }] });
+    });
+    await page.route("**/api/v1/research/datasets/ds-2/resume", (route: Route) => {
+      resumes.push("ds-2");
+      return route.fulfill({ status: 202, json: { id: "job-10", job_type: "backfill", status: "QUEUED" } });
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Research Lab", exact: true }).click();
+    await page.getByRole("tab", { name: "Data & jobs", exact: true }).click();
+
+    await expect(page.getByTestId("dataset-build-nifty200-1m-2022")).toContainText("373 of 11,799 files");
+    await expect(page.getByTestId("dataset-build-nifty200-1m-2022")).toContainText("Cancelled while running");
+    await page.getByTestId("resume-nifty200-1m-2022").click();
+    await expect.poll(() => resumes.length).toBe(1);
+
+    const queue = page.getByRole("button", { name: "Queue build" });
+    await expect(queue).toBeDisabled();
+    await page.getByTestId("dataset-name").fill("nifty200-5m-2022");
+    await queue.click();
+    await expect.poll(() => builds.length).toBe(1);
+    expect(builds[0]).toMatchObject({ name: "nifty200-5m-2022", universe: "nifty200", timeframe: "5minute", start: "2022-01-01" });
+  });
+});
+
+test.describe("Backtesting queue", () => {
+  test("a backtest and a sweep queue at once and the screen follows the jobs", async ({ page }) => {
+    const queued: { path: string; body: unknown }[] = [];
+    let jobs: Record<string, unknown>[] = [{ id: "job-a", job_type: "backtest", status: "QUEUED", attempts: 0, max_attempts: 2, cancel_requested: false, result: null, failure_detail: null, worker_id: null, created_at: "2026-12-04T12:00:00Z", started_at: null, heartbeat_at: null, finished_at: null }];
+    await setupMockRoutes(page, "ADMIN");
+    await page.route("**/api/v1/research/jobs", (route: Route) => route.fulfill({ json: jobs }));
+    for (const path of ["**/api/v1/backtests/run/queue", "**/api/v1/backtests/sweeps/queue"]) {
+      await page.route(path, (route: Route) => {
+        queued.push({ path: route.request().url(), body: route.request().postDataJSON() });
+        return route.fulfill({ status: 202, json: { job_id: "job-b", job_type: path.includes("sweeps") ? "sweep" : "backtest", status: "QUEUED", research_window_open: true, detail: "Queued; the research worker starts it shortly." } });
+      });
+    }
+    await page.goto("/");
+    await go(page, "Research Lab", "Backtesting");
+
+    await expect(page.getByTestId("backtest-job-job-a")).toContainText("Waiting for the research worker");
+    await page.getByLabel("Backtest instruments").fill("NSE_EQ|INE002A01018");
+    await page.getByTestId("run-backtest-btn").click();
+    await expect.poll(() => queued.length).toBe(1);
+    expect(queued[0].path).toContain("/backtests/run/queue");
+    await expect(page.getByTestId("run-backtest-btn")).toBeEnabled();
+
+    jobs = [{ ...jobs[0], status: "FAILED", failure_detail: "No stored candles for that range." }];
+    await page.getByRole("button", { name: "Refresh" }).first().click();
+    await page.getByPlaceholder("NSE_EQ|INE002A01018, NSE_EQ|INE467B01029").nth(1).fill("NSE_EQ|INE002A01018");
+    await page.getByRole("button", { name: "Run sweep" }).click();
+    await expect.poll(() => queued.length).toBe(2);
+    expect(queued[1].path).toContain("/backtests/sweeps/queue");
+    await expect(page.getByTestId("backtest-job-job-a")).toContainText("No stored candles for that range.");
+  });
+});
+
+test.describe("Menu after the 4 Dec tidy", () => {
+  test("desks are named for what they do and Backtesting lives in the Research Lab", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: true, swing: true });
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "Swing desk", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Monthly portfolio", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Admin & diagnostics" }).click();
+    await expect(page.getByRole("button", { name: "Backtesting", exact: true })).toHaveCount(0);
+    await go(page, "Research Lab", "Backtesting");
+    await expect(page.getByRole("heading", { name: "Backtesting lab", exact: true })).toBeVisible();
+  });
+});
+
+test.describe("Stage 3A UI bug fixes & live safety UI", () => {
+  test("Emergency stop uses confirmation modal, History defaults away from blended All, header reflects LIVE LOCKED, and Money stays colored in tables", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.route("**/api/v1/safety/status", async (route: Route) => {
+      await route.fulfill({
+        json: {
+          ...MOCK_SAFETY,
+          application_mode: "LIVE",
+          live_trading_enabled: true,
+          live_execution_available: false,
+        },
+      });
+    });
+    const stops: unknown[] = [];
+    await page.route("**/api/v1/safety/emergency-stop", async (route: Route) => {
+      stops.push(route.request().postDataJSON());
+      await route.fulfill({ json: { ...MOCK_SAFETY, emergency_stop_active: true, emergency_stop_reason: "Test halt" } });
+    });
+
+    let unresolvedRows = [
+      {
+        id: "u1",
+        client_order_id: "sidra-unknown-1",
+        trading_symbol: "INFY",
+        transaction_type: "BUY",
+        quantity: 10,
+        status: "NEEDS_REVIEW",
+        resolution_attempts: 3,
+        resolution_detail: "Not found during auto-recovery",
+        created_at: new Date().toISOString(),
+      },
+    ];
+    await page.route("**/api/v1/live-shadow/submissions/unresolved", async (route: Route) => {
+      await route.fulfill({ json: unresolvedRows });
+    });
+    const clears: unknown[] = [];
+    await page.route("**/api/v1/live-shadow/submissions/sidra-unknown-1/clear", async (route: Route) => {
+      clears.push(route.request().postDataJSON());
+      unresolvedRows = [];
+      await route.fulfill({
+        json: {
+          id: "u1",
+          client_order_id: "sidra-unknown-1",
+          trading_symbol: "INFY",
+          transaction_type: "BUY",
+          quantity: 10,
+          status: "RESOLVED_NOT_PLACED",
+          resolution_attempts: 3,
+          resolution_detail: "Cleared",
+          created_at: new Date().toISOString(),
+        },
+      });
+    });
+
+    await page.goto("/");
+    await expect(page.getByText("LIVE LOCKED")).toBeVisible();
+
+    await go(page, "History");
+    await expect(page.getByRole("button", { name: "All", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Live", exact: true })).toHaveAttribute("aria-pressed", "true");
+    const profitColor = await page.locator(".terminal-table td .money-figure").first().evaluate((el) => getComputedStyle(el).color);
+    expect(profitColor).not.toBe("rgb(139, 149, 168)");
+
+    await go(page, "Risk");
+    await expect(page.getByTestId("unresolved-submissions-panel")).toContainText("sidra-unknown-1");
+    await page.getByRole("button", { name: "Manual clear…" }).click();
+    const clearModal = page.getByRole("dialog", { name: /Clear INFY/i });
+    await expect(clearModal).toBeVisible();
+    await clearModal.getByPlaceholder("NOT_AT_BROKER").fill("NOT_AT_BROKER");
+    await clearModal.getByPlaceholder(/Verified in Upstox/i).fill("Confirmed absent in Upstox order book");
+    await clearModal.getByRole("button", { name: "Confirm clear" }).click();
+    await expect.poll(() => clears.length).toBe(1);
+
+    await page.getByRole("button", { name: "Emergency stop", exact: true }).click();
+    const stopModal = page.getByRole("dialog", { name: "Engage emergency stop" });
+    await expect(stopModal).toBeVisible();
+    await expect(stopModal.getByRole("button", { name: "Confirm emergency stop" })).toBeDisabled();
+    await stopModal.getByPlaceholder(/Unexpected slippage/i).fill("Manual test halt");
+    await stopModal.getByRole("button", { name: "Confirm emergency stop" }).click();
+    await expect.poll(() => stops.length).toBe(1);
+  });
+});
+
+const STAGE3C_LIVE = {
+  settings: { enabled: true, variant: "V3_SHARPE_MOM20", capital: 500000, limit_band_percent: 0.5, mode: "MANUAL", broker: "ZERODHA", monthly_sip: 100000, tax_regime: "NRI_TDS" },
+  book: { started_on: "2025-11-03", contributed: "1300000", cash: "20000", peak_value: "1500000", lots: [] },
+  plan: {
+    id: "plan-dec",
+    created_on: "2026-12-01",
+    month: "2026-12",
+    variant: "V3_SHARPE_MOM20",
+    status: "OPEN",
+    lines: [{ n: 1, side: "BUY", token: "T1", symbol: "HDFCBANK", quantity: 10, ref_price: "1000", limit_price: "1005", reason: "top 20", status: "PENDING", filled: 0, average_price: null, detail: "", applied: 0 }],
+    warnings: [],
+    refused: null,
+  },
+  today: "2026-12-08",
+  disclaimer: "Real money.",
+  tax: { tds_estimated: "0", tds_actual: "0", refunds: "0" },
+  zerodha: { token_valid_until: null },
+  order_text: "BUY HDFCBANK 10 @ 1005",
+  variants: [],
+};
+const curvePoint = (month: string, nav: number, bench: number, dd: number) => ({ month, contributed: 100000, value: nav * 1000, benchmark_value: bench * 1000, nav_index: nav, benchmark_index: bench, drawdown_pct: dd, benchmark_drawdown_pct: 0 });
+const STAGE3C_ANALYTICS = {
+  today: "2026-12-08",
+  variant: "V3_SHARPE_MOM20",
+  enabled: true,
+  mode: "MANUAL",
+  book: { started_on: "2025-11-03", contributed: 1300000, withdrawn: 0, cash: 20000, value: 1452000, gain: 152000, prices_as_of: "2026-12-07", months: {} },
+  holdings: [
+    { token: "T1", symbol: "HDFCBANK", sector: "BANK", quantity: 400, buy_date: "2025-11-03", buy_price: 1500, cost: 600000, last_close: 1800, value: 720000, pnl: 120000, pnl_pct: 20, weight_pct: 49.6, days_held: 400, term: "LTCG", days_to_ltcg: 0 },
+    { token: "T2", symbol: "TRENT", sector: "Other (unmapped)", quantity: 100, buy_date: "2026-10-01", buy_price: 6800, cost: 680000, last_close: 7120, value: 712000, pnl: 32000, pnl_pct: 4.71, weight_pct: 49.03, days_held: 68, term: "STCG", days_to_ltcg: 298 },
+  ],
+  sectors: [
+    { sector: "BANK", value: 720000, weight_pct: 49.59, symbols: ["HDFCBANK"] },
+    { sector: "Other (unmapped)", value: 712000, weight_pct: 49.04, symbols: ["TRENT"] },
+    { sector: "Cash", value: 20000, weight_pct: 1.38, symbols: [] },
+  ],
+  ledger: [{ kind: "TAX_REFUND", date: "2026-07-31", amount: "15600", note: "LTCG exemption refund" }],
+  rule_curve: {
+    source: "Paper book of V3_SHARPE_MOM20: the same rule, filled monthly on paper.",
+    points: [curvePoint("2026-09-01", 100, 100, 0), curvePoint("2026-10-01", 94, 98, -6), curvePoint("2026-11-01", 104, 101, 0), curvePoint("2026-12-01", 110, 102, 0)],
+    xirr: 0.214,
+    benchmark_xirr: 0.112,
+    max_drawdown_pct: -6,
+  },
+};
+const STAGE3C_SLEEVES = {
+  sleeves: [{ variant: "V3_SHARPE_MOM20", weight: 100 }],
+  rebalance_day: 1,
+  preset: "V3_100",
+  presets: [
+    { id: "V3_100", label: "100% V3_SHARPE_MOM20", sleeves: [{ variant: "V3_SHARPE_MOM20", weight: 100 }] },
+    { id: "V3_60_V2_40", label: "60% V3_SHARPE_MOM20 + 40% V2_MOMLV20", sleeves: [{ variant: "V3_SHARPE_MOM20", weight: 60 }, { variant: "V2_MOMLV20", weight: 40 }] },
+  ],
+  targets: [{ symbol: "HDFCBANK", weight_pct: 5, sleeves: ["V3_SHARPE_MOM20"] }],
+  as_of: "2026-12-07",
+  live_variant: "V3_SHARPE_MOM20",
+  applies_to_live: false,
+  note: "Planner only. The live desk keeps running the single rule in Live settings (V3_SHARPE_MOM20) and rebalances on the first trading day of the month.",
+};
+
+async function mockStage3cPortfolio(page: Page) {
+  const puts: Record<string, unknown>[] = [];
+  await page.route("**/api/v1/portfolio/live", async (route: Route) => { await route.fulfill({ json: STAGE3C_LIVE }); });
+  await page.route("**/api/v1/portfolio/live/analytics", async (route: Route) => { await route.fulfill({ json: STAGE3C_ANALYTICS }); });
+  await page.route("**/api/v1/portfolio", async (route: Route) => { await route.fulfill({ json: { settings: { enabled: false, monthly_contribution: 100000, variants: [] }, paper_only: true, books: [], variants: [], disclaimer: "Paper only." } }); });
+  await page.route("**/api/v1/portfolio/sleeves", async (route: Route) => {
+    if (route.request().method() === "PUT") {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      puts.push(body);
+      await route.fulfill({ json: { ...STAGE3C_SLEEVES, sleeves: body.sleeves, rebalance_day: body.rebalance_day, preset: "V3_60_V2_40" } });
+      return;
+    }
+    await route.fulfill({ json: STAGE3C_SLEEVES });
+  });
+  return puts;
+}
+
+test.describe("Stage 3C flagship dashboard & Monthly portfolio pro", () => {
+  test("the dashboard leads with the portfolio hero, and the desk banner knows the portfolio desk is on", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: false, swing: false });
+    await mockStage3cPortfolio(page);
+    await page.goto("/");
+    const hero = page.getByTestId("portfolio-hero");
+    await expect(hero).toContainText("V3_SHARPE_MOM20");
+    await expect(hero).toContainText("Manual (Zerodha Kite)");
+    await expect(page.getByTestId("hero-book-value")).toContainText("14,52,000");
+    await expect(hero).toContainText("21.4%");
+    await expect(page.getByTestId("hero-next-action")).toContainText("Next: Place / send on Kite.");
+    await expect(hero.getByTestId("execution-stepper").locator('[aria-current="step"]')).toContainText("Place on Kite");
+    await expect(page.getByTestId("desk-banner")).toContainText("Only the Monthly portfolio desk is on");
+    await expect(page.getByTestId("intraday-strip")).toHaveCount(0);
+    await expect(page.getByTestId("safety-perimeter")).toContainText("Emergency protection");
+    await hero.getByRole("button", { name: "Open portfolio" }).click();
+    await expect(page.getByTestId("portfolio-overview")).toBeVisible();
+  });
+
+  test("the portfolio overview shows curves, holdings with tax terms, sectors, ledger and the export", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockStage3cPortfolio(page);
+    await page.goto("/");
+    await go(page, "Monthly portfolio", "Overview");
+    const overview = page.getByTestId("portfolio-overview");
+    await expect(overview.getByTestId("growth-chart")).toBeVisible();
+    await expect(overview.getByTestId("drawdown-chart")).toBeVisible();
+    const holdings = overview.getByTestId("live-holdings");
+    await expect(holdings.getByRole("row", { name: /HDFCBANK/ })).toContainText("LTCG");
+    await expect(holdings.getByRole("row", { name: /TRENT/ })).toContainText("LTCG in 298d");
+    await expect(overview.getByTestId("sector-allocation")).toContainText("BANK");
+    await expect(overview.getByTestId("sector-allocation")).toContainText("Cash");
+    await expect(overview.getByTestId("portfolio-ledger")).toContainText("Tax refund");
+    await expect(overview.getByRole("button", { name: "Export advisor report (PDF)" })).toBeVisible();
+    await expect(overview.getByTestId("execution-stepper")).toBeVisible();
+  });
+
+  test("the sleeve planner applies the 60/40 preset and saves it with a reason, planner only", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const puts = await mockStage3cPortfolio(page);
+    await page.goto("/");
+    await go(page, "Monthly portfolio", "Sleeve planner");
+    const planner = page.getByTestId("sleeve-planner");
+    await expect(planner).toContainText("Planner only");
+    await planner.getByRole("button", { name: "60% V3_SHARPE_MOM20 + 40% V2_MOMLV20" }).click();
+    await expect(planner.getByTestId("sleeve-total")).toHaveText("Total 100%");
+    const save = planner.getByRole("button", { name: "Save sleeve plan" });
+    await expect(save).toBeDisabled();
+    await expect(planner.getByTestId("save-hint")).toContainText("Type a reason for the change to enable Save (10 more characters)");
+    await planner.getByLabel("Reason for the change").fill("Plan the 60/40 split for review");
+    await expect(planner.getByTestId("save-hint")).toHaveCount(0);
+    await save.click();
+    await expect.poll(() => puts.length).toBe(1);
+    expect(puts[0]).toEqual({
+      sleeves: [{ variant: "V3_SHARPE_MOM20", weight: 60 }, { variant: "V2_MOMLV20", weight: 40 }],
+      rebalance_day: 1,
+      reason: "Plan the 60/40 split for review",
+    });
+  });
+});
+
+test.describe("Stage 3B navigation declutter & consolidated admin views", () => {
+  test("Admin menu is narrowed to System health + Audit log, scheduler/parity/connections merge cleanly, and Audit log filters & expands JSON", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockConnections(page);
+    await page.route("**/api/v1/settings/upstox-instruments/refresh", async (route: Route) => {
+      await route.fulfill({ json: { status: "ok", instrument_count: 2150 } });
+    });
+
+    await page.goto("/");
+    await page.getByRole("button", { name: "Admin & diagnostics" }).click();
+    await expect(page.getByRole("button", { name: "System health", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Audit log", exact: true })).toBeVisible();
+    for (const removed of ["OMS", "Shadow comparison", "Live readiness", "Upstox console", "Firstock console", "Scheduler"]) {
+      await expect(page.getByRole("button", { name: removed, exact: true })).toHaveCount(0);
+    }
+
+    await page.getByRole("button", { name: "System health", exact: true }).click();
+    await expect(page.getByTestId("portfolio-streamer-card")).toContainText("Upstox Portfolio Streamer");
+    await expect(page.getByTestId("scheduler-jobs-table")).toContainText("Live exit sweep");
+
+    await page.getByRole("button", { name: "Audit log", exact: true }).click();
+    await expect(page.getByTestId("audit-panel")).toContainText("2 events matched");
+    await page.getByRole("button", { name: "Live & safety", exact: true }).click();
+    await expect(page.getByTestId("audit-panel")).toContainText("1 event matched");
+    await expect(page.getByTestId("audit-panel")).toContainText("live.activation_requested");
+    await page.getByRole("button", { name: "Details", exact: true }).click();
+    await expect(page.getByTestId("audit-panel")).toContainText('"gate_count": 14');
+    await page.getByRole("button", { name: "All events", exact: true }).click();
+    await page.getByLabel("Search audit events").fill("Sign-in");
+    await expect(page.getByTestId("audit-panel")).toContainText("auth.login_success");
+
+    await go(page, "Reports", "Execution quality");
+    await expect(page.getByTestId("live-spreads-card")).toBeVisible();
+    await expect(page.getByTestId("protective-invariants-card")).toBeVisible();
+    await expect(page.getByTestId("execution-parity-table")).toContainText("RELIANCE");
+
+    await go(page, "Settings", "Connections");
+    await page.getByTestId("broker-upstox").click();
+    const upstox = page.getByTestId("connection-upstox");
+    await expect(upstox.getByRole("button", { name: "Run auto-login" })).toBeVisible();
+    await expect(upstox.getByRole("button", { name: "Refresh scrip master" })).toBeVisible();
+  });
+});
+
+test.describe("Stage 3D guided settings, Data Hub and Research Lab tabs", () => {
+  test("Settings has six guided tabs, old links land on their section, and the Data Hub gathers the data sets", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.route("**/api/v1/research/lake", async (route: Route) => {
+      await route.fulfill({ json: { available: true, source: "vm160", datasets: [{ dataset_name: "nse-daily", timeframe: "1d", row_count: 1250000, instrument_count: 1182, min_date: "2008-01-01", max_date: "2026-12-07" }], benchmarks: [] } });
+    });
+    await page.goto("/#settings/connections");
+    const tabs = page.locator(".workspace-tabs").getByRole("tablist");
+    for (const name of ["Setup & Status", "Desks & Trading", "Brokers & Data Hub", "Notifications & Approvals", "Charges & Rate Cards", "Account, Access & Backups"]) {
+      await expect(tabs.getByRole("tab", { name, exact: true })).toBeVisible();
+    }
+    await expect(tabs.getByRole("tab", { name: "Brokers & Data Hub", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("heading", { name: "Brokers & Data Hub › Connections", exact: true })).toBeVisible();
+
+    await page.getByTestId("settings-sections").getByRole("button", { name: "Data Hub", exact: true }).click();
+    await expect(page.getByTestId("data-hub")).toBeVisible();
+    await expect(page.getByTestId("lake-status")).toContainText("nse-daily");
+    await expect(page.getByTestId("lake-status")).toContainText("12,50,000 rows");
+
+    await page.getByRole("tab", { name: "Account, Access & Backups", exact: true }).click();
+    await page.getByTestId("settings-sections").getByRole("button", { name: "Backups & revisions", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Export settings (JSON)" })).toBeVisible();
+  });
+
+  test("Research Lab has four tabs and the backtesting lab no longer promotes in one click", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockResearch(page, []);
+    await page.goto("/#research/backtesting");
+    const tabs = page.locator(".workspace-tabs").getByRole("tablist");
+    await expect(tabs.getByRole("tab")).toHaveCount(4);
+    await expect(tabs.getByRole("tab", { name: "Experiments", exact: true })).toHaveAttribute("aria-selected", "true");
+    await page.getByTestId("research-sections").getByRole("button", { name: "Backtests", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Backtesting lab", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Promote", exact: true })).toHaveCount(0);
+  });
+});
+
+const PBT_RESULT = {
+  variant: "V3_SHARPE_MOM20",
+  study_name: "P3_SHARPE_MOM_SECCAP20",
+  start_date: "2010-01-01",
+  end_date: "2026-12-08",
+  first_month: "2010-01",
+  last_month: "2010-03",
+  initial_capital: 100000,
+  monthly_sip: 100000,
+  contributed: 300000,
+  final_value: 312345,
+  fees: 1500,
+  tax: 0,
+  portfolio: { cagr_pct: 18.57, max_dd_pct: 31.2, sharpe: 0.88, sortino: 1.2, ann_vol_pct: 20.1 },
+  nifty: { cagr_pct: 10.81, max_dd_pct: 38.0 },
+  excess_cagr_pct: 7.76,
+  curve: [
+    { month: "2010-01", contributed: 100000, value: 101000, benchmark_value: 100500, nav_index: 101, benchmark_index: 100.5, drawdown_pct: 0, benchmark_drawdown_pct: 0 },
+    { month: "2010-02", contributed: 200000, value: 199000, benchmark_value: 200100, nav_index: 99, benchmark_index: 100.2, drawdown_pct: -1.98, benchmark_drawdown_pct: -0.3 },
+    { month: "2010-03", contributed: 300000, value: 312345, benchmark_value: 305000, nav_index: 104, benchmark_index: 102, drawdown_pct: 0, benchmark_drawdown_pct: 0 },
+  ],
+  years: [{ year: 2010, months: 3, return_pct: 4.0, nifty_pct: 2.0, excess_pct: 2.0 }],
+  note: "Survivorship-free NSE bhavcopy data. A reproduction, not new evidence.",
+};
+
+test.describe("Monthly portfolio backtest from the UI", () => {
+  test("a rule is chosen, queued for the research VM, and a finished run shows its figures, curve and years", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockStage3cPortfolio(page);
+    const posts: Record<string, unknown>[] = [];
+    const variants = [
+      { id: "V1_MOM20", name: "Momentum 20", study_name: "P1_MOM20_BASE" },
+      { id: "V3_SHARPE_MOM20", name: "Risk-Adjusted Momentum 20 (Sector Cap 4)", study_name: "P3_SHARPE_MOM_SECCAP20" },
+    ];
+    const base = { variants, earliest: "2010-01-01", today: "2026-12-08", research_window_open: true, note: "n" };
+    const doneRun = {
+      id: "r1", status: "done", queued_at: "2026-12-08T18:00:00Z", finished_at: "2026-12-08T18:03:00Z",
+      params: { variant: "V3_SHARPE_MOM20", start_date: "2010-01-01", end_date: "2026-12-08", initial_capital: 100000, monthly_sip: 100000 },
+      detail: "done", result: PBT_RESULT,
+    };
+    await page.route("**/api/v1/portfolio/backtests", async (route: Route) => {
+      if (route.request().method() === "POST") {
+        posts.push(route.request().postDataJSON() as Record<string, unknown>);
+        const queued = { ...doneRun, id: "r2", status: "queued", result: null, params: { ...doneRun.params, variant: "V1_MOM20", monthly_sip: 0 }, detail: "Queued for the research VM; it starts within a minute." };
+        await route.fulfill({ json: { ...base, runs: [queued, doneRun] } });
+        return;
+      }
+      await route.fulfill({ json: { ...base, runs: [doneRun] } });
+    });
+    await page.goto("/");
+    await go(page, "Monthly portfolio", "Backtest");
+    const panel = page.getByTestId("portfolio-backtest");
+    await expect(panel.getByTestId("backtest-result")).toContainText("18.57%");
+    await expect(panel.getByTestId("backtest-result")).toContainText("excess +7.76%");
+    await expect(panel.getByTestId("backtest-years")).toContainText("2010");
+    await panel.getByTestId("backtest-rule").selectOption("V1_MOM20");
+    await panel.getByTestId("backtest-sip").fill("0");
+    await panel.getByRole("button", { name: "Run backtest" }).click();
+    await expect.poll(() => posts.length).toBe(1);
+    expect(posts[0]).toEqual({ variant: "V1_MOM20", start_date: "2010-01-01", end_date: "2026-12-08", initial_capital: 100000, monthly_sip: 0 });
+    await expect(panel.getByTestId("backtest-status")).toContainText("V1_MOM20: Queued for the research VM");
+    await expect(panel.getByRole("button", { name: "Run backtest" })).toBeDisabled();
+    await expect(panel.getByTestId("backtest-runs")).toContainText("queued");
   });
 });

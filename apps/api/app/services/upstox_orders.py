@@ -45,6 +45,7 @@ budget a cancel will need.
 
 import asyncio
 import time
+import weakref
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -89,6 +90,17 @@ PRICELESS_ORDER_TYPES = frozenset({"MARKET", "SL-M"})
 # ours rather than theirs.
 MARKET_PROTECTION_AUTOMATIC = -1
 
+# 16 November 2026: the automatic value stopped being safe. Upstox turned every
+# protective SL-M into an SL whose limit sat about 10% past the trigger
+# (NESTLEIND trigger 1268.60, limit 1136.90), and the exchange rejected each
+# one: "16448 : Difference between limit price and trigger price is beyond
+# permissible range". Three filled longs stood with no stop for the morning.
+# Before that day the automatic band had been 1-2% and every stop was accepted.
+# So the band is now ours: 2% past the trigger for a stop, 2% past the price
+# for a market exit -- inside the range the exchange accepted for weeks, and
+# wide enough that a liquid share does not run through it.
+MARKET_PROTECTION_PERCENT = 2
+
 
 class UpstoxError(RuntimeError):
     """Base for every Upstox order-path failure."""
@@ -120,7 +132,7 @@ class UpstoxTransportUnknown(UpstoxError):
 
 
 class RateLimiter:
-    """Token bucket. Shared across a client so one budget covers every call."""
+    """Token bucket. Shared across clients on the same event loop so one SEBI budget covers all calls."""
 
     def __init__(self, rate_per_second: float) -> None:
         self._rate = rate_per_second
@@ -130,14 +142,33 @@ class RateLimiter:
 
     async def acquire(self) -> None:
         async with self._lock:
-            now = time.monotonic()
-            self._allowance = min(self._rate, self._allowance + (now - self._last_check) * self._rate)
-            self._last_check = now
-            if self._allowance < 1.0:
+            while True:
+                now = time.monotonic()
+                self._allowance = min(self._rate, self._allowance + (now - self._last_check) * self._rate)
+                self._last_check = now
+                if self._allowance >= 1.0:
+                    self._allowance -= 1.0
+                    return
                 await asyncio.sleep((1.0 - self._allowance) / self._rate)
-                self._allowance = 0.0
-            else:
-                self._allowance -= 1.0
+
+
+_SHARED_LIMITERS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[float, RateLimiter]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def shared_rate_limiter(rate_per_second: float) -> RateLimiter:
+    """One RateLimiter per event loop & rate so short-lived clients share the same ops/sec cap."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return RateLimiter(rate_per_second=rate_per_second)
+    by_rate = _SHARED_LIMITERS.setdefault(loop, {})
+    limiter = by_rate.get(rate_per_second)
+    if limiter is None:
+        limiter = RateLimiter(rate_per_second=rate_per_second)
+        by_rate[rate_per_second] = limiter
+    return limiter
 
 
 @dataclass(frozen=True)
@@ -156,9 +187,8 @@ class UpstoxReportClient:
         rate_limiter: RateLimiter | None = None,
     ) -> None:
         self._session = session
-        self._limiter = rate_limiter or RateLimiter(
-            rate_per_second=getattr(settings, "upstox_rate_limit_per_second", DEFAULT_REQUESTS_PER_SECOND)
-        )
+        rate = float(getattr(settings, "upstox_rate_limit_per_second", DEFAULT_REQUESTS_PER_SECOND))
+        self._limiter = rate_limiter or shared_rate_limiter(rate)
         self._algo_name = (getattr(settings, "upstox_algo_name", None) or "").strip()
 
     def _headers(self) -> dict[str, str]:
@@ -223,6 +253,8 @@ class UpstoxReportClient:
             raise UpstoxAuthError(f"{method} {url}: access token rejected")
         if status_code == 429:
             raise UpstoxRateLimitError(f"{method} {url}: rate limit exceeded")
+        if status_code >= 500:
+            raise UpstoxTransportUnknown(f"{method} {url}: broker HTTP {status_code} ({detail})")
         raise UpstoxApiError(f"{method} {url}: {detail}", code=code, property_path=property_path)
 
     async def order_book(self) -> list[dict[str, Any]]:
@@ -238,6 +270,11 @@ class UpstoxReportClient:
     async def positions(self) -> list[dict[str, Any]]:
         """Net intraday exposure per instrument."""
         data = await self._request("GET", f"{UPSTOX_API_BASE_URL}/v2/portfolio/short-term-positions")
+        return data if isinstance(data, list) else []
+
+    async def holdings(self) -> list[dict[str, Any]]:
+        """Delivery holdings. Read-only: the portfolio desk checks its shares are really there."""
+        data = await self._request("GET", f"{UPSTOX_API_BASE_URL}/v2/portfolio/long-term-holdings")
         return data if isinstance(data, list) else []
 
     async def order_margin(
@@ -389,7 +426,7 @@ class UpstoxOrderClient(UpstoxReportClient):
         disclosed_quantity: int = 0,
         is_amo: bool = False,
         slice_order: bool = False,
-        market_protection: int = MARKET_PROTECTION_AUTOMATIC,
+        market_protection: int = MARKET_PROTECTION_PERCENT,
     ) -> list[str]:
         """Place one order and return every order id it produced.
 

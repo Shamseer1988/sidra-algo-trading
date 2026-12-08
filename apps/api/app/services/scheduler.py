@@ -21,13 +21,28 @@ from apscheduler.triggers.cron import CronTrigger
 from app.core.config import Settings
 from app.db.models import AuditLog
 from app.db.session import SessionLocal
-from app.services.trading_calendar import MARKET_TIMEZONE, TradingCalendar
+from app.services.trading_calendar import MARKET_TIMEZONE, TradingCalendar, load_trading_calendar
 from app.services.upstox_auto_auth import UpstoxAutoAuthError, perform_auto_login
 
 logger = structlog.get_logger("scheduler")
+_active_scheduler: AsyncIOScheduler | None = None
+
+
+def active_scheduler() -> AsyncIOScheduler | None:
+    """Return the running process-wide APScheduler instance, if started."""
+    return _active_scheduler
 
 # Redis key that surfaces the last auto-auth result to the status API
 AUTO_AUTH_STATUS_KEY = "upstox:auto_auth:last_result"
+
+
+async def _effective_calendar(settings: Settings, fallback: TradingCalendar) -> TradingCalendar:
+    """Resolve DB-stored calendar overrides on top of .env settings, falling back cleanly if DB is stubbed."""
+    try:
+        async with SessionLocal() as session:
+            return await load_trading_calendar(session, settings)
+    except Exception:  # noqa: BLE001
+        return fallback
 
 
 async def _persist_audit(event_type: str, metadata: dict) -> None:
@@ -46,14 +61,30 @@ async def _persist_audit(event_type: str, metadata: dict) -> None:
         logger.exception("scheduler.audit_write_failed")
 
 
+async def _active_account_label() -> str:
+    """Which Upstox account the alert is about: "Account 1" or "Account 2" (Settings > Connections)."""
+    from app.services import upstox_accounts
+
+    try:
+        return upstox_accounts.LABELS[await upstox_accounts.active_account()]
+    except Exception:  # noqa: BLE001 - an alert must still go out
+        logger.warning("scheduler.active_account_unreadable")
+        return "UNKNOWN (active account record unreadable)"
+
+
 async def send_auto_auth_telegram_alert(
     settings: Settings,
     trigger: str,
     success: bool,
     expires_at: str | datetime | None = None,
     error: str | None = None,
+    account_label: str | None = None,
 ) -> None:
-    """Send a rich Telegram alert with detailed status of Upstox session renewal."""
+    """Send a rich Telegram alert with detailed status of Upstox session renewal.
+
+    ``account_label`` names the account when it is not the active one (the swing
+    desk's own); None means the active account, as before.
+    """
     try:
         from zoneinfo import ZoneInfo
 
@@ -70,6 +101,7 @@ async def send_auto_auth_telegram_alert(
 
         mobile = settings.upstox_mobile_number
         masked_mobile = f"{mobile[:3]}****{mobile[-3:]}" if mobile and len(mobile) >= 6 else "N/A"
+        account_label = account_label or await _active_account_label()
 
         if success:
             exp_str = "Unknown"
@@ -86,7 +118,8 @@ async def send_auto_auth_telegram_alert(
                 f"⚙️ <b>Trigger:</b> {trigger}\n"
                 f"⏰ <b>Renewed At:</b> {now_ist} IST\n"
                 f"📅 <b>Token Expires:</b> {exp_str} IST\n"
-                f"📱 <b>Account:</b> {masked_mobile}\n"
+                f"🏦 <b>Upstox account:</b> {account_label}\n"
+                f"📱 <b>Mobile:</b> {masked_mobile}\n"
                 "🔐 <b>Auth:</b> TOTP + 2FA PIN (Automated)\n\n"
                 "🟢 <i>Market scanner feed is ready for the session.</i>"
             )
@@ -96,7 +129,8 @@ async def send_auto_auth_telegram_alert(
                 "❌ <b>Status:</b> Failed\n"
                 f"⚙️ <b>Trigger:</b> {trigger}\n"
                 f"⏰ <b>Attempted At:</b> {now_ist} IST\n"
-                f"📱 <b>Account:</b> {masked_mobile}\n"
+                f"🏦 <b>Upstox account:</b> {account_label}\n"
+                f"📱 <b>Mobile:</b> {masked_mobile}\n"
                 f"⚠️ <b>Error:</b> <code>{error or 'Unknown error'}</code>\n\n"
                 "👉 <i>Please renew access manually from the Settings panel.</i>"
             )
@@ -109,12 +143,18 @@ async def send_auto_auth_telegram_alert(
 
 
 async def run_upstox_auto_renewal(
-    settings: Settings, calendar: TradingCalendar, trigger: str = "Scheduled (08:30 AM IST)"
+    settings: Settings,
+    calendar: TradingCalendar,
+    trigger: str = "Scheduled (08:30 AM IST)",
+    account: str | None = None,
 ) -> dict | None:
     """Execute the morning token renewal if today is a trading day.
 
     Returns the renewal metadata dict on success, or None if skipped/failed.
     """
+    from app.services import upstox_accounts
+
+    label = upstox_accounts.LABELS.get(account) if account else None
     now_utc = datetime.now(UTC)
     market_status = calendar.status_at(now_utc)
 
@@ -129,7 +169,7 @@ async def run_upstox_auto_renewal(
     logger.info("scheduler.auto_renewal_starting", trigger=trigger, date=now_utc.date().isoformat())
 
     try:
-        result = await perform_auto_login(settings)
+        result = await perform_auto_login(settings, account)
         await _persist_audit(
             "scheduler.upstox_auto_auth_success",
             {
@@ -140,6 +180,7 @@ async def run_upstox_auto_renewal(
         )
         await send_auto_auth_telegram_alert(
             settings=settings,
+            account_label=label,
             trigger=trigger,
             success=True,
             expires_at=result["expires_at"],
@@ -151,6 +192,7 @@ async def run_upstox_auto_renewal(
         await _persist_audit("scheduler.upstox_auto_auth_failed", {"error": error_msg, "trigger": trigger})
         await send_auto_auth_telegram_alert(
             settings=settings,
+            account_label=label,
             trigger=trigger,
             success=False,
             error=error_msg,
@@ -162,6 +204,7 @@ async def run_upstox_auto_renewal(
         await _persist_audit("scheduler.upstox_auto_auth_error", {"error": error_msg, "trigger": trigger})
         await send_auto_auth_telegram_alert(
             settings=settings,
+            account_label=label,
             trigger=trigger,
             success=False,
             error=error_msg,
@@ -186,20 +229,124 @@ async def _publish_status_to_redis(settings: Settings, status_data: dict) -> Non
         logger.warning("scheduler.redis_status_publish_failed")
 
 
+def _make_fyers_refresh_job(settings: Settings, calendar: TradingCalendar):
+    """08:25 IST on trading days: renew the Fyers access token from the refresh token and the PIN.
+
+    Silent unless Fyers is set up with the morning refresh on (Settings >
+    Connections). Login only: no order path reads the Fyers token yet. Tells
+    Telegram how it went, and warns two days before the refresh token runs out,
+    when a manual login is due.
+    """
+
+    async def _job() -> None:
+        from app.services import fyers_auth
+        from app.services.credential_store import effective_settings
+
+        today = datetime.now(UTC).astimezone(MARKET_TIMEZONE).date()
+        effective_cal = await _effective_calendar(settings, calendar)
+        if effective_cal.session_for(today) is None:
+            return
+        effective = await effective_settings(settings)
+        if not effective.fyers_auto_refresh_is_configured:
+            logger.info("scheduler.fyers_refresh_not_configured")
+            return
+        try:
+            expires_at = await fyers_auth.refresh_access_token(effective)
+        except fyers_auth.FyersAuthError as exc:
+            await _persist_audit("scheduler.fyers_refresh_failed", {"error": str(exc)})
+            await _send_fyers_alert(settings, f"🚨 <b>FYERS TOKEN REFRESH FAILED</b>\n\n⚠️ {exc}")
+            return
+        await _persist_audit("scheduler.fyers_refreshed", {"expires_at": expires_at.isoformat()})
+        lines = [
+            "🔔 <b>FYERS TOKEN REFRESH</b>\n",
+            "✅ <b>Status:</b> Success",
+            f"📅 <b>Token Expires:</b> {expires_at.astimezone(MARKET_TIMEZONE):%d-%b-%Y %I:%M %p} IST",
+        ]
+        refresh_until = await fyers_auth.valid_until(fyers_auth.REFRESH_ROW)
+        if refresh_until and refresh_until - datetime.now(UTC) < timedelta(days=2):
+            lines.append(
+                f"⚠️ The refresh token runs out {refresh_until.astimezone(MARKET_TIMEZONE):%d-%b %I:%M %p} IST. "
+                "Log in to Fyers from Settings > Connections before then."
+            )
+        await _send_fyers_alert(settings, "\n".join(lines))
+
+    return _job
+
+
+async def _send_fyers_alert(settings: Settings, text: str) -> None:
+    try:
+        from app.services.telegram import TelegramNotificationService
+        from app.services.telegram_config import configured_settings
+
+        effective = await configured_settings(settings)
+        if effective.telegram_is_configured:
+            await TelegramNotificationService(effective).send_message(text, parse_mode="HTML")
+    except Exception as exc:  # noqa: BLE001 - an alert failure never fails the job
+        logger.warning("scheduler.fyers_alert_failed", error=str(exc))
+
+
 def _make_job_func(settings: Settings, calendar: TradingCalendar):
     """Return the coroutine that APScheduler will call on each trigger."""
 
     async def _job() -> None:
-        result = await run_upstox_auto_renewal(settings, calendar)
-        status_data = {
-            "last_run_at": datetime.now(UTC).isoformat(),
-            "success": result is not None,
-            "expires_at": result["expires_at"] if result else None,
-            "error": None if result else "See audit logs for details",
-        }
-        await _publish_status_to_redis(settings, status_data)
+        # Read at run time, so credentials entered in Settings > Connections
+        # apply from the next morning without a restart. Nothing saved there
+        # means the .env values, exactly as before.
+        from app.services.credential_store import effective_settings
+
+        effective = await effective_settings(settings)
+        effective_cal = await _effective_calendar(settings, calendar)
+        if not effective.upstox_auto_auth_is_configured:
+            logger.info("scheduler.auto_renewal_not_configured")
+        else:
+            result = await run_upstox_auto_renewal(effective, effective_cal)
+            status_data = {
+                "last_run_at": datetime.now(UTC).isoformat(),
+                "success": result is not None,
+                "expires_at": result["expires_at"] if result else None,
+                "error": None if result else "See audit logs for details",
+            }
+            await _publish_status_to_redis(settings, status_data)
+        # The swing desk's own account, when it trades on the one that is not
+        # active. After the active account, and separately: a failure here is
+        # that account's alone and never touches the intraday login above.
+        await _renew_swing_account(settings, effective_cal)
 
     return _job
+
+
+async def _renew_swing_account(settings: Settings, calendar: TradingCalendar) -> None:
+    """Log in the swing desk's own Upstox account, when it is not the active one. Never raises.
+
+    Runs after the active account's login and apart from it: whatever happens
+    here is this account's alone and cannot touch the intraday desk's login.
+    """
+    from app.services import upstox_accounts
+    from app.services.credential_store import account_settings
+    from app.services.live_execution_gateway import upstox_accounts_in_use
+
+    try:
+        if not calendar.status_at(datetime.now(UTC)).trading_day:
+            return
+        async with SessionLocal() as session:
+            accounts = await upstox_accounts_in_use(session)
+        for account in accounts[1:]:
+            label = upstox_accounts.LABELS[account]
+            trigger = f"Scheduled (08:30 AM IST), swing desk {label}"
+            named = await account_settings(settings, account)
+            if not named.upstox_auto_auth_is_configured:
+                logger.info("scheduler.auto_renewal_not_configured", account=account)
+                await send_auto_auth_telegram_alert(
+                    settings=named,
+                    trigger=trigger,
+                    success=False,
+                    error="Auto-login is not set up for this account (Settings > Connections).",
+                    account_label=label,
+                )
+                continue
+            await run_upstox_auto_renewal(named, calendar, trigger=trigger, account=account)
+    except Exception:  # noqa: BLE001 - the active account's login has already run
+        logger.exception("scheduler.swing_account_renewal_failed")
 
 
 def _make_broker_figures_job(settings: Settings):
@@ -318,6 +465,8 @@ def _make_submission_recovery_job(settings: Settings):
 
     async def _job() -> None:
         from app.db.session import SessionLocal
+        from app.services.desks import normalise_desk
+        from app.services.live_approval import expire_stale_approvals
         from app.services.live_execution_gateway import BrokerNotSelectedError, live_report_adapter
         from app.services.live_order_recovery import NEEDS_REVIEW, RESOLVED_PLACED, pending_resolution
         from app.services.live_order_recovery import resolve_submission as resolve
@@ -329,12 +478,18 @@ def _make_submission_recovery_job(settings: Settings):
         escalated: list[str] = []
         resolved: list[str] = []
         async with SessionLocal() as db:
+            expired = await expire_stale_approvals(db) if hasattr(db, "scalars") else 0
             rows = await pending_resolution(db, before=before)
             if not rows:
+                if expired:
+                    await db.commit()
+                    logger.info("scheduler.stale_approvals_expired", count=expired)
                 return
             for record in rows:
                 try:
-                    adapter = await live_report_adapter(settings, db, record.broker or None)
+                    adapter = await live_report_adapter(
+                        settings, db, record.broker or None, desk=normalise_desk(record.desk)
+                    )
                 except BrokerNotSelectedError as error:
                     logger.warning("scheduler.recovery_no_broker", error=str(error))
                     continue
@@ -455,12 +610,33 @@ def _make_settlement_catchup_job(settings: Settings):
     return _job
 
 
-async def send_session_open_alert(settings: Settings, result) -> None:
+def calendar_note(calendar: TradingCalendar, now: datetime | None = None) -> str | None:
+    """The calendar warning to add to the morning message, or None when there is none.
+
+    Only WARNING produces a note. CRITICAL needs none here: on those days the
+    open itself refuses at the calendar step, and that refusal is already the
+    message the operator receives.
+    """
+    from app.services.trading_calendar import CalendarCoverageState
+
+    today = (now or datetime.now(UTC)).astimezone(MARKET_TIMEZONE).date()
+    coverage = calendar.coverage(today)
+    if coverage.state == CalendarCoverageState.WARNING:
+        return coverage.detail
+    return None
+
+
+async def send_session_open_alert(settings: Settings, result, *, calendar_warning: str | None = None) -> None:
     """Tell the operator what the scheduled open did, especially when it did nothing.
 
     A refusal is the message that matters most: an unattended system that
     declined to arm looks exactly like one that armed fine, right up until the
     day ends with no trades and nobody knows why.
+
+    ``calendar_warning`` is appended when next year's NSE calendar is missing
+    and the year end is near. It is sent even when session-open alerts are
+    muted: it is the one notice that stands between the operator and a silent
+    stop on 1 January.
     """
     try:
         from app.services.telegram import TelegramNotificationService
@@ -479,7 +655,7 @@ async def send_session_open_alert(settings: Settings, result) -> None:
             from app.services.notification_settings import wants
 
             async with SessionLocal() as session:
-                if not await wants(session, "session_open_alerts"):
+                if not await wants(session, "session_open_alerts") and not calendar_warning:
                     return
             expiry = (
                 result.expires_at.astimezone(MARKET_TIMEZONE).strftime("%I:%M %p") if result.expires_at else "unknown"
@@ -501,6 +677,8 @@ async def send_session_open_alert(settings: Settings, result) -> None:
                 "<i>Nothing is armed and the scanner was not started. "
                 "No orders can be placed until this is resolved.</i>"
             )
+        if calendar_warning:
+            text += f"\n\n\U0001f4c5 <b>Calendar:</b> {calendar_warning}"
         await TelegramNotificationService(effective).send_message(text, parse_mode="HTML")
     except Exception as exc:
         logger.warning("scheduler.session_open_alert_failed", error=str(exc))
@@ -517,8 +695,9 @@ def _make_session_open_job(settings: Settings, calendar: TradingCalendar):
     async def _job() -> None:
         from app.services.live_session_open import open_live_session
 
+        effective_cal = await _effective_calendar(settings, calendar)
         try:
-            result = await open_live_session(settings, calendar)
+            result = await open_live_session(settings, effective_cal)
         except Exception as exc:
             logger.exception("scheduler.session_open_unexpected_error")
             await _persist_audit("scheduler.live_session_open_error", {"error": f"{type(exc).__name__}: {exc}"})
@@ -534,7 +713,12 @@ def _make_session_open_job(settings: Settings, calendar: TradingCalendar):
         # A runtime that is not live refuses on every weekday by design; alerting
         # on that would train the operator to ignore this channel.
         if result.step != "runtime":
-            await send_session_open_alert(settings, result)
+            try:
+                warning = calendar_note(effective_cal)
+            except Exception as exc:  # noqa: BLE001 - a note must never stop the morning alert
+                logger.warning("scheduler.calendar_note_failed", error=str(exc))
+                warning = None
+            await send_session_open_alert(settings, result, calendar_warning=warning)
 
     return _job
 
@@ -550,7 +734,7 @@ def _make_reconciliation_refresh_job(settings: Settings, calendar: TradingCalend
     async def _job() -> None:
         from app.services.live_session_open import refresh_reconciliation
 
-        result = await refresh_reconciliation(settings, calendar)
+        result = await refresh_reconciliation(settings, await _effective_calendar(settings, calendar))
         if not result.ran:
             logger.debug("scheduler.reconciliation_refresh_skipped", step=result.step, detail=result.detail)
             return
@@ -611,7 +795,7 @@ def _make_exit_sweep_job(settings: Settings, calendar: TradingCalendar):
     async def _job() -> None:
         from app.services.live_exit_manager import sweep_live_exits
 
-        result = await sweep_live_exits(settings, calendar)
+        result = await sweep_live_exits(settings, await _effective_calendar(settings, calendar))
         if not result.ran:
             logger.debug("scheduler.exit_sweep_skipped", step=result.step, detail=result.detail)
             return
@@ -681,16 +865,140 @@ async def _send_exit_alert(settings: Settings, result) -> None:
         ist = datetime.now(UTC).astimezone(MARKET_TIMEZONE).strftime("%d-%b-%Y %I:%M %p")
         lines = []
         for item in result.noteworthy:
-            icon = "\u2705" if item.acted else "\U0001f6a8"
+            # A stop re-placed behind a naked position "acted", but it is a
+            # warning, not good news: on 16 November thirteen of these went out
+            # under a green tick and "POSITION CLOSED" while every one of those
+            # stops was being rejected and nothing had been closed at all.
+            warning = item.step in {"unprotected", "stops_rejected_closing", "unprotected_closing"}
+            icon = "\U0001f6a8" if not item.acted else ("\u26a0\ufe0f" if warning else "\u2705")
             lines.append(f"{icon} <b>{item.symbol}</b> — {item.detail}")
         body = "\n".join(lines)
+        steps = {item.step for item in result.noteworthy}
         problems = [item for item in result.noteworthy if not item.acted]
-        heading = "\U0001f6a8 <b>EXIT NEEDS ATTENTION</b>" if problems else "\u2705 <b>POSITION CLOSED</b>"
+        if problems:
+            heading = "\U0001f6a8 <b>EXIT NEEDS ATTENTION</b>"
+        elif "stops_rejected_closing" in steps:
+            heading = "\U0001f6a8 <b>STOPS REJECTED \u2014 CLOSED AT MARKET</b>"
+        elif "unprotected" in steps:
+            heading = "\u26a0\ufe0f <b>NO WORKING STOP \u2014 STOP SENT AGAIN</b>"
+        elif steps <= {"trailed"}:
+            heading = "\u2705 <b>STOP MOVED</b>"
+        else:
+            heading = "\u2705 <b>POSITION CLOSED</b>"
         await TelegramNotificationService(effective).send_message(
             f"{heading}\n\n\U0001f550 {ist} IST\n{body}", parse_mode="HTML"
         )
     except Exception as exc:
         logger.warning("scheduler.exit_alert_failed", error=str(exc))
+
+
+def _make_results_calendar_job(settings: Settings):
+    """Read NSE's latest results filings into the results calendar (``results_calendar``).
+
+    Paper strategy input only: the calendar decides which shares the
+    results-day breakout may look at. A failed read changes nothing and is
+    logged; the strategy then stands aside for a day with no entry.
+    """
+
+    async def _job() -> None:
+        from app.services import results_calendar
+
+        now = datetime.now(MARKET_TIMEZONE)
+        await results_calendar.refresh_from_nse(SessionLocal, settings, now.date(), logger)
+
+    return _job
+
+
+def _make_demotion_job(settings: Settings, calendar: TradingCalendar):
+    """After the close: move a live strategy to paper if its live record fails the demotion rule."""
+
+    async def _job() -> None:
+        from app.db.session import SessionLocal
+        from app.services import demotion_rule
+
+        today = datetime.now(UTC).astimezone(MARKET_TIMEZONE).date()
+        effective_cal = await _effective_calendar(settings, calendar)
+        if effective_cal.session_for(today) is None:
+            return
+        try:
+            async with SessionLocal() as session:
+                results = await demotion_rule.run(session, today)
+        except Exception as exc:  # noqa: BLE001 - failing to demote leaves the other gates in force
+            logger.exception("scheduler.demotion_failed", error=str(exc))
+            return
+        logger.info("scheduler.demotion_checked", results=results)
+        await demotion_rule.announce(settings, results)
+
+    return _job
+
+
+def _make_portfolio_live_job(settings: Settings, calendar: TradingCalendar):
+    """The live portfolio desk: plan at 9:00, send after Approve from 9:30, cancel at 3:00 PM.
+
+    Every two minutes. Inert on a paper runtime and while the desk is off; each
+    run does only what is due (``app.services.portfolio_live.tick``).
+    """
+
+    async def _job() -> None:
+        from app.services.portfolio_live import tick
+
+        effective_cal = await _effective_calendar(settings, calendar)
+        try:
+            step = await tick(settings, effective_cal)
+        except Exception as exc:  # noqa: BLE001 - a failed run is retried in two minutes
+            logger.exception("scheduler.portfolio_live_failed", error=str(exc))
+            return
+        if step not in {"runtime", "closed", "disabled", "idle", "open"}:
+            logger.info("scheduler.portfolio_live", step=step)
+
+    return _job
+
+
+def _make_sip_reminder_job(settings: Settings, calendar: TradingCalendar):
+    """7:30 PM: tomorrow's SIP plan, and the Zerodha login it needs. Sends a message only."""
+
+    async def _job() -> None:
+        from app.services.portfolio_manual import remind
+
+        effective_cal = await _effective_calendar(settings, calendar)
+        try:
+            step = await remind(settings, effective_cal)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("scheduler.sip_reminder_failed", error=str(exc))
+            return
+        if step == "reminded":
+            logger.info("scheduler.sip_reminder", step=step)
+
+    return _job
+
+
+def _make_forward_desk_job():
+    """Queue the gap-up fade forward desk's evening run on the research VM (Research Lab › Forward tests)."""
+
+    async def _job() -> None:
+        from app.services import research_forward
+
+        async with SessionLocal() as session:
+            job = await research_forward.queue_gap_fade(session, None)
+            await session.commit()
+        logger.info("research.forward_queued", desk=research_forward.DESK, job_id=str(job.id) if job else None)
+
+    return _job
+
+
+def _make_dataset_resume_job():
+    """Queue again every dataset build the research window or its timeout stopped."""
+
+    async def _job() -> None:
+        from app.services import research_dataset_jobs
+
+        async with SessionLocal() as session:
+            resumed = await research_dataset_jobs.resume_stopped_builds(session)
+            await session.commit()
+        if resumed:
+            logger.info("research.dataset_builds_resumed", datasets=resumed)
+
+    return _job
 
 
 def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
@@ -701,18 +1009,52 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
     calendar = TradingCalendar.from_settings(settings)
     scheduler = AsyncIOScheduler(timezone="Asia/Kolkata")
 
-    if settings.upstox_auto_auth_is_configured:
-        # Primary job: 08:30 AM IST, Monday–Friday
-        scheduler.add_job(
-            _make_job_func(settings, calendar),
-            trigger=CronTrigger(day_of_week="mon-fri", hour=8, minute=30, timezone="Asia/Kolkata"),
-            id="upstox_morning_renewal",
-            name="Upstox Morning Token Renewal (08:30 IST)",
-            replace_existing=True,
-            misfire_grace_time=3600,  # allow up to 1 hour late if container was down
-        )
-    else:
-        logger.info("scheduler.auto_auth_disabled", reason="Not all UPSTOX_AUTO_AUTH fields are configured")
+    # Fyers morning token refresh, 08:25 IST: inert unless set up on the
+    # Connections screen with the morning refresh on.
+    scheduler.add_job(
+        _make_fyers_refresh_job(settings, calendar),
+        trigger=CronTrigger(day_of_week="mon-fri", hour=8, minute=25, timezone="Asia/Kolkata"),
+        id="fyers_morning_refresh",
+        name="Fyers token refresh (08:25 IST)",
+        replace_existing=True,
+        misfire_grace_time=900,
+        max_instances=1,
+    )
+
+    # Primary job: 08:30 AM IST, Monday–Friday. Always scheduled: whether the
+    # credentials are complete is decided when it runs, because they can now be
+    # entered from the Connections screen after the server has started.
+    scheduler.add_job(
+        _make_job_func(settings, calendar),
+        trigger=CronTrigger(day_of_week="mon-fri", hour=8, minute=30, timezone="Asia/Kolkata"),
+        id="upstox_morning_renewal",
+        name="Upstox Morning Token Renewal (08:30 IST)",
+        replace_existing=True,
+        misfire_grace_time=3600,  # allow up to 1 hour late if container was down
+    )
+
+    # The results calendar for the results-day breakout (paper): before the open,
+    # to catch filings made overnight and early in the morning, and in the
+    # evening for filings after the close. Weekend evenings too -- results are
+    # filed on Saturdays. A few requests to NSE each time; never in market hours.
+    scheduler.add_job(
+        _make_results_calendar_job(settings),
+        trigger=CronTrigger(day_of_week="mon-fri", hour="7-8", minute="0,20,40,52", timezone="Asia/Kolkata"),
+        id="results_calendar_morning",
+        name="Results calendar, morning NSE read (07:00-08:52 IST)",
+        replace_existing=True,
+        misfire_grace_time=600,
+        max_instances=1,
+    )
+    scheduler.add_job(
+        _make_results_calendar_job(settings),
+        trigger=CronTrigger(hour="18,21", minute=5, timezone="Asia/Kolkata"),
+        id="results_calendar_evening",
+        name="Results calendar, evening NSE read (18:05, 21:05 IST)",
+        replace_existing=True,
+        misfire_grace_time=3600,
+        max_instances=1,
+    )
 
     # After the close and after settlement has had time to happen. The job skips
     # itself on a day with no live orders, so it costs a paper deployment one
@@ -793,6 +1135,60 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         max_instances=1,
     )
 
+    # After the 15:00 flat and the last fills, before the evening jobs.
+    scheduler.add_job(
+        _make_demotion_job(settings, calendar),
+        trigger=CronTrigger(day_of_week="mon-fri", hour=15, minute=45, timezone="Asia/Kolkata"),
+        id="strategy_demotion",
+        name="Strategy demotion rule (15:45 IST)",
+        replace_existing=True,
+        misfire_grace_time=7200,
+        max_instances=1,
+    )
+
+    # The live portfolio desk. Inert unless the runtime is live and the desk is
+    # switched on; nothing is ever sent without the operator's Approve.
+    scheduler.add_job(
+        _make_portfolio_live_job(settings, calendar),
+        trigger=CronTrigger(day_of_week="mon-fri", hour="9-15", minute="*/2", timezone="Asia/Kolkata"),
+        id="portfolio_live",
+        name="Live portfolio desk (every 2 min, 09:00-15:59 IST)",
+        replace_existing=True,
+        misfire_grace_time=60,
+        max_instances=1,
+    )
+    # Research only: queue jobs for the research VM. Neither touches a broker.
+    scheduler.add_job(
+        _make_forward_desk_job(),
+        trigger=CronTrigger(day_of_week="mon-fri", hour=18, minute=30, timezone="Asia/Kolkata"),
+        id="research_forward_gap_fade",
+        name="Forward test: gap-up fade (18:30 IST weekdays)",
+        replace_existing=True,
+        misfire_grace_time=3600,
+        max_instances=1,
+    )
+    scheduler.add_job(
+        _make_dataset_resume_job(),
+        trigger=CronTrigger(hour=15, minute=45, timezone="Asia/Kolkata"),
+        id="research_dataset_resume",
+        name="Resume dataset builds the research window stopped (15:45 IST)",
+        replace_existing=True,
+        misfire_grace_time=3600,
+        max_instances=1,
+    )
+    # Manual mode's evening reminder before a plan day. Sends a message only.
+    scheduler.add_job(
+        _make_sip_reminder_job(settings, calendar),
+        trigger=CronTrigger(hour=19, minute=30, timezone="Asia/Kolkata"),
+        id="sip_plan_reminder",
+        name="SIP plan reminder (19:30 IST)",
+        replace_existing=True,
+        misfire_grace_time=1800,
+        max_instances=1,
+    )
+
+    global _active_scheduler
+    _active_scheduler = scheduler
     logger.info(
         "scheduler.configured",
         auto_auth_enabled=settings.upstox_auto_auth_is_configured,
@@ -807,6 +1203,9 @@ async def check_and_renew_on_startup(settings: Settings) -> None:
     Called during FastAPI lifespan startup so a server restart after 08:30
     still gets a fresh token.
     """
+    from app.services.credential_store import effective_settings
+
+    settings = await effective_settings(settings)
     if not settings.upstox_auto_auth_is_configured:
         return
 
@@ -821,7 +1220,7 @@ async def check_and_renew_on_startup(settings: Settings) -> None:
         pass  # token missing or expired → proceed with renewal
 
     logger.info("scheduler.startup_renewal_needed")
-    calendar = TradingCalendar.from_settings(settings)
+    calendar = await _effective_calendar(settings, TradingCalendar.from_settings(settings))
     result = await run_upstox_auto_renewal(settings, calendar, trigger="Server Startup")
     if result:
         await _publish_status_to_redis(

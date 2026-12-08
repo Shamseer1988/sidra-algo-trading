@@ -51,6 +51,19 @@ class Settings(BaseSettings):
     login_rate_limit_attempts: int = Field(default=10, ge=3, le=100)
     login_rate_limit_minutes: int = Field(default=15, ge=1, le=1440)
 
+    # Fyers API v3 (Settings > Connections). Login only for now: nothing places
+    # an order through Fyers until its order adapter exists and is approved.
+    fyers_app_id: str | None = None
+    fyers_secret_id: str | None = None
+    fyers_redirect_uri: str | None = None
+    fyers_client_id: str | None = None
+    fyers_pin: str | None = None
+    fyers_auto_refresh_enabled: bool = False
+    # Zerodha Kite Connect (Settings > Connections). Read-only: the monthly SIP
+    # desk reads holdings and the day's trades. No order path reads these.
+    zerodha_api_key: str | None = None
+    zerodha_api_secret: str | None = None
+    zerodha_redirect_uri: str | None = None
     firstock_api_key: str | None = None
     firstock_vendor_code: str | None = None
     firstock_user_id: str | None = None
@@ -85,6 +98,9 @@ class Settings(BaseSettings):
     upstox_pin: str | None = None
     upstox_totp_secret: str | None = None
     upstox_auto_auth_enabled: bool = False
+    # Read-only Upstox /v2/feed/portfolio-stream-feed event observer (Part 6.1).
+    # Off by default so unit tests and offline stacks never open external sockets.
+    upstox_portfolio_stream_enabled: bool = False
     # Exchange-approved algo name, sent as X-Algo-Name on every Upstox call.
     # Required only for a SEBI-registered algo — which is required only above ten
     # orders a second — so it is unset by default. Must match the name in Upstox
@@ -145,6 +161,25 @@ class Settings(BaseSettings):
         return bool(
             self.firstock_api_key and self.firstock_vendor_code and self.firstock_user_id and self.firstock_password
         )
+
+    @property
+    def fyers_oauth_is_configured(self) -> bool:
+        return bool(
+            self.fyers_app_id and self.fyers_secret_id and self.fyers_redirect_uri and self.upstox_token_encryption_key
+        )
+
+    @property
+    def zerodha_oauth_is_configured(self) -> bool:
+        return bool(
+            self.zerodha_api_key
+            and self.zerodha_api_secret
+            and self.zerodha_redirect_uri
+            and self.upstox_token_encryption_key
+        )
+
+    @property
+    def fyers_auto_refresh_is_configured(self) -> bool:
+        return bool(self.fyers_oauth_is_configured and self.fyers_auto_refresh_enabled and self.fyers_pin)
 
     @property
     def upstox_is_configured(self) -> bool:

@@ -1,9 +1,11 @@
 "use client";
 
-import { Activity, ChevronDown, ChevronRight, CircleUserRound, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleUserRound, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useState } from "react";
 
 import type { User } from "../api";
+import { BrandIcon, BrandWordmark } from "../brand";
+import { visibleSections, type DeskState } from "../../lib/desks";
 import { navigationSections, type WorkspaceId } from "../../lib/navigation";
 
 export function TerminalSidebar({
@@ -11,6 +13,7 @@ export function TerminalSidebar({
   collapsed,
   menuOpen,
   user,
+  desks,
   onSelect,
   onToggle,
   onSignOut,
@@ -19,6 +22,7 @@ export function TerminalSidebar({
   collapsed: boolean;
   menuOpen: boolean;
   user: User;
+  desks: DeskState;
   onSelect: (workspace: WorkspaceId) => void;
   onToggle: () => void;
   onSignOut: () => void;
@@ -27,15 +31,14 @@ export function TerminalSidebar({
   return (
     <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""} ${collapsed ? "sidebar-collapsed" : ""}`}>
       <div className={`flex items-center gap-3 px-5 py-5 ${collapsed ? "lg:justify-center lg:px-3" : ""}`}>
-        <span className="brand-mark"><Activity className="h-5 w-5" /></span>
+        <BrandIcon size={36} />
         <span className={`min-w-0 ${collapsed ? "lg:hidden" : ""}`}>
-          <span className="block text-sm font-bold tracking-[.14em] text-white">SIDRA ALGO</span>
-          <span className="mt-0.5 block text-[9px] font-semibold tracking-[.18em] text-slate-500">TRADING TERMINAL</span>
+          <BrandWordmark compact />
         </span>
       </div>
 
       <nav className="terminal-nav flex-1 overflow-y-auto px-3 pb-4">
-        {navigationSections.map((section) => {
+        {visibleSections(navigationSections, desks).map((section) => {
           // A collapsible section opens itself when the active screen is inside
           // it, so arriving there from the header or a cross-link never leaves
           // the menu contradicting the page.

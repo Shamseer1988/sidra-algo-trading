@@ -1,0 +1,391 @@
+[
+  {
+    "id": "alpha-campaign-19y-2026-12-08",
+    "title": "19-Year Survivorship-Free NSE Portfolio Alpha Discovery (2010-2026, After Fees & Tax)",
+    "decided_on": "2026-12-08",
+    "desk": "portfolio",
+    "question": "Which monthly NSE equity portfolio factor strategies deliver genuine survivorship-free, after-fee, after-tax alpha across 2010-2025 regimes and Rs 50k-5L retail capital, and pass an untouched 17-month sealed holdout?",
+    "data": "Parquet nse-bhavcopy-19y (7.99M rows, 4,449 ISINs, 4,682 sessions, 2008-2026) + NIFTY 50 daily; Selection 2010-01 to 2025-06 (15.5y, 186 rebalances); Sealed Holdout 2025-07 to 2026-11 (17m); Upstox delivery fees + 10 bps slippage + FIFO 20% STCG / 12.5% LTCG tax; unit-NAV accounting; CPCV(10,2,embargo=1); DSR(trials=7)",
+    "result": "CPCV PBO=0.2889 (0.0% negative OOS Sharpe across 45 splits). Three variants passed ALL selection gates and opened sealed holdout ONCE: (1) V3_SHARPE_MOM20 (P3_SHARPE_MOM_SECCAP20, max 4/sector): Selection 18.57% after-tax CAGR vs NIFTY 10.81% (+7.76%/yr, Sharpe 0.88, MaxDD -31.2%, DSR 0.976, 3/3 5y eras, 95% excess CI [+0.05%, +1.24%]/mo, 2x cost 17.39%); Sealed Holdout PASS +41.47% (27.75% CAGR) vs NIFTY +1.78%, MaxDD -13.1%, Rs 50k +27.92%. (2) V2_MOMLV20 (P2): Selection 16.81% CAGR, Sharpe 1.07, MaxDD -23.7%, DSR 0.995, Rs 50k 14.51%; Holdout PASS +7.66%, MaxDD -14.5%. (3) V4_COMPACT_MOMLV12 (P7, 12 stocks, max 2/sector): Selection 15.27% CAGR (Rs 50k 14.58%, 0.69% fee drag), Sharpe 1.02, MaxDD -23.7%, DSR 0.993; Holdout PASS +7.23%, MaxDD -11.8%. P1_MOM20 (DD 40.2%, Rs 50k -0.26% vs NIFTY), P4_DUAL (Rs 50k -2.75%), and P6 (DD 35.01% > 35%) failed selection; P5_SECTOR_ROTATION_15 was disqualified pre-holdout after auditing a static-2026 sector-map survivorship leak.",
+    "verdict": "PASS",
+    "holdout": "spent",
+    "lesson": "Volatility-adjusted 12-1m momentum with sector caps (V3_SHARPE_MOM20), Momentum + Low-Volatility (V2_MOMLV20), and Compact 12-stock Mom+Low-Vol (V4_COMPACT_MOMLV12) are statistically durable post-cost, post-tax strategies across 19 years and Rs 50k-5L retail capital. Deployed in PAPER mode (live locked OFF) to earn forward monthly execution proof.",
+    "docs": [
+      {"label": "Pre-registration & Amendment 1", "path": "docs/research/alpha-campaign-prereg-2026-12-08.md"},
+      {"label": "Empirical Results & Holdout", "path": "docs/research/alpha-campaign-results-2026-12-08.md"}
+    ]
+  },
+  {
+    "id": "intraday-wide-stop-1m-2026-12-08",
+    "title": "Wide-Stop (>=1.5%) 1m Intraday Setups at Hardened 8 bps Slippage (2022-2025)",
+    "decided_on": "2026-12-08",
+    "desk": "intraday",
+    "question": "Can wide-stop (>=1.5%) intraday setups on liquid NIFTY 200 equities overcome Indian intraday STT/brokerage plus realistic 8 bps per-side slippage?",
+    "data": "Parquet nifty200-1m-2022 (86.1M bars, 201 instruments) via DuckDB; Selection Apr 2022 - Jun 2025; hardened 8 bps per-side slippage + Upstox intraday charges; matched random-entry control; DSR(trials=3)",
+    "result": "All 3 candidates FAILED selection (sealed holdout Jul 2025 - Nov 2026 preserved untouched): I1_GAP_DOWN_VWAP_RECLAIM (291 tr, gross -0.0522R, net -0.1966R, CI [-0.285, -0.108], DSR 0.0); I2_OPEN_SURGE_FADE_SHORT (1,397 tr, gross +0.0612R, cost 0.1346R, net -0.0734R, CI [-0.125, -0.023], DSR 0.0002); I3_MIDDAY_HIGH_BREAKOUT (2,269 tr, gross +0.0655R, cost 0.1770R, net -0.1115R, CI [-0.143, -0.081], DSR 0.0).",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "Even with >=1.5% stop floors, Upstox intraday charges + realistic 8 bps slippage consume 0.135R-0.177R per trade, erasing modest gross intraday edges (+0.06R). Generic technical intraday setups remain retired; intraday paper is restricted exclusively to catalyst/structural setups (gap-fade-vwap-v1, results-orb-v1).",
+    "docs": [
+      {"label": "Pre-registration & Amendment 1", "path": "docs/research/alpha-campaign-prereg-2026-12-08.md"},
+      {"label": "Empirical Results", "path": "docs/research/alpha-campaign-results-2026-12-08.md"}
+    ]
+  },
+  {
+    "id": "rs-swing-2-10-2026-12-08",
+    "title": "RS Swing 2-10 on PIT NIFTY 200 (12 variants, CPCV/PBO, delivery costs)",
+    "decided_on": "2026-12-08",
+    "desk": "swing",
+    "question": "Do 2-10 trading-day pullbacks or breakout retests on PIT Top-200 RS leaders (close > SMA50 > SMA200) beat random entries and NSE delivery costs out of sample?",
+    "data": "Parquet nse-bhavcopy-daily (survivorship-free PIT Top-200, corporate-action adjusted), Selection Aug 2023 - Jun 2025, 12 variants, Rs 50k/2L/5L capital scaling, CPCV(8,2,embargo=1)",
+    "result": "Best variant (BREAKOUT_RETEST, 3 pos, 10d): 141 trades, gross +0.0763R, net +0.0144R (Rs 5L; t=0.168, block 95% CI [-0.1553, +0.1820], DSR 0.2017, 1.5x cost -0.0165R, 4 gap-through stops). CPCV PBO=0.3929 (64.3% OOS splits negative, Spearman IS/OOS=+0.0105). Trend-filtered random control +0.0018R (unfiltered +0.0255R). At Rs 50k, fixed delivery charges cause 0.361R cost drag (-0.3507R net).",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "Short 2-10d delivery swing alpha does not survive NSE delivery fees (especially at Rs 50k-2L where fixed brokerage+DP erase gross edge) and fails to beat random trend-filtered entries. Sealed holdout preserved.",
+    "docs": [
+      {"label": "Pre-registration", "path": "docs/research/phase6-studies-prereg-2026-12-08.md"},
+      {"label": "Empirical Results", "path": "docs/research/phase6-studies-results-2026-12-08.md"}
+    ]
+  },
+  {
+    "id": "event-driven-2026-12-08",
+    "title": "Event-Driven Trading: Earnings Gap, Results RS, Abnormal Vol, Corp Actions & Sector Rotation",
+    "decided_on": "2026-12-08",
+    "desk": "swing",
+    "question": "Do point-in-time NSE earnings reactions, abnormal-volume breakouts, corporate-action drifts, or 10-day sector leadership rotation survive delivery costs?",
+    "data": "NSE CF-FR quarterly results (12,197 filings, 2,040 symbols) + Parquet PIT Top-200/500 bhavcopy, Selection Aug 2023 - Jun 2025, Rs 5L capital, Bonferroni 5 trials",
+    "result": "B1 Earnings Gap 5d: 308 trades -0.0292R net (gross +0.0259R); B2 Results RS 5d: 467 trades -0.0457R (gross +0.0100R); B3 Abnormal Vol Breakout 7d: 354 trades -0.0983R; B4 Corp Action Drift 10d: 18 trades -0.1125R; B5 Sector Leadership Rotation 10d: 186 trades +0.1729R net (gross +0.2331R, PF 1.463, +0.1127R at 2x cost, positive across BULL/SIDEWAYS/BEAR) but failed block bootstrap CI [-0.0404, +0.3783] and DSR 0.5711 < 0.80.",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "Single-stock 5-7d event follow-through (B1-B4) is negative after NSE delivery costs. B5 Sector Leadership Rotation showed promising gross/net persistence across regimes but cross-sectional rebalance clustering widened block CI past zero; warrants a dedicated longer-horizon (2009-2025) pre-registered study. Sealed holdout preserved.",
+    "docs": [
+      {"label": "Pre-registration", "path": "docs/research/phase6-studies-prereg-2026-12-08.md"},
+      {"label": "Empirical Results", "path": "docs/research/phase6-studies-results-2026-12-08.md"}
+    ]
+  },
+  {
+    "id": "gap-fade-forward-review-2026-12-08",
+    "title": "Gap-Fade VWAP (gap-fade-vwap-v1) Phase 6 Forward Paper Audit",
+    "decided_on": "2026-12-08",
+    "desk": "intraday",
+    "question": "Is gap-fade-vwap-v1 ready for clean forward paper accumulation without re-optimising its spent sealed holdout?",
+    "data": "Evening public forward desk (/opt/sidra/research_data/forward/gap-fade) + real-time scanner paper strategy (gap-fade-vwap-paper) with Phase 4/5 risk & microstructure gates",
+    "result": "Evening forward desk: 1 session processed (2026-12-04), 0 closed trades vs 100-trade gate. Real-time scanner paper strategy activated post-market 2026-12-07 with 12% cost-to-risk cap, 20 bps spread gate, and 3.0x depth gate; first live-market paper session starts 2026-12-08. Sealed holdout (+0.0087R on 740 trades) untouched; gap_fade_forward.py untouched; live_orders=false.",
+    "verdict": "CONSISTENT",
+    "holdout": "spent",
+    "lesson": "Maintain strict discipline: collect 100+ forward paper trades with mean net R - 2 SE > 0 and verified live-vs-paper slippage parity before any live promotion discussion.",
+    "docs": [
+      {"label": "Pre-registration", "path": "docs/research/phase6-studies-prereg-2026-12-08.md"},
+      {"label": "Empirical Results", "path": "docs/research/phase6-studies-results-2026-12-08.md"}
+    ]
+  },
+  {
+    "id": "relative-value-pairs-2026-12-08",
+    "title": "Relative-Value Same-Sector Pairs, Sector-Neutral RS & Index Dispersion (2-Leg Costs + SLBM Borrow)",
+    "decided_on": "2026-12-08",
+    "desk": "portfolio",
+    "question": "Does theoretical spread convergence in NSE same-sector pairs, sector-neutral RS, or 5-day dispersion survive 2-leg execution costs and SLBM borrow?",
+    "data": "Parquet PIT Top-200 daily bhavcopy + sectors.py peer groups, Selection Aug 2023 - Jun 2025, 3 explicit cost tiers (Gross, Institutional SLBM 55 bps+borrow, Retail Cash+SLBM 100 bps+borrow)",
+    "result": "D1 Same-Sector Pairs (87 trades, 8.5d hold): gross +66.33 bps (t=2.347, block CI [+14.98, +125.57], DSR 0.929), collapsing to +9.64 bps institutional net (CI [-41.68, +68.91], DSR 0.304) and -37.05 bps retail net. D2 Sector-Neutral RS (801 trades): gross -1.21 bps, inst -58.19 bps, retail -105.18 bps. D3 Dispersion 5d (94 trades): gross -6.60 bps, inst -62.59 bps, retail -108.58 bps.",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "Same-sector pair mean-reversion is statistically real gross (+66.3 bps), but Indian NSE 2-leg execution costs, SLBM borrow scarcity/fees, and inability to hold retail cash overnight shorts wipe out executable profit. Sealed holdout preserved.",
+    "docs": [
+      {"label": "Pre-registration", "path": "docs/research/phase6-studies-prereg-2026-12-08.md"},
+      {"label": "Empirical Results", "path": "docs/research/phase6-studies-results-2026-12-08.md"}
+    ]
+  },
+  {
+    "id": "gap-fade-vwap-2026-12-07",
+    "title": "Cost-filtered Gap-Up Fade on VWAP Breakdown (V1_GAP_FADE_VWAP)",
+    "decided_on": "2026-12-07",
+    "desk": "intraday",
+    "question": "Does shorting high-RVOL gap-up stocks (+2.0% to +9.5%) on a 1-minute VWAP breakdown with a >=1.5% stop floor beat random shorting and costs out of sample?",
+    "data": "liquid-nse-1m-2023 (1,107 NSE EQ ISINs) + point-in-time Top-500 bhavcopy; Selection Jan 2023 - Jun 2025 (618 sessions); Holdout Jul 2025 - Nov 2026 (349 sessions); 14 bps costs",
+    "result": "Selection passed every gate: 1,315 trades, +0.0746R net (t=3.04, 99% CI [+0.011, +0.135], DSR 0.968, 3/3 years positive, +0.0167R at 2x costs). Sealed Holdout: 740 trades, +0.0087R net (t=0.27, gross +0.0663R, cost 0.0576R, -0.0200R at 1.5x costs), beating random shorting (-0.0178R) by +0.0265R.",
+    "verdict": "CONSISTENT",
+    "holdout": "spent",
+    "lesson": "The 1.5% stop floor cut cost_R from ~0.11R to 0.058R, but holdout gross edge halved from +0.1326R to +0.0663R. Implemented as gap-fade-vwap-v1 (paper only); live needs 100+ forward paper trades with mean - 2 SE > 0.",
+    "docs": [
+      {"label": "Pre-registration & Results", "path": "docs/research/gap-fade-vwap-2026-12-07.md"}
+    ]
+  },
+  {
+    "id": "cpr-breakout-2026-11-18",
+    "title": "CPR breakout (G Stock rules)",
+    "decided_on": "2026-11-18",
+    "desk": "intraday",
+    "question": "Does Shamseer's CPR breakout (2-day CPR relation, first-hour high break after 10:15 AM, 0.5% stop, 1:2) make money after charges?",
+    "data": "64 shares, 1-minute, 14 May - 18 Nov 2026, real Upstox charges",
+    "result": "No version profitable on the live 33 (about -Rs 42 to -Rs 87 a trade); sells worse than buys. Gross is near breakeven and charges are about 0.26R a trade, because a 0.5% stop needs a large position.",
+    "verdict": "FAIL",
+    "holdout": "none",
+    "lesson": "A tight percentage stop makes charges a large fraction of R. Kept on paper only (cpr-breakout-v1).",
+    "docs": []
+  },
+  {
+    "id": "watchlist-swap-2026-11-17",
+    "title": "RS Pullback on other watchlists (slow 10, movers 17, live 33)",
+    "decided_on": "2026-11-17",
+    "desk": "intraday",
+    "question": "Would swapping slow shares for fast movers make RS Pullback profitable?",
+    "data": "6 months of 1-minute data, 125 sessions, sweep in-sample / out-of-sample halves",
+    "result": "Live 33 about -Rs 42 a trade over about 2,389 trades; slow 10 about -Rs 51; movers 17 about -Rs 43. No universe was clearly better.",
+    "verdict": "FAIL",
+    "holdout": "none",
+    "lesson": "The watchlist is not the problem; RS Pullback at its settings showed no edge on any universe tested.",
+    "docs": []
+  },
+  {
+    "id": "other-intraday-6m-2026-11-18",
+    "title": "EMA Momentum, ORB Retest, VWAP Pullback over 6 months",
+    "decided_on": "2026-11-18",
+    "desk": "intraday",
+    "question": "Do the other built-in intraday strategies make money on the live 33?",
+    "data": "Live 33, 6 months, same sweep setup as the watchlist study",
+    "result": "EMA Momentum about -Rs 50 a trade (200 trades); ORB Retest about -Rs 50 (905); VWAP Pullback about -Rs 38 overall (in-sample -Rs 13,982, out-of-sample +Rs 3,529 on 118 trades). None proven.",
+    "verdict": "FAIL",
+    "holdout": "none",
+    "lesson": "VWAP Pullback and EMA Momentum are live today (live_orders on) without a passing test.",
+    "docs": []
+  },
+  {
+    "id": "selection-study-2026-11-20",
+    "title": "Which signal to take: time, gap, leading sector",
+    "decided_on": "2026-11-20",
+    "desk": "intraday",
+    "question": "Would waiting, spacing trades, or trading the leading sector beat taking the first three signals?",
+    "data": "33 shares, 125 sessions 22 May - 20 Nov 2026, split before / after 17 Sep",
+    "result": "Every strategy lost after charges in both halves. Later RS signals were worse (09:30 -Rs 32, 10:30 -Rs 90 a trade). Leading-sector trades -Rs 44, the same as the rest. No rule beat first-come on both halves.",
+    "verdict": "FAIL",
+    "holdout": "none",
+    "lesson": "Selection is not the problem; signal quality is.",
+    "docs": [{"label": "Script", "path": "apps/api/scripts/selection_study.py"}]
+  },
+  {
+    "id": "daytype-calibration-2026-11-30",
+    "title": "Day type at 10 AM as a forecast",
+    "decided_on": "2026-11-30",
+    "desk": "intraday",
+    "question": "Does the 10:00 AM day type (trend / range) forecast the rest of the day?",
+    "data": "861 sessions, Jan 2022 - Jun 2025; live replay since 1 Oct 2026",
+    "result": "Trend-up best +0.06 ATR (t 1.1); trend-down none; range days showed no reversion. Live replay with the day type: 22 trades, -0.03R.",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "Do not use the day type as an entry gate without a setup-level test.",
+    "docs": []
+  },
+  {
+    "id": "hypotheses-h1-h4-2026-11-29",
+    "title": "ORB stocks-in-play, intraday momentum, gap fade, relative reversal",
+    "decided_on": "2026-11-29",
+    "desk": "intraday",
+    "question": "Do four published intraday effects survive real costs on our shares?",
+    "data": "33 shares, Apr 2022 - Jun 2025 (802 sessions), 28 variants, walk-forward 120/40, live charges + 2 bps slippage",
+    "result": "Stitched out-of-sample: ORB -0.096R, momentum -0.067R, gap fade -0.059R, reversal -0.114R; DSR 0 for all. Repeated on NIFTY 200: gross +0.03 to +0.05R against costs of 0.05 to 0.12R.",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "Gross intraday edges are smaller than costs at our stop sizes. Do not re-test these families on these shares.",
+    "docs": []
+  },
+  {
+    "id": "nifty200-swing-2026-11-29",
+    "title": "Daily breakout, 52-week high, RSI(2) swing on NIFTY 200",
+    "decided_on": "2026-11-29",
+    "desk": "swing",
+    "question": "Do simple long-only swing signals beat random entries with the same exits?",
+    "data": "NIFTY 200 daily, 186 shares, to Jun 2025",
+    "result": "Breakout and 52-week high gross +0.3 to +0.6R, but random long entries with the same exits made +0.49R. RSI(2) gross about 0. Driven by 2023; 2024-25 negative.",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "Always compare with a random-entry control; a bull market makes any long rule look good.",
+    "docs": []
+  },
+  {
+    "id": "live-costs-2026-11-29",
+    "title": "Real costs from 81 live trades",
+    "decided_on": "2026-11-29",
+    "desk": "intraday",
+    "question": "Is the backtest cost model right?",
+    "data": "81 live trades, 7 Oct - 27 Nov 2026, Upstox charges and fills",
+    "result": "Charges Rs 22 a trade; entry slippage 0.7 bps, stop slippage 1.2 bps; about 14 bps round trip, the same as the model. Net per day indistinguishable from zero.",
+    "verdict": "FINDING",
+    "holdout": "none",
+    "lesson": "The cost model is accurate, so the backtest failures stand. Cost in R = 14 bps / stop distance; only a wider stop shrinks it.",
+    "docs": []
+  },
+  {
+    "id": "fo-vrp-2026-11-29",
+    "title": "NIFTY weekly condors and butterflies (volatility premium)",
+    "decided_on": "2026-11-29",
+    "desk": "fo",
+    "question": "Can a defined-risk weekly option structure capture the volatility risk premium at retail cost?",
+    "data": "Real NIFTY option closes from NSE bhavcopy, Feb 2019 - Jun 2025, 331 weekly expiries, 12 variants",
+    "result": "VIX above later realised vol on 84% of days, but every condor lost; best butterfly +Rs 63 a week with CI [-599, +719]; walk-forward t 0.06, max drawdown -Rs 58k.",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "The premium exists but weekly credits (6-25 points) do not cover about Rs 325 of costs a trade.",
+    "docs": []
+  },
+  {
+    "id": "factor-monthly-2026-11-29",
+    "title": "Monthly momentum / low-volatility portfolios (survivorship-free)",
+    "decided_on": "2026-11-29",
+    "desk": "portfolio",
+    "question": "Do monthly factor portfolios beat the equal-weight top 200?",
+    "data": "NSE bhavcopy 2008 - Jun 2025, 3,775 symbols including delisted, walk-forward 2015-2025",
+    "result": "Walk-forward net 17.2% a year against 11.8% (+0.41% a month), CI [-0.28, +1.01], t 1.07, DSR 0.38. Low-volatility roughly halved drawdown.",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "Possibly about +5% a year, but indistinguishable from luck over 10 years. Followed up by the portfolio desk study.",
+    "docs": []
+  },
+  {
+    "id": "overnight-tom-2026-12-01",
+    "title": "Overnight drift and turn of month on NIFTY",
+    "decided_on": "2026-12-01",
+    "desk": "portfolio",
+    "question": "Do calendar effects on NIFTY survive tradable costs?",
+    "data": "NIFTY daily 2011 - Jun 2025; NIFTYBEES with real delivery costs; holdout Jul 2025 - Nov 2026",
+    "result": "Turn of month on NIFTYBEES passed selection (+49 bps, t 2.73, 173 trades) but failed the holdout: 16 trades, -1.7 bps, 8 of 16 positive. Overnight passed only at futures cost.",
+    "verdict": "FAIL",
+    "holdout": "spent",
+    "lesson": "A selection pass is not a pass. The holdout is spent for this rule.",
+    "docs": [{"label": "Holdout pre-registration", "path": "docs/research/holdout-prereg-2026-12-01.md"}]
+  },
+  {
+    "id": "replay-fidelity-2026-12-01",
+    "title": "Does the backtest reproduce live signals?",
+    "decided_on": "2026-12-01",
+    "desk": "intraday",
+    "question": "Are backtest verdicts about the real system?",
+    "data": "Live RS Pullback signals 16 - 30 Nov 2026",
+    "result": "29 of 30 live signals reproduced; entry prices 0.034% apart.",
+    "verdict": "FINDING",
+    "holdout": "none",
+    "lesson": "The backtest engine measures what the live system does.",
+    "docs": []
+  },
+  {
+    "id": "setup-study-2026-12-01",
+    "title": "Gap + relative volume, ORB + relative volume, sector leader, RS Pullback",
+    "decided_on": "2026-12-01",
+    "desk": "intraday",
+    "question": "Does any of four setups beat a random baseline out of sample?",
+    "data": "33 shares, Apr 2022 - Jun 2025, 1-minute",
+    "result": "GAP_RVOL -0.136R (176 trades); ORB_RVOL -0.006R (beats random by +0.092R, but costs eat the gross +0.088R); SECTOR_LEADER -0.128R; RS_PULLBACK -0.124R.",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "ORB with relative volume has a real but sub-cost signal.",
+    "docs": [{"label": "Script", "path": "apps/api/scripts/setup_study.py"}]
+  },
+  {
+    "id": "edge-scan-2026-12-01",
+    "title": "NIFTY 200 edge scan: ORB, stocks-in-play ORB, afternoon trend, NR7, first-to-last half hour",
+    "decided_on": "2026-12-01",
+    "desk": "intraday",
+    "question": "Does any of five more intraday families work on NIFTY 200?",
+    "data": "5-minute NIFTY 200, Apr 2022 - Jun 2025, Bonferroni 99%",
+    "result": "ORB on 168 non-watchlist shares -0.041R; afternoon trend -0.081R; NR7 -0.090R; first-to-last half hour gross 0. Stocks-in-play ORB -0.87R is inconclusive (5-minute bars are too coarse for its stop).",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "Across 13 intraday families the signal beats random by 0.01-0.09R while costs are 0.09-0.11R.",
+    "docs": [{"label": "Pre-registration", "path": "docs/research/edge-scan-prereg-2026-12-01.md"}]
+  },
+  {
+    "id": "results-day-orb-2026-12-01",
+    "title": "Results-day ORB (E1)",
+    "decided_on": "2026-12-01",
+    "desk": "intraday",
+    "question": "Does an opening-range breakout work better on a share's results day?",
+    "data": "186 of NIFTY 200, 2,243 results days 2022 - Jun 2025; holdout Jul 2025 - Nov 2026",
+    "result": "Selection 897 trades +0.061R, failed only the CI check. Holdout 592 trades, net +0.008R [-0.056, +0.073]; lead over ordinary days +0.075R with CI above 0; -0.024R at 1.5x cost.",
+    "verdict": "CONSISTENT",
+    "holdout": "spent",
+    "lesson": "The catalyst is real, but net of costs it is about breakeven. Paper only.",
+    "docs": [
+      {"label": "Pre-registration", "path": "docs/research/results-day-prereg-2026-12-01.md"},
+      {"label": "Holdout pre-registration", "path": "docs/research/holdout-prereg-2026-12-01.md"}
+    ]
+  },
+  {
+    "id": "pro-system-phase3-2026-12-02",
+    "title": "Fresh system candidates C2-C6",
+    "decided_on": "2026-12-02",
+    "desk": "swing",
+    "question": "Do block-deal ORB, momentum breakout swing, post-results drift, RSI(2) pullback or NIFTY put spreads pass?",
+    "data": "NSE top 200/500 daily 2010-2025, NIFTY 200 5-minute 2022-25, NIFTY options 2019-25",
+    "result": "C2 block-deal ORB -0.126R; C3 breakout +0.32% a trade but worse than random; C4 post-results drift no better than random; C5 RSI(2) beats random by +0.44% (CI above 0) but costs are 0.77% a trade; C6 put spread -Rs 186 a lot.",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "C5 is a real signal smaller than retail delivery costs at a Rs 12,500 slot.",
+    "docs": [
+      {"label": "Pre-registration", "path": "docs/research/pro-system-prereg-2026-12-01.md"},
+      {"label": "Results", "path": "docs/research/pro-system-phase3-results-2026-12-02.md"}
+    ]
+  },
+  {
+    "id": "portfolio-desk-2026-12-02",
+    "title": "Monthly portfolio desk: V1 Momentum 20, V2 Momentum + Low-vol 20",
+    "decided_on": "2026-12-03",
+    "desk": "portfolio",
+    "question": "Does a monthly 20-share momentum portfolio beat a NIFTY SIP after costs and tax?",
+    "data": "Survivorship-free NSE 2009-25; validation 1 Jul 2025 - 26 Nov 2026",
+    "result": "Selection: V1 XIRR 18.6% and V2 16.2% against NIFTY 11.5% (PROMISING); V3, V4 FAIL. Validation: V1 +21.5% against NIFTY +1.3%; V2 +2.8% (consistent by the rule, but weak).",
+    "verdict": "CONSISTENT",
+    "holdout": "spent",
+    "lesson": "Seventeen months cannot prove an edge; the effect did not reverse. Runs on the portfolio desk (paper, and live with approval).",
+    "docs": [{"label": "Pre-registration and results", "path": "docs/research/portfolio-desk-prereg-2026-12-02.md"}]
+  },
+  {
+    "id": "trend-swing-2026-12-03",
+    "title": "Trend swing: 52-week high, RS leaders, volatility contraction",
+    "decided_on": "2026-12-03",
+    "desk": "swing",
+    "question": "Can an uncapped weeks-to-months trend strategy beat NIFTY with acceptable drawdown?",
+    "data": "NSE daily, Rs 10 lakh, no leverage, tax included, random-entry control",
+    "result": "T2 22.1% CAGR but -56% drawdown; T4 16.4%, -52%. With a breadth filter T2B 14.2% (-35.7%), T4B 11.6% (-43.5%). All FAIL.",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "Entry edge is real, but the drawdowns are not tradable; no more variants on the selection period.",
+    "docs": [
+      {"label": "Pre-registration", "path": "docs/research/trend-swing-prereg-2026-12-03.md"},
+      {"label": "Script", "path": "apps/api/scripts/trend_swing_study.py"}
+    ]
+  },
+  {
+    "id": "intraday-recovery-2026-12-04",
+    "title": "Buying Upstox's intraday recovery list",
+    "decided_on": "2026-12-04",
+    "desk": "intraday",
+    "question": "Do shares recovering from their intraday low keep going?",
+    "data": "Top-500 survivorship-free, 1,163 shares of 5-minute data, Apr 2022 - Jun 2025",
+    "result": "Check times 10:30 / 11:00 / 11:30: -0.115 / -0.109 / -0.080R; gross also negative; every year negative.",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "The 14th intraday continuation family to fail. Its band filter is affected by the candle-basis issue found in the gap-fade study.",
+    "docs": [
+      {"label": "Pre-registration", "path": "docs/research/intraday-recovery-prereg-2026-12-03.md"},
+      {"label": "Results", "path": "docs/research/intraday-recovery-results-2026-12-04.md"},
+      {"label": "Script", "path": "apps/api/scripts/recovery_study.py"}
+    ]
+  },
+  {
+    "id": "gap-fade-2026-12-04",
+    "title": "Trade Talks gap-up fade baskets",
+    "decided_on": "2026-12-04",
+    "desk": "intraday",
+    "question": "Do Trade Talks' gap-up fade rules (top 5 by relative volume, sell-stop till 12:15) make money?",
+    "data": "Top-500 5-minute, Apr 2022 - Jun 2025, 98.75% intervals",
+    "result": "Their basket +0.064R [-0.010, +0.134]; gross +0.170R, costs 0.106R; a control of any gap-up short made gross +0.148R, so the filter adds little. 2025 negative.",
+    "verdict": "FAIL",
+    "holdout": "sealed",
+    "lesson": "Best intraday result so far, but the effect is generic gap-up shorting and the CI touches zero. Forward paper since 4 Dec 2026: the same rule runs on the research VM each weekday at 6:30 PM (public data, no orders, ~/gapfwd). Decision fixed in advance: after 100 forward trades, a real-time build only if mean net R - 2 SE > 0, else close it. Note: its pre-registered price-band filter skips setups near a circuit that Trade Talks takes (PARAS, 4 Dec).",
+    "docs": [
+      {"label": "Pre-registration", "path": "docs/research/gap-fade-prereg-2026-12-04.md"},
+      {"label": "Results", "path": "docs/research/gap-fade-results-2026-12-04.md"},
+      {"label": "Script", "path": "apps/api/scripts/gap_fade_study.py"},
+      {"label": "Forward paper desk", "path": "apps/api/scripts/gap_fade_forward.py"}
+    ]
+  }
+]

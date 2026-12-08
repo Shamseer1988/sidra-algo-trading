@@ -14,7 +14,9 @@ from redis.asyncio import Redis
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.session import SessionLocal
+from app.services import watchlist_store
 from app.services.broker_controls import load_broker_controls
+from app.services.build_info import build_commit
 from app.services.candle_aggregation import (
     CandleAggregationService,
     MarketCalculationPersistenceService,
@@ -23,14 +25,16 @@ from app.services.data_quality import MarketDataQualityService
 from app.services.firstock.market_data import FirstockMarketDataService
 from app.services.indicator_settings import IndicatorSettings, overlay
 from app.services.indicator_settings import load as load_indicators
+from app.services.infra_telemetry import publish_host_snapshot
+from app.services.paper_execution import PaperOrderManager
 from app.services.scanner_orchestration import PaperScannerOrchestrator
-from app.services.trading_calendar import MARKET_TIMEZONE, TradingCalendar
+from app.services.trading_calendar import MARKET_TIMEZONE, TradingCalendar, load_trading_calendar
 from app.services.universe import ranking_is_on as universe_ranking_is_on
 from app.services.universe import refresh_time as universe_refresh_time
 from app.services.universe import refresh_universe
 from app.services.upstox_backfill import backfill_daily_history, backfill_today_candles
 from app.services.upstox_instruments import InstrumentRefreshError, refresh_is_due, refresh_upstox_instruments
-from app.services.upstox_market_data import UpstoxMarketDataService
+from app.services.upstox_market_data import UpstoxMarketDataService, feed_subscriptions
 from app.services.upstox_oauth import UpstoxOAuthError, load_access_token
 from app.services.worker_alerts import (
     ALERT_AFTER_FAILURES,
@@ -39,6 +43,9 @@ from app.services.worker_alerts import (
     alert_worker_recovered,
 )
 from app.services.worker_supervision import WORKER_STATE_KEY, RestartBackoff, completed_task_detail
+
+# Late enough that every 3 PM TIME exit has had its candles; before the close.
+PAPER_EOD_SQUARE_OFF = "15:25"
 
 # Consecutive failed iterations before the worker hands the process back to
 # the supervisor. At the loop's 30-second ceiling this is about ten minutes of
@@ -112,8 +119,18 @@ async def run() -> None:
     # corrupts the session instead of re-measuring it.
     indicators: IndicatorSettings | None = None
     indicators_session: date | None = None
+    # The watchlist and benchmark saved in Strategies > Subscriptions, layered
+    # over UPSTOX_SUBSCRIPTIONS. Resolved once a session like the indicator
+    # periods, and re-read until 9:00 AM IST so a change made before the open
+    # applies that morning. After 9:00 it waits for the next session: one
+    # day's scan is never two different lists.
+    active_watchlist: watchlist_store.SavedWatchlist | None = None
+    watchlist_session: date | None = None
+    last_watchlist_check = 0.0
     last_instrument_check = 0.0
     last_universe_refresh: object = None
+    # The day the end-of-day paper square-off last ran, so it runs once.
+    last_paper_square_off: object = None
     market_data_backoff = RestartBackoff()
     loop_backoff = RestartBackoff(maximum_seconds=30)
     # Whether the operator has been told the scanner stopped. Kept so the
@@ -130,6 +147,9 @@ async def run() -> None:
                 now = time.monotonic()
                 if now - last_heartbeat >= 30:
                     await redis.set("scanner:heartbeat", datetime.now(UTC).isoformat(), ex=90)
+                    await publish_host_snapshot(
+                        redis, "compute-scanner", "Proxmox VM 161 · Scanner", commit=build_commit()
+                    )
                     last_heartbeat = now
 
                 requested_state = await redis.get("scanner:control_state") or "STOPPED"
@@ -140,6 +160,10 @@ async def run() -> None:
                 if indicators is None or indicators_session != session_today:
                     async with SessionLocal() as db:
                         resolved = await load_indicators(db, base_settings)
+                        try:
+                            calendar = await load_trading_calendar(db, base_settings)
+                        except Exception:  # noqa: BLE001
+                            calendar = TradingCalendar.from_settings(base_settings)
                     if indicators is not None and resolved != indicators:
                         # Saved during the previous session and taking effect
                         # now. Logged rather than silent: an operator comparing
@@ -155,7 +179,26 @@ async def run() -> None:
                         active_broker = None
                     indicators = resolved
                     indicators_session = session_today
-                    settings = overlay(base_settings, indicators)
+
+                local_now = datetime.now(UTC).astimezone(MARKET_TIMEZONE)
+                pre_open = (local_now.hour, local_now.minute) < watchlist_store.PRE_OPEN_CUTOFF
+                if watchlist_session != session_today or (pre_open and now - last_watchlist_check >= 60):
+                    last_watchlist_check = now
+                    async with SessionLocal() as db:
+                        resolved_watchlist = await watchlist_store.load(db)
+                    if watchlist_session is not None and resolved_watchlist != active_watchlist:
+                        logger.info(
+                            "scanner.watchlist_changed",
+                            session=session_today.isoformat(),
+                            shares=len(resolved_watchlist.instruments) if resolved_watchlist else None,
+                            benchmark=resolved_watchlist.benchmark if resolved_watchlist else None,
+                        )
+                        # The feed is restarted on the new list (see the broker check below).
+                        aggregation = None
+                        active_broker = None
+                    active_watchlist = resolved_watchlist
+                    watchlist_session = session_today
+                settings = overlay(watchlist_store.apply(base_settings, active_watchlist), indicators)
 
                 if market_data_task and market_data_task.done():
                     detail = completed_task_detail(market_data_task)
@@ -237,13 +280,14 @@ async def run() -> None:
                         else settings.nifty_benchmark_token
                     )
                     data_quality = MarketDataQualityService(settings, redis, calendar)
-                    scanner = PaperScannerOrchestrator(settings, redis, benchmark)
+                    scanner = PaperScannerOrchestrator(settings, redis, benchmark, settings_cache_ttl_seconds=2.0)
                     persistence = MarketCalculationPersistenceService(
                         settings,
                         redis,
                         scanner.on_completed_candle,
                         benchmark,
                         data_quality=data_quality,
+                        calendar=calendar,
                     )
                     aggregation = CandleAggregationService(
                         settings.candle_timeframe_seconds,
@@ -251,6 +295,13 @@ async def run() -> None:
                         calendar=calendar,
                         data_quality=data_quality,
                     )
+
+                    # Warm up rolling indicator engine in 3 batched SQL queries before live ticks arrive.
+                    try:
+                        today_session = datetime.now(UTC).astimezone(MARKET_TIMEZONE).date()
+                        await persistence.warmup_session(today_session, feed_subscriptions(settings))
+                    except Exception as exc:
+                        logger.warning("scanner.rolling_warmup_failed", error=str(exc))
 
                     if selected_broker == "UPSTOX":
                         # Backfill today's intraday history so Opening Range & Indicators are ready immediately
@@ -363,6 +414,23 @@ async def run() -> None:
                             logger.info("scanner.universe_refreshed", **summary)
                         except Exception as exc:
                             logger.warning("scanner.universe_refresh_failed", error=str(exc))
+
+                # Paper positions the 3 PM square-off could not reach (no candle
+                # after 3 PM, or a TIME order only partly filled). Paper only:
+                # it closes simulated positions and touches nothing at a broker.
+                market_now = datetime.now(UTC)
+                local_market = market_now.astimezone(MARKET_TIMEZONE)
+                if (
+                    last_paper_square_off != local_market.date()
+                    and local_market.strftime("%H:%M") >= PAPER_EOD_SQUARE_OFF
+                    and calendar.status_at(market_now).trading_day
+                ):
+                    last_paper_square_off = local_market.date()
+                    try:
+                        swept = await PaperOrderManager().square_off_session(local_market.date())
+                        logger.info("scanner.paper_eod_square_off", positions=swept)
+                    except Exception as exc:
+                        logger.warning("scanner.paper_eod_square_off_failed", error=str(exc))
 
                 if now - last_heartbeat_log >= 30:
                     logger.info("scanner.worker_heartbeat", status=requested_state, provider=active_broker)

@@ -1,0 +1,5 @@
+# ~/.ssh/config entry on each VM (user sidra). Key: ~/.ssh/nas_relay (ed25519, no passphrase, used only by the relay units).
+Host nas-relay
+    HostName 192.168.150.50
+    User Shamseer_Admin
+    IdentityFile ~/.ssh/nas_relay

@@ -54,6 +54,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.db.models import ApplicationSetting, LiveOrderApproval, LiveOrderSubmission, PaperSignal
+from app.services import drawdown_breaker
+from app.services.desks import normalise_desk, product_for_desk
+from app.services.drawdown_breaker import scale_quantity
 from app.services.entry_pricing import DEFAULT_CAP_PERCENT, DEFAULT_CAP_R, plan_entry
 from app.services.live_approval import BLOCKED, request_live_approval
 from app.services.live_execution import submit_live_order
@@ -61,7 +64,7 @@ from app.services.live_execution_gateway import BrokerNotSelectedError, live_ord
 from app.services.live_orders import LiveOrderRequest
 from app.services.live_protection import protect_after_fill
 from app.services.live_readiness import inspect_live_readiness
-from app.services.live_shadow import product_for, transaction_type_for
+from app.services.live_shadow import transaction_type_for
 from app.services.price_ticks import TICK
 from app.services.trading_symbols import instrument_tick_size
 
@@ -92,6 +95,7 @@ ANNOUNCED_REFUSALS = frozenset(
         "signal",  # the signal itself will not convert to an order
         "broker_unavailable",  # a broker was chosen and did not answer
         "approval_undelivered",  # the ask itself never reached Telegram
+        "breaker",  # the drawdown breaker stopped live entries
         "error",  # a bug on this path
     }
 )
@@ -124,6 +128,7 @@ _REFUSAL_HEADINGS = {
     "signal": "\U0001f6ab <b>LIVE ENTRY SKIPPED</b>",
     "broker_unavailable": "\U0001f6ab <b>LIVE ENTRY SKIPPED</b>",
     "approval_undelivered": "\U0001f6ab <b>APPROVAL NOT DELIVERED</b>",
+    "breaker": "\U0001f6d1 <b>DRAWDOWN BREAKER: LIVE ENTRIES STOPPED</b>",
     "error": "\U0001f6a8 <b>LIVE ENTRY FAILED</b>",
 }
 
@@ -131,6 +136,7 @@ _REFUSAL_HINTS = {
     "gates": "Clear this on the Risk screen or every further signal today is skipped too.",
     "broker_unavailable": "Check the broker connection; further signals will be skipped until it answers.",
     "error": "This is a fault on the live path, not a trading decision. Check the API logs.",
+    "breaker": "Paper trading carries on. Live resumes after a reset on the Safety screen (or on Monday, for the weekly limit).",
 }
 
 
@@ -168,7 +174,9 @@ async def _already_handled(session: AsyncSession, signal_id: Any) -> bool:
     return submission is not None
 
 
-def _order_request(signal: PaperSignal, controls: Any, tick: Decimal) -> LiveOrderRequest:
+def _order_request(
+    signal: PaperSignal, controls: Any, tick: Decimal, risk_multiplier: Decimal = Decimal("1")
+) -> LiveOrderRequest:
     """The signal, in the canonical order vocabulary, priced and sized to the cap.
 
     The entry price is carried even for a MARKET order. The broker ignores it,
@@ -184,25 +192,37 @@ def _order_request(signal: PaperSignal, controls: Any, tick: Decimal) -> LiveOrd
     Under MARKET nothing is capped, because there is no price on a market order
     to cap. That is the setting that put ₹209 behind a ₹100 budget on 5 October,
     and the catalogue entry says so.
+
+    The product follows the signal's desk. For the intraday desk that is the
+    leverage switch, exactly as before; a swing entry is DELIVERY whatever the
+    switch says, so the switch can never turn an overnight position intraday.
     """
+    desk = normalise_desk(signal.desk)
     side = transaction_type_for(signal.side)
+    # The drawdown breaker's size cut (1 normally, 0.5 once 5% below the peak).
+    # Applied to the quantity and to the risk budget alike, so a LIMIT entry's
+    # cap is sized from the smaller budget, not trimmed after it.
+    quantity = scale_quantity(int(signal.quantity), risk_multiplier)
+    if quantity <= 0:
+        raise ValueError("At the drawdown breaker's reduced size this signal rounds to no shares.")
     if str(getattr(controls, "live_entry_order_type", "")).upper() != "LIMIT":
         return LiveOrderRequest(
             instrument_token=signal.instrument_token,
             side=side,
-            quantity=int(signal.quantity),
+            quantity=quantity,
             order_type=controls.live_entry_order_type,
-            product=product_for(bool(controls.intraday_leverage_enabled)),
+            product=product_for_desk(desk, intraday_leverage_enabled=bool(controls.intraday_leverage_enabled)),
             price=Decimal(str(signal.entry_price)),
             tick=tick,
+            desk=desk,
         )
 
     plan = plan_entry(
         side=side,
         entry_price=Decimal(str(signal.entry_price)),
         stop_price=Decimal(str(signal.stop_price)),
-        quantity=int(signal.quantity),
-        risk_budget=Decimal(str(signal.risk_amount)),
+        quantity=quantity,
+        risk_budget=Decimal(str(signal.risk_amount)) * risk_multiplier,
         cap_percent=Decimal(str(getattr(controls, "entry_slippage_cap_percent", DEFAULT_CAP_PERCENT))),
         cap_r=Decimal(str(getattr(controls, "entry_slippage_cap_r", DEFAULT_CAP_R))),
         tick=tick,
@@ -218,9 +238,10 @@ def _order_request(signal: PaperSignal, controls: Any, tick: Decimal) -> LiveOrd
         side=side,
         quantity=plan.quantity,
         order_type="LIMIT",
-        product=product_for(bool(controls.intraday_leverage_enabled)),
+        product=product_for_desk(desk, intraday_leverage_enabled=bool(controls.intraday_leverage_enabled)),
         price=plan.limit_price,
         tick=tick,
+        desk=desk,
     )
 
 
@@ -301,13 +322,22 @@ async def _announce_automatic(
                 f"\U0001f4ca {label}  {signal.side}  {signal.quantity}\n"
                 f"\U0001f4dd {decision.reason}"
             )
-        elif status in {"REJECTED", "FAILED", "UNKNOWN"}:
+        elif status in {"REJECTED", "FAILED"}:
             reason = getattr(submission, "failure_message", None) or status
             text = (
                 "\u26d4 <b>LIVE ORDER REJECTED</b>\n\n"
                 f"{_size_line(label, signal, submission)}"
                 f"\U0001f4dd {reason}\n\n"
                 "<i>Placed automatically; the broker refused it. No position was opened.</i>"
+            )
+        elif status == "UNKNOWN":
+            reason = getattr(submission, "failure_message", None) or "Broker reply uncertain"
+            text = (
+                "\u26a0\ufe0f <b>LIVE ORDER OUTCOME UNKNOWN</b>\n\n"
+                f"{_size_line(label, signal, submission)}"
+                f"\U0001f9fe Broker order: {numbers}\n"
+                f"\U0001f4dd {reason}\n\n"
+                "<i>Check the broker order book before assuming whether a position opened.</i>"
             )
         elif protection is not None and not protection.protected:
             # The loudest message this system sends. An open position with
@@ -491,9 +521,19 @@ async def _offer(
     # price on the wrong grid is refused outright: on 7 October a PAYTM entry at
     # ₹1,749.95 was rejected for it while an IRCTC entry at ₹449.75 filled, both
     # multiples of the ₹0.05 this system used to assume for everything.
+    # The drawdown breaker, before anything is priced: halted refuses, and 5%
+    # below the peak halves the size. The risk gate checks the halt again at
+    # submission; the size can only be set here.
+    try:
+        breaker = await drawdown_breaker.current_state(session, controls)
+    except Exception as exc:  # noqa: BLE001 - unknown is a refusal, never a full-size order
+        return BridgeOutcome(False, "breaker", f"The live drawdown record could not be read: {exc}")
+    if breaker.blocks_entries:
+        return BridgeOutcome(False, "breaker", breaker.detail)
+
     tick = await instrument_tick_size(session, signal.instrument_token) or TICK
     try:
-        request = _order_request(signal, controls, tick)
+        request = _order_request(signal, controls, tick, breaker.risk_multiplier)
     except ValueError as exc:
         return BridgeOutcome(False, "signal", str(exc))
 
@@ -566,7 +606,7 @@ async def _offer(
         # The live day's risk allocation is checked with this order included.
         # Without it the last order of the day is always affordable, because
         # nothing it is about to spend has been spent yet.
-        candidate_risk=Decimal(str(signal.risk_amount or 0)),
+        candidate_risk=Decimal(str(signal.risk_amount or 0)) * breaker.risk_multiplier,
     )
     logger.info(
         "live_entry_bridge.submitted signal_id=%s authorized=%s status=%s",

@@ -9,9 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
 from app.db.models import ScanUniverseEntry, User, UserRole
+from app.services import watchlist_store
 from app.services.indicator_settings import effective as effective_settings
 from app.services.trading_symbols import resolve_script_names
-from app.services.universe import ranking_is_on, refresh_universe
+from app.services.universe import configured_universe_size, ranking_is_on, refresh_universe
 
 router = APIRouter(prefix="/universe", tags=["Universe"])
 
@@ -92,7 +93,7 @@ async def universe_summary(
     return UniverseSummaryResponse(
         session_date=target.isoformat(),
         enabled=await ranking_is_on(settings),
-        universe_size=settings.universe_size,
+        universe_size=await configured_universe_size(settings),
         total_candidates=len(rows),
         eligible=sum(row.eligible for row in rows),
         selected=sum(row.selected for row in rows),
@@ -110,13 +111,14 @@ async def rebuild_universe(
     target = session_date or date.today()
     # The stored indicator periods, so a universe refresh and the scanner
     # that consumes it are measuring with the same ruler.
-    await refresh_universe(await effective_settings(session, settings), target)
+    watched = watchlist_store.apply(settings, await watchlist_store.load(session))
+    await refresh_universe(await effective_settings(session, watched), target)
     rows = await _entries(session, target)
     built_at = max((row.created_at for row in rows), default=None)
     return UniverseSummaryResponse(
         session_date=target.isoformat(),
         enabled=await ranking_is_on(settings),
-        universe_size=settings.universe_size,
+        universe_size=await configured_universe_size(settings),
         total_candidates=len(rows),
         eligible=sum(row.eligible for row in rows),
         selected=sum(row.selected for row in rows),

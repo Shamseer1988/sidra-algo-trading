@@ -53,7 +53,11 @@ EXECUTION_APPROVAL_MODES = frozenset({"DISABLED", "TELEGRAM_APPROVAL", "AUTOMATI
 # Which broker a live order would reach. NONE is the default and means no
 # broker is selected, which is a refusal rather than a fallback: a system that
 # picked one for you is a system that could pick the wrong one.
-LIVE_BROKERS = frozenset({"NONE", "UPSTOX", "FIRSTOCK"})
+LIVE_BROKERS = frozenset({"NONE", "UPSTOX", "FIRSTOCK", "FYERS"})
+# SAME: the portfolio desk follows live_broker.
+PORTFOLIO_BROKERS = LIVE_BROKERS | {"SAME"}
+# Mirrors upstox_accounts.SWING_ACCOUNT_CHOICES (kept literal: that module imports this one).
+SWING_UPSTOX_ACCOUNTS = frozenset({"SAME", "1", "2"})
 
 # How a live entry is priced. MARKET fills, and pays the spread plus whatever
 # moved while the approval was pending; LIMIT caps the price at the signal's
@@ -74,6 +78,10 @@ LIVE_ENTRY_ORDER_TYPES = frozenset({"MARKET", "LIMIT"})
 # 10,000 of cash. That is the ceiling Shamseer specified, and it is exposure,
 # never cash.
 DEFAULT_TRADING_CONTROLS = {
+    # Which desks may open new trades (app.services.desks). Intraday on and swing
+    # off is exactly what every deployment did before the desks existed.
+    "intraday_desk_enabled": True,
+    "swing_desk_enabled": False,
     "account_capital": 10000.0,
     "risk_per_trade_percent": 1.0,
     "maximum_daily_risk_percent": 4.0,
@@ -90,6 +98,9 @@ DEFAULT_TRADING_CONTROLS = {
     "minimum_ema_spread_percent": 0.05,
     "stop_atr_multiple": 1.1,
     "min_stop_distance_percent": 0.35,
+    "max_cost_to_risk_percent": 0.0,
+    "max_entry_spread_bps": 0.0,
+    "min_orderbook_depth_multiple": 0.0,
     "trade_start_time": "09:24",
     "trade_cutoff_time": "14:45",
     "session_square_off_time": "15:00",
@@ -97,6 +108,8 @@ DEFAULT_TRADING_CONTROLS = {
     "intraday_leverage_multiplier": 5.0,
     "execution_approval_mode": "DISABLED",
     "live_broker": "NONE",
+    "portfolio_live_broker": "SAME",
+    "swing_upstox_account": "SAME",
     "live_entry_order_type": "LIMIT",
     "entry_slippage_cap_percent": 0.25,
     "entry_slippage_cap_r": 0.10,
@@ -121,6 +134,14 @@ DEFAULT_TRADING_CONTROLS = {
 
 
 class TradingControls(BaseModel):
+    # Whether each desk may open new trades. Off stops new entries on that desk
+    # and nothing else: its open positions keep their stops, targets and
+    # square-off until they are flat, because a switch that abandoned a live
+    # position would be the most dangerous control on the page. Defaults are
+    # what every deployment did before the desks existed, so a deploy changes
+    # nothing; rows saved before these fields exist read as these defaults.
+    intraday_desk_enabled: bool = Field(default=True)
+    swing_desk_enabled: bool = Field(default=False)
     account_capital: float = Field(gt=0, le=100_000_000)
     risk_per_trade_percent: float = Field(gt=0, le=5)
     maximum_daily_risk_percent: float = Field(gt=0, le=10)
@@ -158,6 +179,13 @@ class TradingControls(BaseModel):
     # ATR, and percent distances is used as the stop.
     stop_atr_multiple: float = Field(default=1.1, ge=0, le=10)
     min_stop_distance_percent: float = Field(default=0.35, ge=0, le=5)
+    # Cost-aware minimum risk-to-cost gate: rejects paper entries whose estimated
+    # round-trip statutory charges + modeled slippage exceed this % of planned
+    # 1R risk. Zero disables the gate (default for backwards compatibility).
+    max_cost_to_risk_percent: float = Field(default=0.0, ge=0, le=50)
+    # Live order-book microstructure ceilings (Part 6.2). 0 disables either check.
+    max_entry_spread_bps: float = Field(default=0.0, ge=0, le=200)
+    min_orderbook_depth_multiple: float = Field(default=0.0, ge=0, le=50)
     trade_start_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     trade_cutoff_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     # The account's own deadline for being flat, and a ceiling over every
@@ -186,6 +214,13 @@ class TradingControls(BaseModel):
     # other is one where changing your mind about a broker silently changes
     # who has to approve.
     live_broker: str = Field(default="NONE")
+    # The portfolio (swing) desk's broker. SAME follows live_broker, which is
+    # what every deployment did before desks could be routed apart.
+    portfolio_live_broker: str = Field(default="SAME")
+    # Which Upstox account the swing desk trades on, when its broker is Upstox.
+    # SAME follows the active account (the intraday desk's), as before; "1" or
+    # "2" names one, so the two desks can trade on separate accounts.
+    swing_upstox_account: str = Field(default="SAME")
     # Read only when a live entry is actually built. Changing it never turns
     # live submission on or off; that is the approval mode and the gates.
     live_entry_order_type: str = Field(default="LIMIT")
@@ -268,6 +303,22 @@ class TradingControls(BaseModel):
         normalized = value.strip().upper()
         if normalized not in LIVE_BROKERS:
             raise ValueError(f"live_broker must be one of {sorted(LIVE_BROKERS)}")
+        return normalized
+
+    @field_validator("portfolio_live_broker")
+    @classmethod
+    def validate_portfolio_live_broker(cls, value: str) -> str:
+        normalized = value.strip().upper()
+        if normalized not in PORTFOLIO_BROKERS:
+            raise ValueError(f"portfolio_live_broker must be one of {sorted(PORTFOLIO_BROKERS)}")
+        return normalized
+
+    @field_validator("swing_upstox_account")
+    @classmethod
+    def validate_swing_upstox_account(cls, value: str) -> str:
+        normalized = str(value).strip().upper()
+        if normalized not in SWING_UPSTOX_ACCOUNTS:
+            raise ValueError(f"swing_upstox_account must be one of {sorted(SWING_UPSTOX_ACCOUNTS)}")
         return normalized
 
     @field_validator("live_entry_order_type")
@@ -436,6 +487,75 @@ async def update_trading_controls(
     return await _persist_controls(session, controls, user)
 
 
+def _as_saved(stored: dict) -> dict:
+    """The stored controls, with every field they predate filled in as its default.
+
+    A row saved before a control existed does not mention it, and the value in
+    force was that control's default. Comparing the bare row against a full new
+    payload reported every such control as changed on the next save -- two or
+    three "changes" for one edit, which is exactly what section D of the daily
+    review is there to flag. Filling the default in records what was true.
+    """
+    filled = dict(stored)
+    for name, field in TradingControls.model_fields.items():
+        if name not in filled and not field.is_required():
+            filled[name] = field.get_default(call_default_factory=True)
+    return filled
+
+
+def desk_routes(values: dict) -> tuple[str, str]:
+    """(intraday broker, portfolio broker) that these controls send orders to."""
+    live = str(values.get("live_broker") or "NONE").upper()
+    portfolio = str(values.get("portfolio_live_broker") or "SAME").upper()
+    return live, live if portfolio == "SAME" else portfolio
+
+
+async def broker_change_refusal(session, previous: dict, payload: dict, now=None) -> str | None:  # noqa: ANN001
+    """Why a change of where a desk's orders go must wait, or None.
+
+    A desk's exits and protective stops go to that desk's broker, so moving it
+    while a position is open, an order is unresolved or live submission is armed
+    would send the exit to an account that does not hold the position. The same
+    rule as switching Upstox accounts: closed 8:15 AM to 3:40 PM on a trading
+    day. Moving a desk to NONE is always allowed: it is the stop lever.
+    """
+    moved = [
+        after for before, after in zip(desk_routes(previous), desk_routes(payload), strict=True) if before != after
+    ]
+    # A new swing Upstox account moves the swing desk's orders just as a new
+    # broker does, unless the swing desk is not on Upstox at all.
+    account_before = str(previous.get("swing_upstox_account") or "SAME").upper()
+    account_after = str(payload.get("swing_upstox_account") or "SAME").upper()
+    if account_before != account_after:
+        moved.append(desk_routes(payload)[1])
+    if not moved or all(broker == "NONE" for broker in moved):
+        return None
+    from app.core.config import get_settings
+    from app.services.upstox_accounts import switch_refusal
+
+    reason = await switch_refusal(session, get_settings(), now)
+    return f"Broker routing cannot change now. {reason}" if reason else None
+
+
+async def shared_account_save_refusal(payload: dict) -> str | None:
+    """Why this save would put both desks on one named Upstox account, or None.
+
+    Only a change that names an account is judged: an unreadable active-account
+    record refuses such a save rather than let it through unchecked.
+    """
+    from app.services import upstox_accounts
+
+    choice = str(payload.get("swing_upstox_account") or "SAME").upper()
+    if choice == "SAME":
+        return None
+    try:
+        active = await upstox_accounts.active_account()
+    except upstox_accounts.UpstoxAccountError as exc:
+        return f"The swing Upstox account cannot be checked: {exc}"
+    intraday, swing = desk_routes(payload)
+    return upstox_accounts.shared_account_refusal(intraday, swing, choice, active)
+
+
 async def _persist_controls(session: DbSession, controls: TradingControls, user: User) -> TradingControls:
     """Save, version and audit one settings change. The one write path.
 
@@ -448,8 +568,14 @@ async def _persist_controls(session: DbSession, controls: TradingControls, user:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, contradiction)
 
     setting = await session.get(ApplicationSetting, TRADING_KEY)
-    previous = dict(setting.value) if setting else dict(DEFAULT_TRADING_CONTROLS)
+    previous = _as_saved(dict(setting.value)) if setting else dict(DEFAULT_TRADING_CONTROLS)
     payload = controls.model_dump()
+    refusal = await broker_change_refusal(session, previous, payload)
+    if refusal:
+        raise HTTPException(status.HTTP_409_CONFLICT, refusal)
+    shared = await shared_account_save_refusal(payload)
+    if shared:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, shared)
     summary = summarise(previous, payload)
 
     if setting is None:
@@ -780,13 +906,42 @@ async def update_strategies(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Unsupported strategy type: {', '.join(unsupported)}",
         )
+    previous = await _stored_strategies(session)
+    # Whether a strategy runs, and whether it sends real orders, is changed by
+    # one path only: PUT /strategies/{id}/mode, which asks before going live.
+    # This save keeps both as they were for every strategy that exists, so an
+    # edit to a score or an exit rule can never turn a strategy live as a side
+    # effect. A new strategy always starts switched off and on paper -- the
+    # screen's Add button used to copy the first strategy, live flag and all.
+    guarded: list[StrategyConfiguration] = []
+    for item in strategies:
+        old = previous.get(item.id)
+        if old is None:
+            guarded.append(item.model_copy(update={"enabled": False, "live_orders": False}))
+        else:
+            guarded.append(item.model_copy(update={"enabled": old.enabled, "live_orders": old.live_orders}))
+    return await _persist_strategies(session, guarded, previous, user, "settings.strategies_updated", {})
+
+
+async def _stored_strategies(session: DbSession) -> dict[str, StrategyConfiguration]:
     setting = await session.get(ApplicationSetting, STRATEGIES_KEY)
-    previous = {
+    return {
         item.id: item
         for item in [
             StrategyConfiguration.model_validate(value) for value in (setting.value if setting else DEFAULT_STRATEGIES)
         ]
     }
+
+
+async def _persist_strategies(
+    session: DbSession,
+    strategies: list[StrategyConfiguration],
+    previous: dict[str, StrategyConfiguration],
+    user: User,
+    event_type: str,
+    extra: dict,
+) -> list[StrategyConfiguration]:
+    """Version, save, revision and audit a strategy list. The one write path for strategies."""
     normalized: list[StrategyConfiguration] = []
     for item in strategies:
         old = previous.get(item.id)
@@ -799,6 +954,7 @@ async def update_strategies(
     # record of a strategy change was the version counter going up, which says
     # that something moved and never what.
     summary = summarise_strategies([item.model_dump() for item in previous.values()], value)
+    setting = await session.get(ApplicationSetting, STRATEGIES_KEY)
     if setting is None:
         session.add(ApplicationSetting(key=STRATEGIES_KEY, value=value, updated_by_user_id=user.id))
     else:
@@ -807,16 +963,102 @@ async def update_strategies(
     session.add(
         AuditLog(
             user_id=user.id,
-            event_type="settings.strategies_updated",
+            event_type=event_type,
             metadata_json={
                 "count": len(strategies),
                 "changed_keys": summary.changed_keys,
                 "risk_increased": summary.risk_increased,
+                **extra,
             },
         )
     )
     await session.commit()
     return normalized
+
+
+STRATEGY_MODES = ("OFF", "PAPER", "LIVE")
+
+
+class StrategyModeRequest(BaseModel):
+    mode: str
+    # Required, and true, to make a strategy live. The screen sets it only after
+    # its own confirmation step; a request without it is refused, so a stray
+    # call cannot start sending real orders.
+    confirm_live: bool = False
+    reason: str | None = Field(default=None, max_length=300)
+
+
+def strategy_mode(item: StrategyConfiguration) -> str:
+    """OFF, PAPER or LIVE, from the two stored flags."""
+    if not item.enabled:
+        return "OFF"
+    return "LIVE" if item.live_orders else "PAPER"
+
+
+@router.put("/strategies/{strategy_id}/mode", response_model=list[StrategyConfiguration])
+async def set_strategy_mode(
+    strategy_id: str,
+    request: StrategyModeRequest,
+    session: DbSession,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> list[StrategyConfiguration]:
+    """Switch one intraday strategy Off, to Paper, or Live -- and nothing else.
+
+    Off: evaluates nothing. Paper: signals and paper fills only; its fills are
+    kept out of the live daily ceilings. Live: real orders, through every live
+    gate as before. Going live needs ``confirm_live``. One strategy, one change,
+    recorded with the reason given.
+    """
+    from fastapi import HTTPException, status
+
+    mode = (request.mode or "").strip().upper()
+    if mode not in STRATEGY_MODES:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Mode must be one of {', '.join(STRATEGY_MODES)}.")
+    if mode == "LIVE" and not request.confirm_live:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Going live sends real orders with real money. Confirm to continue.",
+        )
+    previous = await _stored_strategies(session)
+    current = previous.get(strategy_id)
+    if current is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No strategy with that id.")
+    before = strategy_mode(current)
+    updated = current.model_copy(update={"enabled": mode != "OFF", "live_orders": mode == "LIVE"})
+    if mode == "LIVE" and before != "LIVE":
+        # Made live by hand: the demotion rule judges it from today.
+        from app.services import demotion_rule
+        from app.services.trade_counter import current_session_date
+
+        await demotion_rule.restart_count(session, current.strategy_type, current_session_date())
+    strategies = [updated if item.id == strategy_id else item for item in previous.values()]
+    return await _persist_strategies(
+        session,
+        strategies,
+        previous,
+        user,
+        "settings.strategy_mode_changed",
+        {"strategy_id": strategy_id, "from": before, "to": mode, "reason": request.reason},
+    )
+
+
+@router.get("/strategies/demotion")
+async def strategy_demotion_status(_: CurrentUser, session: DbSession) -> dict:
+    """The demotion rule's last verdict on each live strategy, and the rule itself."""
+    from app.services import demotion_rule as dr
+
+    value = await dr.state(session)
+    return {
+        "rule": {
+            "fuse_trades": dr.FUSE_TRADES,
+            "fuse_r": dr.FUSE_R,
+            "test_from": dr.TEST_FROM,
+            "expected_r": dr.EXPECTED_R,
+            "rule_start": dr.RULE_START.isoformat(),
+        },
+        "since": value.get("since", {}),
+        "last": value.get("last", {}),
+    }
 
 
 # The feed-quality block writes its own evaluation row so that a candle nobody

@@ -29,6 +29,7 @@ mean a change made for paper approvals could alter what reaches a broker.
 
 import logging
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -40,10 +41,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.db.models import LiveOrderApproval, LiveOrderSubmission, PaperSignal
 from app.services.broker_adapter import BrokerAdapter, BrokerOrderDescription
+from app.services.desks import normalise_desk
+from app.services.entry_gate import entry_gate
 from app.services.live_execution import submit_live_order
 from app.services.live_orders import LiveOrderRequest
 from app.services.live_protection import protect_after_fill
+from app.services.price_ticks import TICK
 from app.services.telegram import TelegramError, TelegramNotificationService
+from app.services.telegram_config import configured_settings
+from app.services.trade_counter import current_session_date
+from app.services.trading_symbols import instrument_tick_size
 
 logger = logging.getLogger(__name__)
 
@@ -173,7 +180,8 @@ async def request_live_approval(
     name = await display_symbol(session, approval.instrument_token, approval.trading_symbol)
 
     try:
-        await TelegramNotificationService(settings).send_message(
+        effective = await configured_settings(settings)
+        await TelegramNotificationService(effective).send_message(
             approval_message(approval, name), approval_keyboard(approval.reference_id), parse_mode="HTML"
         )
     except TelegramError as exc:
@@ -187,12 +195,16 @@ async def request_live_approval(
     return approval
 
 
-def _request_from(approval: LiveOrderApproval) -> LiveOrderRequest:
+def _request_from(approval: LiveOrderApproval, desk: str | None = None, tick: Decimal = TICK) -> LiveOrderRequest:
     """Rebuild the order from the approval, in the terms it was recorded in.
 
     Rebuilt rather than carried in memory because the operator's answer may
     arrive in a different process, minutes later. The row is the only thing both
     sides of that gap agree on.
+
+    The desk is not on the approval row; the caller reads it from the signal.
+    Without it an approved swing entry would be recorded as intraday, and the
+    intraday exits would then treat a delivery holding as theirs to close.
     """
     return LiveOrderRequest(
         instrument_token=approval.instrument_token,
@@ -201,7 +213,18 @@ def _request_from(approval: LiveOrderApproval) -> LiveOrderRequest:
         order_type=approval.price_type,
         product=approval.product,
         price=approval.price,
+        tick=tick,
+        desk=normalise_desk(desk),
     )
+
+
+@asynccontextmanager
+async def _maybe_entry_gate(redis: Redis):  # noqa: ANN202
+    if hasattr(redis, "set") and hasattr(redis, "eval"):
+        async with entry_gate(redis, current_session_date()) as gate:
+            yield gate
+    else:
+        yield type("_Gate", (), {"held": True, "block_reason": None})()
 
 
 async def decide_live_approval(
@@ -277,25 +300,38 @@ async def decide_live_approval(
     # the allocation check then bounds it by what is already spent, which is the
     # only honest reading when the order's own risk is unknown.
     candidate_risk: Decimal | None = None
+    desk: str | None = None
     if approval.paper_signal_id is not None:
-        candidate_risk = await session.scalar(
-            select(PaperSignal.risk_amount).where(PaperSignal.id == approval.paper_signal_id)
-        )
+        row = (
+            await session.execute(
+                select(PaperSignal.risk_amount, PaperSignal.desk).where(PaperSignal.id == approval.paper_signal_id)
+            )
+        ).first()
+        if row is not None:
+            candidate_risk, desk = row
         if candidate_risk is not None:
             candidate_risk = Decimal(str(candidate_risk))
 
-    decision, submission = await submit_live_order(
-        session,
-        settings,
-        adapter,
-        redis,
-        approval_mode=approval_mode,
-        request=_request_from(approval),
-        operator_approved=True,
-        paper_signal_id=approval.paper_signal_id,
-        approval_reference=approval.reference_id,
-        candidate_risk=candidate_risk,
-    )
+    tick = await instrument_tick_size(session, approval.instrument_token) or TICK
+    async with _maybe_entry_gate(redis) as gate:
+        if not gate.held:
+            approval.status = BLOCKED
+            approval.block_reason = (gate.block_reason or "Another entry is currently in flight.")[:500]
+            await session.commit()
+            return ApprovalDecisionResult(BLOCKED, approval.block_reason)
+
+        decision, submission = await submit_live_order(
+            session,
+            settings,
+            adapter,
+            redis,
+            approval_mode=approval_mode,
+            request=_request_from(approval, desk, tick),
+            operator_approved=True,
+            paper_signal_id=approval.paper_signal_id,
+            approval_reference=approval.reference_id,
+            candidate_risk=candidate_risk,
+        )
 
     approval = await session.scalar(select(LiveOrderApproval).where(LiveOrderApproval.reference_id == reference_id))
     if approval is None:  # pragma: no cover - the row was just written
@@ -310,6 +346,16 @@ async def decide_live_approval(
 
     approval.status = SUBMITTED
     await session.commit()
+    if submission is not None and submission.status in {"REJECTED", "FAILED"}:
+        reason = submission.failure_message or submission.status
+        return ApprovalDecisionResult(REJECTED, f"Broker refused ({submission.status}): {reason}", submission)
+    if submission is not None and submission.status == "UNKNOWN":
+        reason = submission.failure_message or "No confirmation from broker"
+        return ApprovalDecisionResult(
+            BLOCKED,
+            f"Submission outcome UNKNOWN — check order book before retrying: {reason}",
+            submission,
+        )
     detail = (
         f"Sent. Broker order {', '.join(submission.broker_order_numbers)}"
         if submission and submission.broker_order_numbers

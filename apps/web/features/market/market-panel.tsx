@@ -2,8 +2,6 @@
 
 import {
   CalendarDays,
-  ChevronLeft,
-  ChevronRight,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -11,7 +9,8 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
-import type { DataQuality, MarketRegime, MarketSession, Overview, ScannerStatus } from "../../components/api";
+import { Pager } from "../../components/paged";
+import type { DataQuality, DayType, MarketRegime, MarketSession, Overview, ScannerStatus } from "../../components/api";
 import { formatIstTimestamp, statusTone, titleCase } from "../../lib/formatting";
 import { resolveScriptName } from "../../lib/instruments";
 
@@ -21,6 +20,7 @@ export function MarketPanel({
   overview,
   scanner,
   regime,
+  dayType,
   onRefresh,
 }: {
   session: MarketSession | null;
@@ -28,6 +28,7 @@ export function MarketPanel({
   overview: Overview;
   scanner: ScannerStatus;
   regime?: MarketRegime | null;
+  dayType?: DayType | null;
   onRefresh: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -35,12 +36,35 @@ export function MarketPanel({
   const [page, setPage] = useState(1);
 
   const qualityGood = quality.filter((item) => item.allows_signals).length;
+  const qualitySummary = useMemo(() => {
+    let good = 0;
+    let degraded = 0;
+    let stale = 0;
+    let invalid = 0;
+    let noTrade = 0;
+    let missing = 0;
+    let synthetic = 0;
+    let staleMin = 0;
+    let invalidBars = 0;
+    for (const item of quality) {
+      if (item.state === "GOOD") good += 1;
+      else if (item.state === "DEGRADED") degraded += 1;
+      else if (item.state === "STALE") stale += 1;
+      else if (item.state === "INVALID") invalid += 1;
+      noTrade += item.no_trade_minutes ?? 0;
+      missing += item.missing_data_minutes ?? 0;
+      synthetic += item.synthetic_candles ?? 0;
+      staleMin += item.stale_feed_minutes ?? 0;
+      invalidBars += item.invalid_candles ?? 0;
+    }
+    return { good, degraded, stale, invalid, noTrade, missing, synthetic, staleMin, invalidBars };
+  }, [quality]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return quality;
     return quality.filter((item) => {
-      const script = resolveScriptName(item.instrument_token).toLowerCase();
+      const script = (item.script_name || resolveScriptName(item.instrument_token)).toLowerCase();
       const token = item.instrument_token.toLowerCase();
       const state = item.state.toLowerCase();
       const reason = item.reason.toLowerCase();
@@ -65,7 +89,7 @@ export function MarketPanel({
       <div className="page-toolbar">
         <div>
           <p className="eyebrow">Market intelligence</p>
-          <h2 className="page-title">Market state & instruments</h2>
+          <h2 className="page-title">Market and data feed</h2>
           <p className="page-copy">
             Session status and real-time market data feed quality for tracked instruments.
           </p>
@@ -76,6 +100,7 @@ export function MarketPanel({
         </button>
       </div>
 
+      <DayTypeCard dayType={dayType ?? null} />
       {regime?.available && <MarketRegimeCard regime={regime} />}
 
       <div className="grid gap-4 lg:grid-cols-[.85fr_1.15fr]">
@@ -143,6 +168,29 @@ export function MarketPanel({
         </article>
       </div>
 
+      {/* Aggregate Data Quality Summary Strip (Part 8 & Part 13) */}
+      <article className="panel p-4 sm:p-5" data-testid="data-quality-summary-strip">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="eyebrow">Data quality telemetry</p>
+            <h3 className="text-sm font-semibold">Aggregate Feed Integrity Across {quality.length} Shares</h3>
+          </div>
+          <div className="flex flex-wrap gap-2 text-xs">
+            <span className="status-pill status-good">GOOD {qualitySummary.good}</span>
+            <span className="status-pill status-watch">DEGRADED {qualitySummary.degraded}</span>
+            <span className="status-pill status-bad">STALE {qualitySummary.stale}</span>
+            <span className="status-pill status-bad">INVALID {qualitySummary.invalid}</span>
+          </div>
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-5">
+          <Metric label="No-trade min" value={qualitySummary.noTrade.toLocaleString("en-IN")} />
+          <Metric label="Synthetic bars" value={qualitySummary.synthetic.toLocaleString("en-IN")} />
+          <Metric label="Missing data min" value={qualitySummary.missing.toLocaleString("en-IN")} />
+          <Metric label="Stale feed min" value={qualitySummary.staleMin.toLocaleString("en-IN")} />
+          <Metric label="Invalid candles" value={qualitySummary.invalidBars.toLocaleString("en-IN")} />
+        </div>
+      </article>
+
       {/* Premium Theme-Adaptive Instrument Table */}
       <section className="panel overflow-hidden">
         {/* Table Header Controls */}
@@ -169,47 +217,27 @@ export function MarketPanel({
                 className="field-input w-full pl-9 pr-3 text-xs"
               />
             </div>
-
-            {/* Rows Per Page Dropdown */}
-            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <span>Show:</span>
-              <select
-                aria-label="Rows per page"
-                value={pageSize}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
-                  setPage(1);
-                }}
-                className="field-input w-20 py-1 text-xs"
-              >
-                <option value={10}>10</option>
-                <option value={25}>25</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-                <option value={150}>150</option>
-              </select>
-            </div>
           </div>
         </div>
 
         {/* Table with Vertical & Horizontal Scrolling and Sticky Header */}
         {filtered.length ? (
-          <div className="table-scroll max-h-[560px] overflow-auto">
+          <div className="table-scroll">
             <table className="terminal-table w-full text-left text-xs">
-              <thead className="sticky top-0 z-10">
+              <thead>
                 <tr>
-                  <th className="py-3.5 pl-5 pr-4">Script Name</th>
-                  <th className="py-3.5 px-4">Instrument Code</th>
-                  <th className="py-3.5 px-4">Quality State</th>
-                  <th className="py-3.5 px-4 text-right">1-Min Bars</th>
+                  <th className="py-3.5 pl-5 pr-4">Share</th>
+                  <th className="py-3.5 px-4">Code and note</th>
+                  <th className="py-3.5 px-4">Data</th>
+                  <th className="py-3.5 px-4 text-right">1-min candles</th>
                   <th className="py-3.5 px-4 text-right">Ticks</th>
-                  <th className="py-3.5 px-4 text-right">Avg Latency</th>
-                  <th className="py-3.5 pl-4 pr-5">Signal Gate</th>
+                  <th className="py-3.5 px-4 text-right">Delay</th>
+                  <th className="py-3.5 pl-4 pr-5">May signal?</th>
                 </tr>
               </thead>
               <tbody>
                 {paginated.map((item) => {
-                  const script = resolveScriptName(item.instrument_token);
+                  const script = (item.script_name || resolveScriptName(item.instrument_token));
                   return (
                     <tr key={item.instrument_token}>
                       {/* Script Name */}
@@ -285,46 +313,17 @@ export function MarketPanel({
           </div>
         )}
 
-        {/* Table Footer with Pagination Controls */}
-        {filtered.length > 0 && (
-          <div className="flex flex-col items-center justify-between gap-3 border-t border-slate-700/30 dark:border-slate-800/80 p-4 text-xs sm:flex-row">
-            <div>
-              Showing{" "}
-              <strong>
-                {(currentPage - 1) * pageSize + 1}
-              </strong>{" "}
-              to{" "}
-              <strong>
-                {Math.min(currentPage * pageSize, filtered.length)}
-              </strong>{" "}
-              of <strong>{filtered.length}</strong> instruments
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                disabled={currentPage <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="secondary-button py-1 px-2.5 text-xs disabled:opacity-40"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-                Previous
-              </button>
-
-              <span className="px-2 font-medium">
-                Page {currentPage} of {totalPages}
-              </span>
-
-              <button
-                disabled={currentPage >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="secondary-button py-1 px-2.5 text-xs disabled:opacity-40"
-              >
-                Next
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
+        <Pager
+          total={filtered.length}
+          page={currentPage}
+          size={pageSize}
+          onPage={setPage}
+          onSize={(size) => {
+            setPageSize(size);
+            setPage(1);
+          }}
+          label="shares"
+        />
       </section>
     </section>
   );
@@ -385,6 +384,84 @@ function MarketRegimeCard({ regime }: { regime: MarketRegime }) {
           value={breadth?.ratio != null ? `${(breadth.ratio * 100).toFixed(0)}% · ${breadth.state ?? ""}` : "—"}
         />
       </div>
+    </article>
+  );
+}
+
+const DAY_TYPE_LABELS: Record<string, string> = {
+  TREND_UP: "Trend up",
+  TREND_DOWN: "Trend down",
+  RANGE: "Range",
+  VOLATILE: "Volatile – stand aside",
+  UNDECIDED: "Undecided",
+};
+
+function DayTypeCard({ dayType }: { dayType: DayType | null }) {
+  if (!dayType?.available) {
+    return (
+      <article className="panel p-5 sm:p-6">
+        <p className="eyebrow">Today&apos;s market</p>
+        <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+          No day type yet. It is worked out from NIFTY 50 once the opening range completes (9:30 AM) and updates every minute.
+        </p>
+      </article>
+    );
+  }
+  const name = dayType.day_type ?? "UNDECIDED";
+  const tone =
+    name === "TREND_UP" ? "status-good" : name === "TREND_DOWN" || name === "VOLATILE" ? "status-bad" : "status-watch";
+  const metric = (key: string) => {
+    const value = dayType.metrics[key];
+    return typeof value === "number" ? value : null;
+  };
+  const efficiency = metric("efficiency");
+  const move = metric("move_percent");
+  const gap = metric("gap_percent");
+  const breadth = metric("breadth_ratio");
+  const orAtr = metric("opening_range_atr");
+  return (
+    <article className="panel p-5 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="eyebrow">Today&apos;s market · day type</p>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <span className={`status-pill ${tone}`}>{DAY_TYPE_LABELS[name] ?? name}</span>
+            <span className="text-sm text-slate-500 dark:text-slate-400">
+              {dayType.allowed_sides.length === 0
+                ? "No side suits this day"
+                : dayType.allowed_sides.length === 2
+                  ? "Both sides; range setups only"
+                  : `${titleCase(dayType.allowed_sides[0])} setups only`}
+            </span>
+          </div>
+        </div>
+        <span className="text-[11px] font-semibold uppercase tracking-[.14em] text-slate-500">
+          Advisory only · no trade reads this
+        </span>
+      </div>
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <Metric label="NIFTY gap" value={gap != null ? `${gap.toFixed(2)}%` : "—"} />
+        <Metric label="Move since open" value={move != null ? `${move.toFixed(2)}%` : "—"} />
+        <Metric label="Move efficiency" value={efficiency != null ? efficiency.toFixed(2) : "—"} />
+        <Metric label="Opening range / daily ATR" value={orAtr != null ? `${orAtr.toFixed(2)}x` : "—"} />
+        <Metric label="Breadth (above VWAP)" value={breadth != null ? `${(breadth * 100).toFixed(0)}%` : "—"} />
+      </div>
+      {dayType.reasons.length > 0 && (
+        <ul className="mt-4 list-disc space-y-1 pl-5 text-sm text-slate-600 dark:text-slate-300">
+          {dayType.reasons.map((reason) => (
+            <li key={reason}>{reason}</li>
+          ))}
+        </ul>
+      )}
+      {dayType.changes.length > 1 && (
+        <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+          Changed today:{" "}
+          {dayType.changes
+            .filter((change) => change.from)
+            .map((change) => `${formatIstTimestamp(change.at)} ${DAY_TYPE_LABELS[change.from ?? ""] ?? change.from} → ${DAY_TYPE_LABELS[change.to] ?? change.to}`)
+            .join(" · ")}
+        </p>
+      )}
     </article>
   );
 }

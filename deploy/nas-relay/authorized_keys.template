@@ -1,0 +1,7 @@
+# Lines in /var/services/homes/Shamseer_Admin/.ssh/authorized_keys on the NAS (public keys elided).
+# research VM relay key (restricted to its source address):
+restrict,from="192.168.150.60",command="/usr/bin/python3 /var/services/homes/Shamseer_Admin/sidra-tunnel/relay.py" ssh-ed25519 <RESEARCH_VM_nas_relay.pub>
+# compute VM relay key (RECOMMENDED: add restrict,from="192.168.150.61" -- today it has no from= restriction):
+command="/var/services/homes/Shamseer_Admin/sidra-tunnel/relay.py",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 <COMPUTE_VM_nas_relay.pub>
+# Z2 host backup-pull key (list/get dumps only):
+command="/var/services/homes/Shamseer_Admin/sidra-tunnel/backup-stream.sh",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 <Z2_nas_backup_pull.pub>

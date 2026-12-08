@@ -133,6 +133,87 @@ PROFILES: dict[str, StrategyProfile] = {
             "and this strategy would be looking to sell it."
         ),
     ),
+    "cpr-breakout-v1": StrategyProfile(
+        purpose=(
+            "Buys a break of the first hour's high when the Central Pivot Range points up and is narrow, and "
+            "sells a break of its low when it points down, following the G Stock Academy method. Paper only "
+            "until it has evidence."
+        ),
+        regime=(
+            "Wants a trending day: today's CPR narrow and above, below or inside yesterday's, with room left "
+            "before today's R2 or S2. A wide CPR is a range day and it stands aside."
+        ),
+        entry=(
+            "After 10:15 AM, a completed candle closes above the 9:15-10:15 AM high (which cleared yesterday's "
+            "high), or below its low (which broke yesterday's low) while under today's CPR. Stop 0.5%, target "
+            "1:2. No new trade after 2:45 PM."
+        ),
+        does_not=(
+            "It does not chase: a share already beyond the first-hour range all afternoon never arms. The "
+            "short side mirrors the notes' buy rules; the notes themselves give only buy rules."
+        ),
+    ),
+    "sip-momentum-v1": StrategyProfile(
+        purpose=(
+            "Trades the few shares the market is clearly busy with today -- far more volume than usual and a "
+            "real move from yesterday's close -- in the direction they are already going. Paper only until it "
+            "has forward evidence."
+        ),
+        regime=(
+            "Needs news or flow concentrated in a handful of names. On a quiet day nothing qualifies and it "
+            "stands aside; in the research its losing months were June and September 2026."
+        ),
+        entry=(
+            "Once a day, at 10:10 AM: the morning's volume is at least 2.5 times the usual for those minutes, "
+            "price is at least 1% from yesterday's close, and it is above VWAP for a buy or below it for a sell. "
+            "Stop half a daily ATR from entry, no target, squared off at 3 PM."
+        ),
+        does_not=(
+            "It does not look again after 10:10 AM, and it does not fade a move. The rank in each signal's reason "
+            "(volume times move) is recorded so the paper record can be cut to each day's best one or three."
+        ),
+    ),
+    "results-orb-v1": StrategyProfile(
+        purpose=(
+            "Trades the one catalyst the research found real: a share reporting quarterly results moves more on "
+            "the day. Backtest 2022-25: +0.061R over 897 trades; one-time holdout: +0.008R over 592, with a lead "
+            "of +0.075R over ordinary days. Consistent, roughly break-even after costs. Paper only."
+        ),
+        regime=(
+            "Only works in results seasons (mid-January, April-May, July-August, October-November). Between "
+            "seasons it has nothing to trade and stands aside."
+        ),
+        entry=(
+            "On a share whose results were published after yesterday's 3:30 PM and before today's 9:15 AM: the "
+            "first 5-minute close beyond the 9:15-9:30 range between 9:35 and 11:30 AM, in that direction. Stop "
+            "at the range's other side, at least 0.8% away; no trade if it would be more than 4%. Held to 3 PM."
+        ),
+        does_not=(
+            "It never trades a share without results that morning, and it stands aside for the whole day when "
+            "the results calendar could not be read. Results released during market hours are left out, as in "
+            "the backtest."
+        ),
+    ),
+    "gap-fade-vwap-v1": StrategyProfile(
+        purpose=(
+            "Captures morning gap-up exhaustion only once buyers fail below VWAP, using a 1.5% minimum stop "
+            "floor to keep retail charges small relative to R. Selection (2023-2025 H1, 1,315 trades): +0.0746R "
+            "net (t=3.04, DSR 0.968); Sealed Holdout (2025 H2-2026, 740 trades): +0.0087R net. Consistent, paper only."
+        ),
+        regime=(
+            "Works across high-liquidity NSE shares on active gap-up mornings (+2.0% to +9.5%, 15m RVOL >= 1.5). "
+            "In the sealed holdout gross edge narrowed from +0.1326R to +0.0663R, leaving it near breakeven after costs."
+        ),
+        entry=(
+            "Evaluates at 09:30 AM for +2.0% to +9.5% gap and 15m RVOL >= 1.5, then shorts on the first "
+            "1-minute candle closing below intraday VWAP between 09:30 and 11:00 AM. Stop at day high + 0.1% "
+            "(floored at 1.5%, skipped above 5.0%), target 1.5R, squared off at 3 PM."
+        ),
+        does_not=(
+            "It never buys gap-downs, never shorts without VWAP breakdown confirmation, and never sends live "
+            "orders without passing a 100-trade forward paper gate."
+        ),
+    ),
 }
 
 GENERIC_PROFILE = StrategyProfile(

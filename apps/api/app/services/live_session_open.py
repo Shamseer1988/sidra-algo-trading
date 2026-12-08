@@ -43,9 +43,9 @@ from app.db.models import AuditLog, ExecutionReconciliation, User, UserRole
 from app.db.session import SessionLocal
 from app.services.auth import hash_password
 from app.services.live_activation import LiveActivationError, activate_live_trading, current_activation
-from app.services.live_execution_gateway import BrokerNotSelectedError, live_report_adapter
+from app.services.live_execution_gateway import BrokerNotSelectedError, live_report_adapters
 from app.services.live_readiness import inspect_live_readiness
-from app.services.live_reconciliation import persist_live_reconciliation, reconcile_live_execution
+from app.services.live_reconciliation import persist_live_reconciliation, reconcile_brokers
 from app.services.safety import SCANNER_CONTROL_KEY
 from app.services.trading_calendar import MARKET_TIMEZONE, TradingCalendar
 
@@ -178,13 +178,13 @@ async def _refresh(settings: Settings, calendar: TradingCalendar) -> RefreshOutc
         was_safe = bool(previous.safe_to_trade) if previous is not None else False
 
         try:
-            adapter = await live_report_adapter(settings, session)
+            adapters = await live_report_adapters(settings, session)
         except BrokerNotSelectedError as exc:
             return RefreshOutcome(False, False, "broker", f"No live broker selected: {exc}")
         except Exception as exc:
             return RefreshOutcome(False, False, "broker", f"Broker unreachable: {type(exc).__name__}: {exc}")
 
-        report = await reconcile_live_execution(session, adapter)
+        report = await reconcile_brokers(session, adapters)
         record = await persist_live_reconciliation(session, report)
         await session.commit()
 
@@ -241,14 +241,14 @@ async def open_live_session(settings: Settings, calendar: TradingCalendar, *, dr
         # an exception to route around: being unable to check is itself a
         # reason not to trade.
         try:
-            adapter = await live_report_adapter(settings, session)
+            adapters = await live_report_adapters(settings, session)
         except BrokerNotSelectedError as exc:
             return OpenResult(False, "broker", f"No live broker selected: {exc}")
         except Exception as exc:
             return OpenResult(False, "broker", f"Broker login failed: {type(exc).__name__}: {exc}")
 
         try:
-            report = await reconcile_live_execution(session, adapter)
+            report = await reconcile_brokers(session, adapters)
             record = await persist_live_reconciliation(session, report)
             session.add(
                 AuditLog(

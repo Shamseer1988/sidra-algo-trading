@@ -193,7 +193,8 @@ async def engage_emergency_stop(
 ) -> SafetyStatus:
     redis = await _redis(settings)
     try:
-        await emergency_stop(redis, payload.reason, "web")
+        await emergency_stop(redis, payload.reason, "web", session=session)
+        await session.commit()
     finally:
         await redis.aclose()
     await _audit(user, "safety.emergency_stop_engaged", {"reason": payload.reason})
@@ -228,3 +229,65 @@ async def rejected_live_enable(
             "Arm it through POST /api/v1/live-shadow/activation, which requires every readiness gate to pass."
         ),
     )
+
+
+class DrawdownBreakerResponse(BaseModel):
+    """The intraday desk's drawdown breaker, as the Safety screen shows it."""
+
+    level: str
+    blocks_entries: bool
+    risk_multiplier: str
+    detail: str
+    capital: str
+    baseline_date: str
+    cumulative_net: str
+    peak_net: str
+    drawdown_rs: str
+    week_net: str
+    reduce_at_rs: str
+    halt_at_rs: str
+    week_halt_at_rs: str
+    last_reset_reason: str | None = None
+    last_reset_at: str | None = None
+
+
+class DrawdownBreakerReset(BaseModel):
+    reason: str = Field(min_length=10, max_length=250)
+
+
+async def _breaker_response(session: DbSession) -> DrawdownBreakerResponse:
+    from app.services import drawdown_breaker
+    from app.services.live_risk import live_controls
+
+    controls = await live_controls(session)
+    if controls is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Trading controls unreadable.")
+    state = await drawdown_breaker.current_state(session, controls)
+    stored = await drawdown_breaker.baseline(session)
+    return DrawdownBreakerResponse(
+        **state.snapshot(),
+        blocks_entries=state.blocks_entries,
+        last_reset_reason=stored.get("reason"),
+        last_reset_at=stored.get("reset_at"),
+    )
+
+
+@router.get("/drawdown-breaker", response_model=DrawdownBreakerResponse)
+async def drawdown_breaker_status(session: DbSession, _: CurrentUser) -> DrawdownBreakerResponse:
+    return await _breaker_response(session)
+
+
+@router.post("/drawdown-breaker/reset", response_model=DrawdownBreakerResponse)
+async def drawdown_breaker_reset(
+    body: DrawdownBreakerReset, session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> DrawdownBreakerResponse:
+    """Count the drawdown from today again. Administrators only, with a reason, audited.
+
+    This is how live trading resumes after the 10% halt, and how the limits
+    start fresh when the desk's capital is changed.
+    """
+    from app.services import drawdown_breaker
+    from app.services.trade_counter import current_session_date
+
+    await drawdown_breaker.reset(session, user_id=user.id, reason=body.reason, today=current_session_date())
+    return await _breaker_response(session)
