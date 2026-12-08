@@ -55,11 +55,8 @@ from app.core.config import Settings
 from app.db.models import ApplicationSetting, ExecutionReconciliation, LiveOrderSubmission
 from app.services import daily_limits
 from app.services.broker_adapter import BrokerAdapter, BrokerOrder, BrokerOrderDescription
-from app.services.charges import intraday_charges
-from app.services.cost_gate import evaluate_cost_gate
 from app.services.desks import INTRADAY_DESK, SWING_DESK, desk_enabled, normalise_desk
 from app.services.live_readiness import inspect_live_readiness
-from app.services.orderbook_liquidity import evaluate_liquidity, load_orderbook
 from app.services.trade_counter import (
     LIVE_COMMITTED_STATUSES,
     current_session_date,
@@ -386,6 +383,10 @@ async def _cost_and_liquidity_checks(
     min_depth_multiple = float(getattr(controls, "min_orderbook_depth_multiple", 0.0) or 0.0)
     if max_cost_pct <= 0 and max_spread_bps <= 0 and min_depth_multiple <= 0:
         return []
+
+    from app.services.charges import intraday_charges
+    from app.services.cost_gate import evaluate_cost_gate
+    from app.services.orderbook_liquidity import evaluate_liquidity, load_orderbook
 
     checks: list[LiveRiskCheck] = []
     try:

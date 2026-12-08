@@ -544,7 +544,7 @@ async def test_h3_cost_and_liquidity_gates_refuse_when_configured(monkeypatch: p
     )
     session = AsyncMock()
     session.get = AsyncMock(return_value=None)
-    monkeypatch.setattr(live_risk, "load_orderbook", AsyncMock(return_value=None))
+    monkeypatch.setattr("app.services.orderbook_liquidity.load_orderbook", AsyncMock(return_value=None))
 
     order = BrokerOrder(
         instrument_token="NSE_EQ|INFY",
