@@ -1,0 +1,50 @@
+# VERBATIM COPY of the file running on the VM, taken read-only on 9 Dec 2026.
+# Keep this copy in step with the VM: copy it to the VM, never edit the VM by hand only.
+# Install: see docs/infrastructure/COMPUTE_VM_SETUP.md / RESEARCH_VM_SETUP.md.
+# Research worker on the Z2 VM (cut over from the NAS, 28 Nov 2026; Phase 6 Parquet/DuckDB lake added 8 Dec 2026).
+# Reaches NAS Postgres/Redis through the nas-relay-5433/6379 socat services on 127.0.0.1.
+name: sidra-research
+services:
+  research-worker:
+    build:
+      context: ./src
+      dockerfile: infra/docker/research.Dockerfile
+      args:
+        SIDRA_BUILD_COMMIT: 95167a0a69f29168e9f8567903d246326c6f65bc
+    image: sidra-research-worker:95167a0
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    command: ["python", "-m", "app.research_worker"]
+    network_mode: host
+    env_file: research.env
+    environment:
+      UPSTOX_ACCESS_TOKEN: ""
+      UPSTOX_API_KEY: ""
+      UPSTOX_API_SECRET: ""
+      UPSTOX_PIN: ""
+      UPSTOX_TOTP_SECRET: ""
+      UPSTOX_MOBILE_NUMBER: ""
+      UPSTOX_TOKEN_ENCRYPTION_KEY: ""
+      FIRSTOCK_API_KEY: ""
+      FIRSTOCK_PASSWORD: ""
+      FIRSTOCK_TOTP_SECRET: ""
+      FIRSTOCK_USER_ID: ""
+      FIRSTOCK_VENDOR_CODE: ""
+      TELEGRAM_BOT_TOKEN: ""
+      TELEGRAM_CONFIG_ENCRYPTION_KEY: ""
+      RESEARCH_DATA_DIR: /app/research_data
+      RESEARCH_PARQUET_DIR: /app/parquet_lake
+      RESEARCH_REPLAY_WORKERS: "6"
+    volumes:
+      - ./logs:/app/logs
+      - ./research_data:/app/research_data
+      - /mnt/hdd-research/parquet:/app/parquet_lake
+      - /home/sidra/sidra-study/results:/app/research_events/results:ro
+      - /home/sidra/sidra-study/EQUITY_L.csv:/app/research_events/EQUITY_L.csv:ro
+      - /opt/sidra-lab/cm_data/day:/app/cm_data_18y:ro
+      - /opt/sidra-lab/fo_data/NIFTY_day.json:/app/research_events/NIFTY_day.json:ro
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 256
+    mem_limit: 8g

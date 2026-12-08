@@ -1,0 +1,3 @@
+# /opt/sidra-compute/.env -- the build stamp only. Set both to the deployed commit.
+SIDRA_BUILD_COMMIT=
+SIDRA_IMAGE_TAG=

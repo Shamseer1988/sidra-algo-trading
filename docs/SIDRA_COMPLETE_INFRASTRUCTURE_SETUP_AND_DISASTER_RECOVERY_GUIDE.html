@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SIDRA — Complete Infrastructure Setup &amp; Disaster Recovery Guide</title>
+<style>
+:root{--navy:#0b1a33;--navy2:#12264a;--navy3:#1b335f;--gold:#d4a73a;--gold2:#f0c95c;--ink:#e8edf6;--mute:#9fb0cc;--line:#2a4373;--warn:#e0614f;--ok:#4fb87a;--info:#4f8fe0;--code:#08142a}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font:15px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--navy);color:var(--ink)}
+a{color:var(--gold2)}
+header{position:sticky;top:0;z-index:20;background:linear-gradient(90deg,var(--navy2),var(--navy3));border-bottom:2px solid var(--gold);padding:10px 18px;display:flex;align-items:center;gap:14px}
+header .logo{font-weight:800;letter-spacing:.18em;color:var(--gold)}
+header .sub{color:var(--mute);font-size:13px}
+#menu{display:none;background:none;border:1px solid var(--gold);color:var(--gold);border-radius:6px;padding:4px 10px;font-size:16px}
+.wrap{display:flex}
+nav{position:sticky;top:52px;height:calc(100vh - 52px);overflow:auto;width:290px;flex:none;background:var(--navy2);border-right:1px solid var(--line);padding:12px}
+nav input{width:100%;padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:var(--code);color:var(--ink)}
+nav ol{padding-left:22px;margin:10px 0}
+nav li{margin:3px 0}
+nav a{color:var(--ink);text-decoration:none;font-size:14px}
+nav a:hover{color:var(--gold2)}
+main{flex:1;min-width:0;padding:24px 34px 80px;max-width:1100px}
+h1{color:var(--gold);font-size:28px;margin:.2em 0}
+h2{color:var(--gold);border-bottom:1px solid var(--line);padding-bottom:6px;margin-top:2.4em}
+h3{color:var(--gold2);margin-top:1.6em}
+section.hide{display:none}
+table{border-collapse:collapse;width:100%;margin:12px 0;font-size:14px;display:block;overflow-x:auto}
+th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
+th{background:var(--navy3);color:var(--gold2)}
+tr:nth-child(even) td{background:rgba(255,255,255,.02)}
+code{background:var(--code);padding:1px 5px;border-radius:4px;font-size:13px;color:#ffd98a}
+.cmd{position:relative;margin:12px 0;border:1px solid var(--line);border-radius:8px;background:var(--code)}
+.cmd .where{display:inline-block;font-size:12px;font-weight:700;padding:3px 10px;border-radius:8px 0 8px 0;letter-spacing:.03em}
+.cmd pre{margin:0;padding:10px 14px 12px;overflow-x:auto;font:13px/1.5 Consolas,"Cascadia Mono",Menlo,monospace;color:#dfe8f7;white-space:pre}
+.cmd button{position:absolute;top:4px;right:6px;background:var(--navy3);color:var(--gold2);border:1px solid var(--gold);border-radius:5px;font-size:12px;padding:2px 9px;cursor:pointer}
+.w-ps{background:#2d5aa0;color:#fff}.w-nas{background:#d4a73a;color:#111}.w-pve{background:#e57c2f;color:#111}.w-res{background:#7a5cc7;color:#fff}.w-cmp{background:#2f9e7a;color:#fff}.w-any{background:#55657f;color:#fff}
+.box{border-left:4px solid;border-radius:6px;padding:10px 14px;margin:14px 0;background:rgba(255,255,255,.04)}
+.box.warn{border-color:var(--warn)}.box.warn b:first-child{color:var(--warn)}
+.box.ok{border-color:var(--ok)}.box.info{border-color:var(--info)}.box.gold{border-color:var(--gold)}
+.tbv{color:#111;background:var(--gold2);font-weight:700;padding:0 5px;border-radius:4px;font-size:12px;white-space:nowrap}
+.pre{background:rgba(79,143,224,.08);border:1px dashed var(--info);border-radius:6px;padding:8px 12px;margin:10px 0}
+.pre b{color:var(--info)}
+.diagram{background:var(--code);border:1px solid var(--line);border-radius:10px;padding:10px;overflow-x:auto}
+.check li{list-style:none;margin:4px 0}.check li:before{content:"☐ ";color:var(--gold)}
+.legend span{display:inline-block;margin:3px 6px 3px 0;font-size:12px;padding:2px 9px;border-radius:6px;font-weight:700}
+footer{color:var(--mute);font-size:12px;margin-top:40px}
+@media (max-width:900px){#menu{display:block}nav{position:fixed;left:-310px;top:52px;z-index:30;transition:left .2s}nav.open{left:0}main{padding:16px}}
+@media print{header,nav,.cmd button,#menu{display:none!important}body{background:#fff;color:#000}main{max-width:none;padding:0}h1,h2,h3{color:#000}h2{page-break-before:always;border-color:#999}
+.cmd,.box,.pre,.diagram{background:#fff;border-color:#999;page-break-inside:avoid}.cmd pre{color:#000}code{background:#eee;color:#000}th{background:#eee;color:#000}td,th{border-color:#999}a{color:#000}section.hide{display:block}}
+</style>
+</head>
+<body>
+<header><button id="menu" aria-label="Menu">☰</button><span class="logo">SIDRA</span><span class="sub">Complete Infrastructure Setup &amp; Disaster Recovery Guide · inventory as of 9 Dec 2026</span></header>
+<div class="wrap">
+<nav id="nav">
+<input id="q" type="search" placeholder="Search chapters…" aria-label="Search">
+<ol>
+<li><a href="#intro">Read me first</a></li>
+<li><a href="#c1">Architecture</a></li>
+<li><a href="#c2">Hardware replacement</a></li>
+<li><a href="#c3">GitHub preparation</a></li>
+<li><a href="#c4">Fresh Synology NAS</a></li>
+<li><a href="#c5">PostgreSQL</a></li>
+<li><a href="#c6">Redis</a></li>
+<li><a href="#c7">API, web &amp; Caddy</a></li>
+<li><a href="#c8">Proxmox on the Z2</a></li>
+<li><a href="#c9">Research VM</a></li>
+<li><a href="#c10">SIDRA Compute VM</a></li>
+<li><a href="#c11">Full deployment from zero</a></li>
+<li><a href="#c12">Application updates</a></li>
+<li><a href="#c13">Disaster recovery</a></li>
+<li><a href="#c14">Backup strategy</a></li>
+<li><a href="#c15">Security hardening</a></li>
+<li><a href="#c16">Monitoring &amp; maintenance</a></li>
+<li><a href="#c17">Verification checklist</a></li>
+<li><a href="#cfg">Configuration reference</a></li>
+</ol>
+</nav>
+<main>
+
+<section id="intro">
+<h1>SIDRA Algo Trading — rebuild manual</h1>
+<p>This guide lets you rebuild the whole SIDRA platform (the Synology NAS, the HP Z2 Mini with Proxmox, and both VMs) from <b>GitHub <code>main</code></b>, your <b>verified backups</b> and this document. Every value here was read from the running machines and the repository on <b>9 December 2026</b>. Anything that could not be observed is marked <span class="tbv">[TO BE VERIFIED]</span>. Confirm those values in the <a href="#cfg">configuration reference</a> before a clean install.</p>
+<div class="box warn"><b>SIDRA places real orders with real money.</b> After any rebuild, confirm that live trading is <b>OFF</b> before you start the scanner (<code>check_settings.py</code>, health <code>live_trading</code>). Only Shamseer switches it on. Never run <code>pytest</code> against the trading database; use <code>scripts/run-tests.sh</code>. Never deploy between 8:15 AM and 3:40 PM IST on a trading day.</div>
+<p class="legend">Where each command runs:
+<span class="w-ps">Windows PowerShell</span><span class="w-nas">Synology SSH</span><span class="w-pve">Proxmox Shell</span><span class="w-res">Research VM SSH</span><span class="w-cmp">SIDRA Compute VM SSH</span><span class="w-any">Any admin shell (Git Bash / Linux)</span></p>
+<p>Markdown companions with the same facts are in <code>docs/infrastructure/</code>; the live VM definitions are in <code>deploy/</code>.</p>
+</section>
+
+<section id="c1">
+<h2>1 · Overall SIDRA architecture</h2>
+<div class="diagram">
+<svg viewBox="0 0 1000 560" width="100%" role="img" aria-label="SIDRA architecture diagram" font-family="Segoe UI,Arial" font-size="13">
+<defs><marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#d4a73a"/></marker></defs>
+<rect x="10" y="10" width="980" height="40" rx="8" fill="#12264a" stroke="#2a4373"/>
+<text x="24" y="35" fill="#e8edf6">LAN 192.168.150.0/24 · Router/gateway [TO BE VERIFIED] · WAN static IP registered with Upstox · Internet: GitHub, Upstox, Telegram</text>
+<rect x="20" y="70" width="440" height="300" rx="10" fill="#0f2142" stroke="#d4a73a" stroke-width="2"/>
+<text x="34" y="94" fill="#f0c95c" font-weight="700">Synology NAS · ShamseerNas · 192.168.150.50</text>
+<text x="34" y="112" fill="#9fb0cc">DSM 7.4.1 · 2 CPU · 5.8 GB · /volume1/docker/sidra-algo-trading</text>
+<rect x="40" y="128" width="120" height="44" rx="6" fill="#1b335f" stroke="#2a4373"/><text x="52" y="148" fill="#e8edf6">caddy :8443</text><text x="52" y="164" fill="#9fb0cc" font-size="11">tls internal</text>
+<rect x="180" y="128" width="120" height="44" rx="6" fill="#1b335f" stroke="#2a4373"/><text x="192" y="148" fill="#e8edf6">web :3000</text><text x="192" y="164" fill="#9fb0cc" font-size="11">Next.js</text>
+<rect x="320" y="128" width="120" height="44" rx="6" fill="#1b335f" stroke="#2a4373"/><text x="332" y="148" fill="#e8edf6">api :8000</text><text x="332" y="164" fill="#9fb0cc" font-size="11">FastAPI+scheduler</text>
+<line x1="160" y1="150" x2="178" y2="150" stroke="#d4a73a" marker-end="url(#ar)"/><line x1="300" y1="150" x2="318" y2="150" stroke="#d4a73a" marker-end="url(#ar)"/>
+<rect x="180" y="200" width="120" height="50" rx="6" fill="#1b335f" stroke="#2a4373"/><text x="192" y="220" fill="#e8edf6">postgres 16</text><text x="192" y="238" fill="#9fb0cc" font-size="11">127.0.0.1:5433</text>
+<rect x="320" y="200" width="120" height="50" rx="6" fill="#1b335f" stroke="#2a4373"/><text x="332" y="220" fill="#e8edf6">redis 7 (AOF)</text><text x="332" y="238" fill="#9fb0cc" font-size="11">127.0.0.1:6379</text>
+<line x1="380" y1="172" x2="250" y2="198" stroke="#d4a73a" marker-end="url(#ar)"/><line x1="380" y1="172" x2="380" y2="198" stroke="#d4a73a" marker-end="url(#ar)"/>
+<rect x="40" y="270" width="400" height="44" rx="6" fill="#2a2410" stroke="#d4a73a"/><text x="52" y="290" fill="#f0c95c">~/sidra-tunnel/relay.py · backup-stream.sh</text><text x="52" y="306" fill="#9fb0cc" font-size="11">SSH forced commands: the only way in to postgres/redis</text>
+<text x="40" y="340" fill="#9fb0cc" font-size="12">Daily 4:30 PM backup-postgres.sh → backups/ (30 d) · UPS master (APC RS 1000G, NUT)</text>
+<rect x="490" y="70" width="490" height="420" rx="10" fill="#0f2142" stroke="#e57c2f" stroke-width="2"/>
+<text x="504" y="94" fill="#f0a060" font-weight="700">HP Z2 Mini G4 · Proxmox VE 9.3.1 · pve · 192.168.150.35</text>
+<text x="504" y="112" fill="#9fb0cc">i7-8700 6C/12T · 32 GB · NVMe local-lvm · HDD "hdd" (120 realloc. sectors)</text>
+<rect x="510" y="130" width="220" height="150" rx="8" fill="#123a32" stroke="#2f9e7a"/>
+<text x="522" y="152" fill="#7fe0bf" font-weight="700">VM 161 sidra-compute</text><text x="522" y="170" fill="#9fb0cc" font-size="11">192.168.150.61 · 4 vCPU · 4 GB</text>
+<text x="522" y="194" fill="#e8edf6">scanner-worker (orders)</text><text x="522" y="214" fill="#e8edf6">swing-worker</text>
+<text x="522" y="240" fill="#9fb0cc" font-size="11">role: intraday_sentinel (owner)</text><text x="522" y="258" fill="#9fb0cc" font-size="11">socat 5433/6379 → nas-relay</text>
+<rect x="745" y="130" width="220" height="150" rx="8" fill="#241a40" stroke="#7a5cc7"/>
+<text x="757" y="152" fill="#c3b0ff" font-weight="700">VM 160 research</text><text x="757" y="170" fill="#9fb0cc" font-size="11">192.168.150.60 · 8 vCPU · 10 GB</text>
+<text x="757" y="194" fill="#e8edf6">research-worker</text><text x="757" y="214" fill="#e8edf6">Uptime Kuma · Beszel</text>
+<text x="757" y="240" fill="#9fb0cc" font-size="11">role: sidra_research (least priv.)</text><text x="757" y="258" fill="#9fb0cc" font-size="11">no broker credentials</text>
+<rect x="510" y="300" width="455" height="60" rx="8" fill="#2a1a10" stroke="#e57c2f"/>
+<text x="522" y="322" fill="#f0a060">Host cron 11:30 AM: sidra-backup-sync.sh</text><text x="522" y="342" fill="#9fb0cc" font-size="11">pulls newest NAS dump → age-encrypt → /mnt/pve/hdd/sidra-backups (30 d)</text>
+<rect x="510" y="380" width="455" height="44" rx="8" fill="#1b335f" stroke="#2a4373"/><text x="522" y="407" fill="#9fb0cc">VM 155 win11 · LXC 120 jellyfin · LXC 140 wireguard (not SIDRA)</text>
+<text x="510" y="460" fill="#9fb0cc" font-size="12">nut-client follows the NAS UPS · VMs onboot: 161 (order 10) then 160 (order 20)</text>
+<path d="M620,130 C560,40 470,280 442,290" stroke="#2f9e7a" stroke-width="2" fill="none" marker-end="url(#ar)"/>
+<path d="M855,130 C800,40 470,300 442,300" stroke="#7a5cc7" stroke-width="2" fill="none" marker-end="url(#ar)"/>
+<path d="M600,300 C560,360 470,330 442,310" stroke="#e57c2f" stroke-width="2" stroke-dasharray="5 4" fill="none" marker-end="url(#ar)"/>
+<rect x="20" y="390" width="440" height="100" rx="10" fill="#0f2142" stroke="#2d5aa0"/>
+<text x="34" y="414" fill="#8fb6ff" font-weight="700">Windows workstation (development)</text>
+<text x="34" y="434" fill="#9fb0cc" font-size="12">D:\Dev Projetcs\Personal Projects\SIDRA (clean clone of main)</text>
+<text x="34" y="452" fill="#9fb0cc" font-size="12">SSH aliases: nas, z2, research, sidra@192.168.150.61</text>
+<text x="34" y="470" fill="#9fb0cc" font-size="12">GitHub: Shamseer1988/sidra-algo-trading (public)</text>
+<text x="20" y="530" fill="#9fb0cc" font-size="12">Arrows: VM → NAS relay over SSH (TCP 22). The NAS publishes no Postgres/Redis port to the LAN. Users reach the UI only through Caddy :8443.</text>
+</svg>
+</div>
+<h3>Machines</h3>
+<table><tr><th>Machine</th><th>Address</th><th>Software</th><th>Resources</th><th>Responsibility</th></tr>
+<tr><td>Synology NAS <code>ShamseerNas</code></td><td>192.168.150.50</td><td>DSM 7.4.1-90080, Docker 24.0.2, Compose v2.20.1, git 2.39.1</td><td>2 CPU, 5.8 GB, 11 TB <code>/volume1</code></td><td>Production control plane: Postgres, Redis, API, web, Caddy, DB dumps, UPS master</td></tr>
+<tr><td>HP Z2 Mini G4 <code>pve</code></td><td>192.168.150.35</td><td>Proxmox VE 9.3.1</td><td>i7-8700, 32 GB, NVMe 500 GB, HDD 1 TB</td><td>Hypervisor, off-NAS encrypted dump copy</td></tr>
+<tr><td>VM 161 <code>sidra-compute</code></td><td>192.168.150.61</td><td>Ubuntu 24.04.5, Docker 29.1.3, Compose 2.40.3</td><td>4 vCPU, 4 GB, 40 GB</td><td>scanner-worker (market data, scanning, order submission), swing-worker</td></tr>
+<tr><td>VM 160 <code>research</code></td><td>192.168.150.60</td><td>Ubuntu 24.04.5, Docker 29.10.1, Compose 5.8.1</td><td>8 vCPU, 10 GB, 100 GB + 450 GB</td><td>research-worker, monitoring</td></tr>
+</table>
+<h3>Database access model</h3>
+<table><tr><th>Client</th><th>Path</th><th>Role</th><th>Can place orders?</th></tr>
+<tr><td>NAS api</td><td>Docker network <code>internal</code></td><td><code>intraday_sentinel</code> (owner)</td><td>Holds broker credentials</td></tr>
+<tr><td>VM 161 workers</td><td>socat 127.0.0.1:5433 → <code>ssh nas-relay 5433</code> → relay.py</td><td><code>intraday_sentinel</code> (owner)</td><td><b>Yes</b>. It holds the Upstox keys; scanner LIVE since Shamseer's 9 Dec test (finding S1)</td></tr>
+<tr><td>VM 160 research</td><td>same relay, key restricted to 192.168.150.60</td><td><code>sidra_research</code></td><td>No: no broker variables, no grants on live/order tables</td></tr>
+</table>
+<div class="box gold"><b>"Machine on main" for the VMs.</b> The VMs are not git checkouts. They hold no GitHub credentials and run an exact <code>git archive</code> of one commit, stamped into the image as <code>SIDRA_BUILD_COMMIT</code>. <code>scripts/verify-deployment.sh</code> on the NAS proves that all five services run the same commit.</div>
+</section>
+
+<section id="c2">
+<h2>2 · Hardware replacement preparation</h2>
+<div class="pre"><b>Before any hardware change:</b> it is a weekend or after 3:40 PM IST; live trading is OFF; no research job is running (<code>docker top sidra-research-research-worker-1</code>).</div>
+<h3>Back up first (in this order)</h3>
+<ol>
+<li>A fresh Postgres dump: <span class="w-nas" style="padding:0 6px;border-radius:4px">Synology SSH</span> <code>sh scripts/backup-postgres.sh</code>, then copy the newest <code>backups/*.sql.gz</code> to a second device.</li>
+<li>The NAS <code>.env</code>, into the password manager as an encrypted attachment.</li>
+<li>The Z2 age key <code>/root/.config/sidra-backup-age.key</code>, offline.</li>
+<li>VM 160 <code>/opt/sidra/research_data</code>, <code>/opt/sidra-lab/cm_data</code>, <code>/opt/sidra-lab/fo_data</code> and <code>/home/sidra/sidra-study</code>, to the NAS.</li>
+<li>Proxmox: <code>/etc/pve/qemu-server/*.conf</code>, <code>/etc/network/interfaces</code>, <code>/etc/nut/</code>, <code>/etc/cron.d/sidra-backup-sync</code>, <code>/usr/local/sbin/sidra-backup-sync.sh</code>.</li>
+<li>The Caddy root CA (volume <code>intraday-sentinel_caddy_lan_data</code>, <code>/data/caddy/pki/authorities/local/</code>), if you want to avoid re-trusting every device.</li>
+<li>DSM: Control Panel → Update &amp; Restore → Configuration Backup → export <code>.dss</code>.</li>
+</ol>
+<h3>Replacing each component</h3>
+<table><tr><th>Component</th><th>Key points</th></tr>
+<tr><td>Synology NAS</td><td>Keep the IP 192.168.150.50; the VMs' relay config, <code>LAN_HTTPS_HOST</code> and the Caddy certificate all use it. Follow chapters 4–7. The VMs reconnect by themselves once the relay and <code>authorized_keys</code> are back.</td></tr>
+<tr><td>HP Z2 Mini</td><td>Keep 192.168.150.35/.60/.61. Follow chapters 8–10. Create a <b>new</b> age key and replace the recipient in <code>sidra-backup-sync.sh</code>; keep the old key for old files.</td></tr>
+<tr><td>Proxmox only</td><td>See <a href="#c13">scenario C</a>. The VM disks on <code>local-lvm</code> survive if the NVMe is intact.</td></tr>
+<tr><td>Storage</td><td>Replace the Z2 HDD (Seagate ST1000LM035, 120 reallocated sectors). It holds the encrypted dump copies and the research Parquet lake.</td></tr>
+<tr><td>Network / router</td><td>The Upstox static IP is tied to the WAN address <span class="tbv">[TO BE VERIFIED]</span>. A new ISP address must be registered with Upstox before going live. Keep the DHCP reservations for .35/.50/.55/.60/.61.</td></tr>
+<tr><td>UPS</td><td>USB to the NAS. DSM: Hardware &amp; Power → UPS → enable, network UPS server on, permit 192.168.150.35. Z2 <code>nut-client</code> monitors it.</td></tr>
+</table>
+</section>
+
+<section id="c3">
+<h2>3 · GitHub preparation</h2>
+<div class="pre"><b>Prerequisites:</b> a GitHub account with access to <code>Shamseer1988/sidra-algo-trading</code>; Git for Windows.</div>
+<div class="cmd"><span class="where w-ps">Windows PowerShell</span><pre>winget install --id Git.Git -e
+winget install --id GitHub.cli -e
+ssh-keygen -t ed25519 -C "workstation"          # Enter for the default path; set a passphrase
+gh auth login                                    # GitHub.com → HTTPS or SSH → browser
+cd "D:\Dev Projetcs\Personal Projects"
+git clone https://github.com/Shamseer1988/sidra-algo-trading.git SIDRA
+cd SIDRA
+git checkout main
+git rev-parse HEAD                               # compare with the release tag / deploy log</pre></div>
+<h3>Update, tag, roll back</h3>
+<div class="cmd"><span class="where w-any">Any admin shell</span><pre>git fetch origin --tags
+git switch main && git pull --ff-only origin main
+git tag -a v2026.12.09 -m "Stable: infra docs + main standardisation" &lt;sha&gt;   # release tag
+git push origin v2026.12.09
+# roll back a deployment = deploy an older tag/commit (chapter 12); never rewrite main</pre></div>
+<div class="box warn"><b>Never force-push <code>main</code>.</b> Fix mistakes with a new commit (<code>git revert</code>). The repository is <b>public</b>: never commit <code>.env</code>, dumps or keys. <code>.gitignore</code> already excludes <code>.env</code>, <code>.env.*</code>, logs and <code>backups/*</code>.</div>
+</section>
+
+<section id="c4">
+<h2>4 · Fresh Synology NAS setup</h2>
+<div class="pre"><b>Prerequisites:</b> NAS with disks; DSM installer from find.synology.com; a static IP plan (192.168.150.50); gateway and DNS <span class="tbv">[TO BE VERIFIED]</span>; the NAS <code>.env</code> copy or freshly issued secrets; a recent DB dump.</div>
+<h3>4.1 DSM (web UI)</h3>
+<ol>
+<li>Install DSM 7.x and create a storage pool and volume (<code>/volume1</code>), Btrfs.</li>
+<li>Control Panel → Network → LAN → manual IP 192.168.150.50/24.</li>
+<li>Create the admin user <code>Shamseer_Admin</code> (administrators group). Control Panel → User → Advanced → <b>Enable user home service</b>; the relay lives in its home.</li>
+<li>Control Panel → Terminal &amp; SNMP → <b>Enable SSH</b> (port 22).</li>
+<li>Package Center: <b>Container Manager</b>, and Git (<b>Git Server</b> package) <span class="tbv">[TO BE VERIFIED which package provides git on the current NAS]</span>.</li>
+<li>Create the shared folder <code>docker</code> (gives <code>/volume1/docker</code>).</li>
+<li>Control Panel → Security → Firewall: allow 22, 8443 and DSM from LAN only <span class="tbv">[TO BE VERIFIED current rules]</span>.</li>
+<li>UPS: Hardware &amp; Power → UPS → enable; Enable network UPS server; permitted DS IP 192.168.150.35.</li>
+</ol>
+<h3>4.2 SSH key login</h3>
+<div class="cmd"><span class="where w-ps">Windows PowerShell</span><pre>type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh Shamseer_Admin@192.168.150.50 "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys"
+# then in %USERPROFILE%\.ssh\config:
+#   Host nas
+#       HostName 192.168.150.50
+#       User Shamseer_Admin</pre></div>
+<div class="box info"><b>Non-interactive SSH on DSM</b> does not put <code>/usr/local/bin</code> on PATH. Always call <code>/usr/local/bin/docker</code> and pass <code>-T</code> to <code>docker compose exec</code>.</div>
+<h3>4.3 Checkout, environment and volumes</h3>
+<div class="cmd"><span class="where w-nas">Synology SSH</span><pre>cd /volume1/docker
+git clone https://github.com/Shamseer1988/sidra-algo-trading.git
+cd sidra-algo-trading && git checkout main && git rev-parse HEAD
+cp .env.example .env && chmod 600 .env && vi .env
+# Required lines (non-secret values as in production):
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.lan-https.yml:docker-compose.nas-volumes.yml
+#   LAN_HTTPS_HOST=192.168.150.50   LAN_HTTPS_PORT=8443   LAN_HTTPS_BIND=0.0.0.0
+#   WEB_BIND_HOST=127.0.0.1   WEB_PORT=3001   TIMEZONE=Asia/Kolkata
+#   POSTGRES_DB=intraday_sentinel   POSTGRES_USER=intraday_sentinel   AUTO_CREATE_SCHEMA=false
+#   POSTGRES_PASSWORD, JWT_SECRET, UPSTOX_*, TELEGRAM_*  → from the password manager / broker portals
+#   APPLICATION_MODE / LIVE_TRADING_ENABLED → as decided by Shamseer (the DB control still gates live)
+for v in postgres_data redis_data app_logs research_data caddy_lan_data caddy_lan_config; do
+  /usr/local/bin/docker volume create intraday-sentinel_$v
+done
+ls -l .env      # must be -rw------- ; Synology ACLs can make new files 777</pre></div>
+<div class="box warn"><b>Existing volumes hold live data.</b> On a NAS that already has <code>intraday-sentinel_postgres_data</code>, never remove or recreate it. <code>docker volume create</code> on an existing name is a no-op, but <code>docker volume rm</code> is permanent.</div>
+<h3>4.4 Bring up the stack</h3>
+<p>Continue with <a href="#c5">chapter 5</a> (database and restore), then <a href="#c7">chapter 7</a>. Then set up the relay:</p>
+<div class="cmd"><span class="where w-nas">Synology SSH</span><pre>mkdir -p ~/sidra-tunnel
+cp /volume1/docker/sidra-algo-trading/deploy/nas-relay/relay.py ~/sidra-tunnel/
+cp /volume1/docker/sidra-algo-trading/deploy/nas-relay/backup-stream.sh ~/sidra-tunnel/
+chmod 755 ~/sidra-tunnel/relay.py && chmod 700 ~/sidra-tunnel/backup-stream.sh
+vi ~/.ssh/authorized_keys     # add the 3 lines from deploy/nas-relay/authorized_keys.template with the real .pub keys</pre></div>
+<h3>4.5 Scheduled tasks (DSM Task Scheduler → Create → Scheduled Task → User-defined script, user root)</h3>
+<table><tr><th>Name</th><th>Schedule</th><th>Script</th></tr>
+<tr><td>SIDRA Postgres dump</td><td>Daily 16:30</td><td><code>sh /volume1/docker/sidra-algo-trading/scripts/backup-postgres.sh</code></td></tr>
+<tr><td>Hyper Backup "HardDisk Bk"</td><td><span class="tbv">[TO BE VERIFIED]</span></td><td><code>/volume1/docker</code> → USB (same NAS). Add an off-site destination.</td></tr></table>
+<h3>Troubleshooting</h3>
+<table><tr><th>Symptom</th><th>Cause / fix</th></tr>
+<tr><td><code>sh: docker: command not found</code></td><td>Use <code>/usr/local/bin/docker</code>.</td></tr>
+<tr><td><code>exec</code> hangs over SSH</td><td>Add <code>-T</code>.</td></tr>
+<tr><td>Script "Permission denied" in /tmp</td><td>NAS <code>/tmp</code> is noexec: <code>sh script.sh</code>.</td></tr>
+<tr><td>Caddy refuses to start: LAN_HTTPS_HOST</td><td>Set <code>LAN_HTTPS_HOST</code> in <code>.env</code>.</td></tr>
+<tr><td><code>cpus:</code> makes container creation fail</td><td>Synology kernel has no CFS quota; use <code>nice</code>/mem_limit only.</td></tr></table>
+</section>
+
+<section id="c5">
+<h2>5 · PostgreSQL setup and restoration</h2>
+<p><code>postgres:16-alpine</code>, service <code>postgres</code>, volume <code>intraday-sentinel_postgres_data</code>, database and owner <code>intraday_sentinel</code>, published only on NAS <code>127.0.0.1:5433</code>, health <code>pg_isready</code>. Migrations: Alembic, <code>apps/api/alembic/versions</code>, head <code>0034_portfolio_desk</code> (9 Dec 2026). No extensions beyond the defaults were found in the migrations <span class="tbv">[TO BE VERIFIED: <code>\dx</code> on the live DB]</span>.</p>
+<h3>Roles</h3>
+<table><tr><th>Role</th><th>Who</th><th>Rights</th></tr>
+<tr><td><code>intraday_sentinel</code></td><td>NAS api, VM 161</td><td>Owner (created by the image from <code>POSTGRES_USER</code>)</td></tr>
+<tr><td><code>sidra_research</code></td><td>VM 160</td><td><code>infra/sql/research_role.sql</code>: SELECT on market data and settings; read/write on <code>backtest_*</code>, <code>research_jobs*</code> and the <code>research</code> schema; INSERT on <code>audit_logs</code>; nothing on <code>live_*</code>/<code>paper_*</code>/<code>oms_*</code>/<code>users</code>/<code>broker_credentials</code></td></tr>
+<tr><td><code>sidra_scanner</code></td><td>—</td><td>Not created. A least-privilege scanner role needs a design for every table the scanner writes; see S1.</td></tr></table>
+<h3>Fresh database + restore</h3>
+<div class="cmd"><span class="where w-nas">Synology SSH</span><pre>cd /volume1/docker/sidra-algo-trading
+/usr/local/bin/docker compose up -d postgres redis
+ls -lt backups/ | head -3                       # pick the newest intraday-sentinel-YYYYMMDD-HHMMSS.sql.gz
+sudo sh -c 'gunzip -c backups/intraday-sentinel-YYYYMMDD-HHMMSS.sql.gz' | \
+  /usr/local/bin/docker compose exec -T postgres psql -U intraday_sentinel -d intraday_sentinel
+# research role AFTER the restore (it needs the research schema from migration 0032)
+/usr/local/bin/docker compose exec -T postgres psql -U intraday_sentinel -d intraday_sentinel \
+  -v research_password="'&lt;NEW_RESEARCH_PASSWORD&gt;'" -f /dev/stdin &lt; infra/sql/research_role.sql
+# the dump's 24 GRANTs to sidra_research fail if the role did not exist yet: re-run research_role.sql grants, or
+# create the role first with just the CREATE ROLE line, restore, then run the file (CREATE ROLE will report "exists").
+/usr/local/bin/docker compose run --rm api alembic upgrade head
+/usr/local/bin/docker compose exec -T postgres psql -U intraday_sentinel -d intraday_sentinel -c "select version_num from alembic_version"</pre></div>
+<p>Expected: <code>version_num</code> equals the newest file in <code>apps/api/alembic/versions</code> for the deployed commit.</p>
+<h3>From the off-NAS encrypted copy</h3>
+<div class="cmd"><span class="where w-pve">Proxmox Shell</span><pre>ls -lt /mnt/pve/hdd/sidra-backups | head -3
+age -d -i /root/.config/sidra-backup-age.key /mnt/pve/hdd/sidra-backups/&lt;file&gt;.sql.gz.age &gt; /root/&lt;file&gt;.sql.gz
+gzip -t /root/&lt;file&gt;.sql.gz && scp /root/&lt;file&gt;.sql.gz Shamseer_Admin@192.168.150.50:/volume1/docker/sidra-algo-trading/backups/</pre></div>
+<h3>Restore test (monthly; first passed 4 Dec 2026: 22 min, 44/44 tables)</h3>
+<div class="cmd"><span class="where w-nas">Synology SSH</span><pre>/usr/local/bin/docker run -d --name pg-restore-test --network none -m 1g -e POSTGRES_PASSWORD=x postgres:16-alpine
+sudo sh -c 'gunzip -c /volume1/docker/sidra-algo-trading/backups/&lt;newest&gt;.sql.gz' | /usr/local/bin/docker exec -i pg-restore-test psql -U postgres -q
+/usr/local/bin/docker exec pg-restore-test psql -U postgres -tc "select count(*) from information_schema.tables where table_schema='public'"
+/usr/local/bin/docker rm -f pg-restore-test</pre></div>
+<div class="box warn"><b>Never restore into the live database while api or the VM workers are running.</b> Stop them first (scenario F) and keep the old volume; rename it, do not delete it.</div>
+</section>
+
+<section id="c6">
+<h2>6 · Redis setup</h2>
+<p><code>redis:7-alpine</code>, <code>--appendonly yes --maxmemory 384mb --maxmemory-policy noeviction</code>, volume <code>intraday-sentinel_redis_data</code>, loopback-published <code>127.0.0.1:6379</code>, no password; network isolation is the only control (finding S5).</p>
+<p>It holds transient state: scanner state, locks, caches and worker heartbeats (which <code>verify-deployment.sh</code> reads for the VM workers). It is not backed up. After a loss, start an empty Redis outside market hours.</p>
+<div class="cmd"><span class="where w-nas">Synology SSH</span><pre>/usr/local/bin/docker compose exec -T redis redis-cli ping            # PONG
+/usr/local/bin/docker compose exec -T redis redis-cli info persistence | grep aof_enabled   # aof_enabled:1</pre></div>
+<div class="cmd"><span class="where w-cmp">SIDRA Compute VM SSH</span><pre>systemctl is-active nas-relay-6379 &amp;&amp; (printf 'PING\r\n'; sleep 1) | nc -q1 127.0.0.1 6379   # +PONG</pre></div>
+</section>
+
+<section id="c7">
+<h2>7 · API and web deployment</h2>
+<table><tr><th>Service</th><th>Build</th><th>Port</th><th>Health</th></tr>
+<tr><td>api</td><td><code>infra/docker/api.Dockerfile</code> (python 3.12-slim, user sidra)</td><td>8000 (internal)</td><td><code>/api/v1/health/ready</code>; also <code>/health</code>, <code>/health/live</code>, <code>/health/workers</code></td></tr>
+<tr><td>web</td><td><code>infra/docker/web.Dockerfile</code> (Next.js, <code>API_UPSTREAM=http://api:8000</code>)</td><td>127.0.0.1:3001</td><td>HTTP 200 on :3000</td></tr>
+<tr><td>caddy</td><td><code>caddy:2.10-alpine</code>, <code>infra/caddy/Caddyfile.lan</code>, <code>tls internal</code></td><td>0.0.0.0:8443</td><td>UI loads at <code>https://192.168.150.50:8443</code></td></tr></table>
+<div class="cmd"><span class="where w-nas">Synology SSH</span><pre>cd /volume1/docker/sidra-algo-trading
+scripts/run-tests.sh                       # builds the image, tests it against &lt;db&gt;_test. Read the result; stop on red.
+SIDRA_BUILD_COMMIT=$(git rev-parse HEAD) /usr/local/bin/docker compose up -d --build --no-deps api web
+/usr/local/bin/docker compose up -d caddy
+/usr/local/bin/docker compose ps
+scripts/verify-deployment.sh               # RESULT OK</pre></div>
+<div class="box info"><b>Trust the LAN certificate.</b> Copy <code>/data/caddy/pki/authorities/local/root.crt</code> out of the caddy container (<code>docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt .</code>) and install it as a trusted root on each phone or PC. A new Caddy volume means a new CA, and every device has to trust it again.</div>
+<div class="box warn"><b>The NAS compose must never run scanner-worker or swing-worker.</b> They run on VM 161, and a second scanner would act on every signal twice. Since 8 Dec 2026 the NAS compose file does not define them.</div>
+<p><b>Upgrade and rollback:</b> see <a href="#c12">chapter 12</a>.</p>
+</section>
+
+<section id="c8">
+<h2>8 · HP Z2 Proxmox installation</h2>
+<div class="pre"><b>Prerequisites:</b> Proxmox VE 9 ISO on USB; BIOS VT-x/VT-d on, "restore on AC power" on; LAN cable on the same switch as the NAS; IP 192.168.150.35 reserved.</div>
+<ol>
+<li>Install on the NVMe (ext4 + LVM-thin). Hostname <code>pve</code>, IP 192.168.150.35/24, gateway and DNS <span class="tbv">[TO BE VERIFIED]</span>, timezone Asia/Kolkata.</li>
+<li>Bridge <code>vmbr0</code> on the onboard NIC (installer default).</li>
+<li>Datacenter → Storage → Add → Directory: ID <code>hdd</code>, path <code>/mnt/pve/hdd</code>, on the second disk (a replacement for the failing Seagate).</li>
+</ol>
+<div class="cmd"><span class="where w-pve">Proxmox Shell</span><pre>apt update &amp;&amp; apt install -y nut-client age smartmontools
+# UPS follower: /etc/nut/nut.conf  MODE=netclient
+#               /etc/nut/upsmon.conf  MONITOR ups@192.168.150.50 1 &lt;user&gt; &lt;password&gt; slave   [TO BE VERIFIED credentials from DSM]
+systemctl enable --now nut-monitor
+mkdir -p /root/.ssh &amp;&amp; chmod 700 /root/.ssh   # add admin keys to /root/.ssh/authorized_keys
+pvesm status</pre></div>
+<h3>Create the VMs (Ubuntu 24.04, cloud-init user <code>sidra</code>, key only)</h3>
+<div class="cmd"><span class="where w-pve">Proxmox Shell</span><pre># VM 161 sidra-compute
+qm create 161 --name sidra-compute --cores 4 --memory 4096 --cpu host --agent 1 \
+  --net0 virtio,bridge=vmbr0 --scsihw virtio-scsi-single \
+  --scsi0 local-lvm:40,discard=on,iothread=1,ssd=1 --onboot 1 --startup order=10
+# VM 160 research
+qm create 160 --name research --cores 8 --memory 10240 --cpu host --agent 1 \
+  --net0 virtio,bridge=vmbr0 --scsihw virtio-scsi-single \
+  --scsi0 local-lvm:100,discard=on,iothread=1,ssd=1 --scsi1 hdd:450,iothread=1,backup=0 \
+  --onboot 1 --startup order=20
+# attach the Ubuntu cloud image/ISO and cloud-init (ipconfig0=ip=192.168.150.6x/24,gw=[TO BE VERIFIED], sshkeys)</pre></div>
+<h3>VM backups (not scheduled today, finding S3)</h3>
+<p>Datacenter → Backup → Add: nodes <code>pve</code>, VMs 160 and 161, daily 19:00, mode Snapshot, zstd, retention keep-last 7, storage = an NFS/SMB share on the NAS <span class="tbv">[TO BE VERIFIED share]</span>. Exclude scsi1 of VM 160 (<code>backup=0</code>).</p>
+<h3>Off-NAS dump copy</h3>
+<div class="cmd"><span class="where w-pve">Proxmox Shell</span><pre>install -m 700 deploy/proxmox/sidra-backup-sync.sh /usr/local/sbin/sidra-backup-sync.sh
+install -m 644 deploy/proxmox/sidra-backup-sync.cron /etc/cron.d/sidra-backup-sync    # 30 11 * * *
+mkdir -p /root/.config &amp;&amp; age-keygen -o /root/.config/sidra-backup-age.key &amp;&amp; chmod 600 /root/.config/sidra-backup-age.key
+ssh-keygen -t ed25519 -f /root/.ssh/nas_backup_pull -N '' -C pve-z2-nas-backup-pull   # .pub → NAS template line 3
+/usr/local/sbin/sidra-backup-sync.sh       # SYNCED_AND_VERIFIED: ...</pre></div>
+<div class="box warn"><b>Copy the age key offline now.</b> If you lose <code>/root/.config/sidra-backup-age.key</code>, every <code>.age</code> file is unreadable.</div>
+</section>
+
+<section id="c9">
+<h2>9 · Research VM installation (VM 160)</h2>
+<div class="pre"><b>Prerequisites:</b> VM 160 booted at 192.168.150.60 with user <code>sidra</code>; the NAS is up with the relay installed; a <code>sidra_research</code> password; the research_data backup.</div>
+<div class="cmd"><span class="where w-res">Research VM SSH</span><pre>sudo apt update &amp;&amp; sudo apt install -y git socat ca-certificates curl netcat-openbsd postgresql-client
+curl -fsSL https://get.docker.com | sudo sh &amp;&amp; sudo usermod -aG docker sidra     # log out and in
+sudo mkdir -p /opt/sidra/{logs,research_data} &amp;&amp; sudo chown -R sidra: /opt/sidra
+# data disk (NEW disk only: mkfs destroys data)
+lsblk; sudo mkfs.ext4 /dev/sdb; sudo mkdir -p /mnt/hdd-research
+echo "UUID=$(sudo blkid -s UUID -o value /dev/sdb) /mnt/hdd-research ext4 defaults,nofail 0 2" | sudo tee -a /etc/fstab
+sudo mount -a &amp;&amp; sudo mkdir -p /mnt/hdd-research/parquet &amp;&amp; sudo chown -R sidra: /mnt/hdd-research
+# relay
+ssh-keygen -t ed25519 -f ~/.ssh/nas_relay -N '' -C Z2-research-relay      # add .pub on the NAS (template line 1)
+cat &gt;&gt; ~/.ssh/config &lt;&lt;'EOF'
+Host nas-relay
+    HostName 192.168.150.50
+    User Shamseer_Admin
+    IdentityFile ~/.ssh/nas_relay
+EOF
+ssh nas-relay 5433 &lt;/dev/null; echo "exit=$?"    # accept the host key once</pre></div>
+<p>Copy <code>deploy/nas-relay/nas-relay-5433.service</code> and <code>-6379.service</code> to <code>/etc/systemd/system/</code>, then run <code>sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now nas-relay-5433 nas-relay-6379</code>.</p>
+<div class="cmd"><span class="where w-res">Research VM SSH</span><pre>cd /opt/sidra
+# compose.yml = deploy/research-vm/compose.yml ; research.env from deploy/research-vm/research.env.example
+install -m 600 /dev/null research.env &amp;&amp; vi research.env
+#   DATABASE_URL=postgresql+asyncpg://sidra_research:&lt;pw&gt;@127.0.0.1:5433/intraday_sentinel
+#   REDIS_URL=redis://127.0.0.1:6379/0   (no UPSTOX/FIRSTOCK/TELEGRAM secrets, no JWT_SECRET)
+pg_isready -h 127.0.0.1 -p 5433                     # accepting connections
+# restore datasets: tar -xf research_data.tar -C /opt/sidra ; NSE files to /opt/sidra-lab and /home/sidra/sidra-study</pre></div>
+<p>Deploy the code as described in <a href="#c12">chapter 12</a> (git archive → <code>src</code> → <code>docker compose build &amp;&amp; up -d</code>). Monitoring: <code>/opt/monitor/compose.yml</code> runs Uptime Kuma (:3001) and Beszel (:8090) <span class="tbv">[TO BE VERIFIED: copy /opt/monitor/compose.yml into deploy/ on the next pass]</span>. Cron: <code>*/10 * * * * /opt/sidra/watch.sh</code>.</p>
+<h3>Isolation verification</h3>
+<div class="cmd"><span class="where w-res">Research VM SSH</span><pre>docker exec sidra-research-research-worker-1 env | grep -E '^(UPSTOX|FIRSTOCK|TELEGRAM)_' | grep -v '=$' || echo "no broker secrets: OK"
+grep -c '^DATABASE_URL=postgresql+asyncpg://sidra_research:' /opt/sidra/research.env      # 1
+PGPASSWORD=... psql -h 127.0.0.1 -p 5433 -U sidra_research intraday_sentinel -c "select 1 from live_order_submissions limit 1"   # must say: permission denied</pre></div>
+<div class="box warn"><b>Do not rebuild the research worker while a study runs inside it.</b> Check <code>docker top sidra-research-research-worker-1</code> first. Rebuilds on 7 Dec 2026 killed two regime-study runs.</div>
+</section>
+
+<section id="c10">
+<h2>10 · SIDRA Compute VM installation (VM 161)</h2>
+<div class="pre"><b>Prerequisites:</b> VM 161 at 192.168.150.61, user <code>sidra</code>; NAS up with relay; the NAS <code>.env</code>; <b>outside 8:15 AM–3:40 PM IST</b>; live trading OFF.</div>
+<p>Docker, socat, data disk-less: same as chapter 9 for packages, relay key (comment <code>vm161-sidra-compute-relay</code>, NAS template line 2 — add <code>restrict,from="192.168.150.61"</code>), ssh config and the two relay units.</p>
+<div class="cmd"><span class="where w-cmp">SIDRA Compute VM SSH</span><pre>sudo mkdir -p /opt/sidra-compute/logs &amp;&amp; sudo chown -R sidra: /opt/sidra-compute &amp;&amp; cd /opt/sidra-compute
+# compose.yml = deploy/compute-vm/compose.yml
+install -m 600 /dev/null compute.env &amp;&amp; vi compute.env      # keys: deploy/compute-vm/compute.env.example, values from the NAS .env
+printf 'SIDRA_BUILD_COMMIT=%s\nSIDRA_IMAGE_TAG=%s\n' &lt;full-sha&gt; &lt;short-sha&gt; &gt; .env
+sudo fallocate -l 2G /swapfile &amp;&amp; sudo chmod 600 /swapfile &amp;&amp; sudo mkswap /swapfile &amp;&amp; sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab</pre></div>
+<p>Then deploy the code (chapter 12) and check the health:</p>
+<div class="cmd"><span class="where w-cmp">SIDRA Compute VM SSH</span><pre>docker ps --format '{{.Names}}  {{.Status}}  {{.Image}}'     # scanner-worker, swing-worker Up
+docker logs --tail 30 sidra-compute-scanner-worker-1
+systemctl is-active nas-relay-5433 nas-relay-6379</pre></div>
+<div class="box warn"><b>VM 161 is the live order host today.</b> The scanner runs <code>APPLICATION_MODE=LIVE</code> (Shamseer's 9 Dec live test) and holds the Upstox keys. Never start a second scanner anywhere, and never restart this one during a session. Measured load on 9 Dec, idle market: 1.3 of 3.9 GB used. Re-measure during a session before resizing.</div>
+</section>
+
+<section id="c11">
+<h2>11 · Complete application deployment from zero</h2>
+<ol>
+<li><b>Infrastructure:</b> network reservations, UPS, NAS DSM (4.1–4.2), Proxmox (8).</li>
+<li><b>Code:</b> clone <code>main</code> on the NAS (4.3). Note the SHA; every host gets this same SHA.</li>
+<li><b>Database:</b> volumes → <code>up -d postgres redis</code> → restore → research role → <code>alembic upgrade head</code> (5).</li>
+<li><b>Redis:</b> started in step 3; <code>redis-cli ping</code> (6).</li>
+<li><b>API:</b> <code>scripts/run-tests.sh</code> green → <code>up -d --build --no-deps api</code> (7).</li>
+<li><b>Web:</b> <code>up -d --build --no-deps web</code>.</li>
+<li><b>Caddy:</b> <code>up -d caddy</code>; trust the root CA (7).</li>
+<li><b>Relay</b> on the NAS (4.4).</li>
+<li><b>Research VM</b> (9), then <b>Compute VM</b> (10). Before starting the scanner, confirm live is OFF: <code>docker compose exec -T api python scripts/check_settings.py</code>.</li>
+<li><b>Monitoring:</b> Kuma/Beszel on VM 160 (16).</li>
+<li><b>Validation:</b> <code>scripts/verify-deployment.sh</code> RESULT OK on all 5 services; the checklist in <a href="#c17">chapter 17</a>; Upstox login (the UI Connections page).</li>
+</ol>
+</section>
+
+<section id="c12">
+<h2>12 · Application updates (all machines from <code>main</code>)</h2>
+<div class="pre"><b>Rules:</b> after 3:40 PM or on a non-trading day; Shamseer's go; take the lock <code>~/sidra-deploy/LOCK</code> on the NAS and append to <code>~/sidra-deploy/log.txt</code>; no job running in api or research. Only rebuild the services whose code changed: a docs-only commit needs no restart at all.</div>
+<div class="cmd"><span class="where w-nas">Synology SSH</span><pre>cd /volume1/docker/sidra-algo-trading
+cat ~/sidra-deploy/LOCK 2&gt;/dev/null &amp;&amp; echo "LOCKED: stop"      # someone else is deploying
+echo "$(whoami) main $(date '+%F %H:%M') deploy &lt;what&gt;" &gt; ~/sidra-deploy/LOCK
+sh scripts/backup-postgres.sh &amp;&amp; tail -1 backups/backup.log            # pre-deploy dump
+git status --porcelain                                               # no tracked modifications
+git fetch origin &amp;&amp; git switch main &amp;&amp; git pull --ff-only origin main
+git log -1 --format='%H %s'                                          # the intended release
+scripts/run-tests.sh                                                 # read it. Red = stop.
+ls apps/api/alembic/versions | sort | tail -1                        # new migration? then:
+/usr/local/bin/docker compose run --rm api alembic upgrade head
+SIDRA_BUILD_COMMIT=$(git rev-parse HEAD) /usr/local/bin/docker compose up -d --build --no-deps api web</pre></div>
+<div class="cmd"><span class="where w-any">Any admin shell (with ssh aliases nas, research, sidra@192.168.150.61)</span><pre>SHA=$(ssh nas "cd /volume1/docker/sidra-algo-trading &amp;&amp; git rev-parse HEAD"); S=${SHA:0:7}; TS=$(date +%Y%m%d-%H%M%S)
+# Compute VM
+ssh nas "cd /volume1/docker/sidra-algo-trading &amp;&amp; git archive $SHA" | ssh sidra@192.168.150.61 "rm -rf /opt/sidra-compute/src.next &amp;&amp; mkdir /opt/sidra-compute/src.next &amp;&amp; tar -x -C /opt/sidra-compute/src.next"
+ssh sidra@192.168.150.61 "cd /opt/sidra-compute &amp;&amp; cp .env .env.bak-$TS &amp;&amp; mv src src.bak-$TS &amp;&amp; mv src.next src &amp;&amp; printf 'SIDRA_BUILD_COMMIT=%s\nSIDRA_IMAGE_TAG=%s\n' $SHA $S &gt; .env &amp;&amp; docker compose build &amp;&amp; docker compose up -d"
+# Research VM (check: docker top sidra-research-research-worker-1 shows no study)
+ssh nas "cd /volume1/docker/sidra-algo-trading &amp;&amp; git archive $SHA" | ssh research "rm -rf /opt/sidra/src.next &amp;&amp; mkdir /opt/sidra/src.next &amp;&amp; tar -x -C /opt/sidra/src.next"
+ssh research "cd /opt/sidra &amp;&amp; cp compose.yml compose.yml.bak-$TS &amp;&amp; mv src src.bak-$TS &amp;&amp; mv src.next src &amp;&amp; sed -i -E \"s/(SIDRA_BUILD_COMMIT: ).*/\1$SHA/; s/(image: sidra-research-worker:).*/\1$S/\" compose.yml &amp;&amp; docker compose build &amp;&amp; docker compose up -d"
+ssh nas "cd /volume1/docker/sidra-algo-trading &amp;&amp; scripts/verify-deployment.sh"    # RESULT OK, all 5
+ssh nas "rm ~/sidra-deploy/LOCK; echo \"$(date '+%F %H:%M') main $S deployed; verify OK\" &gt;&gt; ~/sidra-deploy/log.txt"</pre></div>
+<h3>Smoke tests</h3>
+<p>UI loads; <code>/api/v1/health/ready</code> 200; <code>/api/v1/health/workers</code> lists scanner, swing and research as fresh; <code>check_settings.py</code> shows the expected live state; <code>daily_review.py</code> runs.</p>
+<h3>Rollback</h3>
+<div class="cmd"><span class="where w-nas">Synology SSH</span><pre>git switch --detach &lt;previous-sha&gt;     # or the previous tag
+SIDRA_BUILD_COMMIT=$(git rev-parse HEAD) /usr/local/bin/docker compose up -d --build --no-deps api web
+# VMs: mv src src.bad-$TS &amp;&amp; mv src.bak-&lt;ts&gt; src ; restore .env / compose.yml .bak ; docker compose build &amp;&amp; up -d
+# A migration downgrade (alembic downgrade &lt;rev&gt;) or a DB restore is a separate decision that needs approval.</pre></div>
+</section>
+
+<section id="c13">
+<h2>13 · Complete disaster recovery</h2>
+<div class="box warn"><b>In every scenario, live trading stays OFF</b> until the system is verified and Shamseer turns it back on. After a recovery, reconcile open positions with the broker in the UI before the next session.</div>
+<table><tr><th>#</th><th>Scenario</th><th>What is lost</th><th>Backups needed</th><th>Restoration order</th><th>Verification</th></tr>
+<tr><td>A</td><td>NAS completely failed</td><td>DB, Redis, api/web/caddy, <code>.env</code>, local dumps, relay, UPS master</td><td>Newest <code>.age</code> dump on Z2 + age key; <code>.env</code> from the password manager (or re-issued secrets); GitHub; Caddy CA (optional)</td><td>Ch.4 DSM → volumes → postgres → decrypt and copy the dump (5) → restore → research role → migrations → api/web/caddy → relay + authorized_keys → VMs reconnect → Upstox re-login</td><td>verify-deployment OK; row counts close to the dump; UI login; <code>alembic_version</code></td></tr>
+<tr><td>B</td><td>HP Z2 completely failed</td><td>VMs 160/161, encrypted dump copies, age key (unless stored offline), research datasets (unless backed up)</td><td>GitHub; NAS <code>.env</code>; research_data copy; NSE data copy</td><td>Ch.8 Proxmox → VM 161 (ch.10) → VM 160 (ch.9) → new age key + backup cron → monitoring</td><td>verify OK; <code>/health/workers</code>; the first sync log says SYNCED_AND_VERIFIED</td></tr>
+<tr><td>C</td><td>Proxmox install lost, disks intact</td><td>Host config</td><td>Saved <code>/etc/pve/qemu-server/*.conf</code>, network, cron</td><td>Reinstall PVE without wiping the NVMe LVM if possible → re-add storages → restore the VM .conf files → <code>qm rescan</code> → start 161, then 160</td><td>VMs boot with the same IPs; relays active</td></tr>
+<tr><td>D</td><td>Research VM lost</td><td>research_data, studies, monitoring</td><td>research_data + NSE data copies; vzdump if scheduled</td><td>Restore the vzdump, or rebuild from ch.9; Parquet lake rebuilds</td><td>Isolation checks; a smoke research job</td></tr>
+<tr><td>E</td><td>Compute VM lost</td><td>Nothing unique</td><td>NAS <code>.env</code></td><td>Ch.10 after 3:40 PM</td><td>verify OK; only one scanner running anywhere</td></tr>
+<tr><td>F</td><td>PostgreSQL corrupted</td><td>Data since the last dump</td><td>Newest good dump</td><td>Stop the VM workers and api → move the volume aside (new volume name) → restore → migrations → start api → workers</td><td>Row counts; trades of the last day vs the broker</td></tr>
+<tr><td>G</td><td>Redis lost</td><td>Transient state</td><td>None</td><td><code>up -d redis</code>; restart the workers after hours</td><td>PONG; heartbeats fresh</td></tr>
+<tr><td>H</td><td>Docker config corrupted</td><td>Compose/images</td><td>GitHub; <code>.env</code></td><td><code>git status</code>/<code>git diff</code> → <code>git restore &lt;file&gt;</code> → rebuild</td><td>verify OK</td></tr>
+<tr><td>I</td><td>GitHub unavailable</td><td>Remote only</td><td>NAS checkout (full history); Windows clone; git bundle in <code>SIDRA-backups</code></td><td>Deploy from the NAS checkout; later push to a new remote (<code>git remote set-url</code>)</td><td><code>git log</code> matches the deploy log</td></tr>
+<tr><td>J</td><td>Network failure</td><td>Relays, broker, UI</td><td>—</td><td>Relays and containers reconnect by themselves. A new WAN IP must be re-registered with Upstox before going live.</td><td><code>systemctl status nas-relay-*</code>; <code>/health/workers</code></td></tr>
+<tr><td>K</td><td>UPS / power failure</td><td>Possibly in-flight state</td><td>—</td><td>On battery-low, the NAS (NUT master) and Z2 (nut-client) shut down. On return: NAS containers <code>unless-stopped</code>; Z2 boots VM 161, then 160.</td><td>All healthy; reconcile positions; dump job resumes</td></tr></table>
+<h3>Scenario F commands (needs approval; never during a session)</h3>
+<div class="cmd"><span class="where w-any">Any admin shell</span><pre>ssh sidra@192.168.150.61 "cd /opt/sidra-compute &amp;&amp; docker compose stop"
+ssh research "cd /opt/sidra &amp;&amp; docker compose stop"
+ssh nas "cd /volume1/docker/sidra-algo-trading &amp;&amp; /usr/local/bin/docker compose stop api web &amp;&amp; /usr/local/bin/docker compose rm -sf postgres &amp;&amp; /usr/local/bin/docker volume create intraday-sentinel_postgres_data_restored"
+# On the NAS: edit docker-compose.nas-volumes.yml locally: postgres_data → name: intraday-sentinel_postgres_data_restored
+# (the corrupted volume stays untouched for forensics), then follow chapter 5 "Fresh database + restore".</pre></div>
+</section>
+
+<section id="c14">
+<h2>14 · Backup strategy</h2>
+<div class="box warn"><b>GitHub holds code only.</b> It has no database, no <code>.env</code> and no datasets.</div>
+<table><tr><th>Asset</th><th>Today</th><th>Frequency / retention</th><th>Off-site</th><th>Recommended</th></tr>
+<tr><td>PostgreSQL</td><td><code>backup-postgres.sh</code> → NAS <code>backups/</code> (600); Z2 age-encrypted copy</td><td>Daily 4:30 PM / 30 d; Z2 11:30 AM / 30 d</td><td>No (same house)</td><td>Cloud or other-location copy (Hyper Backup to C2/S3 or a second site) <span class="tbv">[TO BE VERIFIED target]</span></td></tr>
+<tr><td>Application config / compose</td><td>GitHub (<code>deploy/</code>, compose files)</td><td>Per commit</td><td>Yes</td><td>Keep in step with the hosts</td></tr>
+<tr><td>Environment secrets</td><td>NAS <code>.env</code>; Hyper Backup to USB on the same NAS</td><td><span class="tbv">[TO BE VERIFIED]</span></td><td>No</td><td>Encrypted copy in a password manager after every rotation</td></tr>
+<tr><td>Persistent volumes</td><td>Postgres via dump; Redis none; Caddy none</td><td>—</td><td>—</td><td>Export the Caddy root CA once</td></tr>
+<tr><td>Research datasets</td><td>None</td><td>—</td><td>—</td><td>Weekly rsync of <code>/opt/sidra/research_data</code> and <code>/opt/sidra-lab/*_data</code> to the NAS</td></tr>
+<tr><td>Proxmox VMs</td><td><b>None</b></td><td>—</td><td>—</td><td>Daily vzdump, keep 7, to the NAS</td></tr>
+<tr><td>GitHub repository</td><td>GitHub + NAS checkout + Windows clone + bundle</td><td>Bundle per release tag</td><td>Yes</td><td>—</td></tr>
+<tr><td>NAS configuration</td><td><span class="tbv">[TO BE VERIFIED]</span></td><td>—</td><td>—</td><td>Export a DSM <code>.dss</code> monthly</td></tr>
+<tr><td>Caddy certificates</td><td>Volume only</td><td>—</td><td>—</td><td>Export <code>root.crt</code> + <code>root.key</code> to the password manager</td></tr>
+<tr><td>SSH keys</td><td>On each machine</td><td>—</td><td>—</td><td>Regenerate on rebuild; <code>authorized_keys.template</code> lists who needs which</td></tr>
+<tr><td>age private key</td><td>Z2 only</td><td>—</td><td>No</td><td><b>Offline copy now</b></td></tr></table>
+<p><b>Restore testing:</b> monthly. Restore the newest NAS dump into a throwaway container (chapter 5), and decrypt the newest Z2 copy with <code>age -d … | gzip -t</code>. Log the date and table count in <code>~/sidra-deploy/log.txt</code>.</p>
+</section>
+
+<section id="c15">
+<h2>15 · Security hardening</h2>
+<h3>Findings from the 9 Dec 2026 audit (nothing changed; each needs a decision)</h3>
+<table><tr><th>ID</th><th>Severity</th><th>Finding</th><th>Recommendation</th></tr>
+<tr><td>S1</td><td>High</td><td>VM 161 <code>compute.env</code> is a full copy of the NAS secrets (DB owner, JWT, Upstox key/secret, token-encryption key, Telegram), and the scanner runs LIVE (Shamseer's 9 Dec test). The VM's compose header claims "paper only, no live credentials".</td><td>Decide the trust model: either treat VM 161 as a production order host (harden it, restrict the relay key, remove unused secrets such as JWT/Telegram if the worker does not need them), or move order submission back to the NAS. Correct the header either way.</td></tr>
+<tr><td>S2</td><td>Medium</td><td>The compute relay key on the NAS has no <code>from=</code> restriction.</td><td><code>restrict,from="192.168.150.61",command=…</code></td></tr>
+<tr><td>S3</td><td>Medium</td><td>No VM backups; the age key exists only on Z2.</td><td>vzdump; offline key copy.</td></tr>
+<tr><td>S4</td><td>Medium</td><td>No off-premises DB copy; the Z2 HDD is degrading.</td><td>Replace the HDD; add an off-site target.</td></tr>
+<tr><td>S5</td><td>Low</td><td>Redis has no password.</td><td><code>requirepass</code> and <code>REDIS_URL</code> on all hosts in one change.</td></tr>
+<tr><td>S6</td><td>Low</td><td>Stale secrets on VM 160 (<code>JWT_SECRET</code> in research.env; <code>research.env.bak-20261129</code>).</td><td>Delete after approval.</td></tr>
+<tr><td>S7</td><td>Low</td><td>The repository is public. The history scan found no committed secrets.</td><td>Consider making it private; enable secret scanning and push protection.</td></tr></table>
+<h3>Baseline controls in place</h3>
+<ul><li>SSH keys only on the VMs; forced-command keys for the relay and backup pull.</li>
+<li>Postgres and Redis bound to the NAS loopback; Docker network <code>internal</code> is <code>internal: true</code>.</li>
+<li>Containers run with <code>no-new-privileges</code>, <code>cap_drop: ALL</code> and pids/memory limits; non-root user <code>sidra</code> in the images.</li>
+<li><code>.env</code> mode 600; secrets rotated 4 Dec 2026 with <code>scripts/rotate-secrets.sh</code>.</li>
+<li>Research: its own DB role, and every broker variable blanked in its compose.</li>
+<li>Diagnostics never print secrets; never <code>docker inspect</code> Cmd/Env.</li>
+<li>GitHub: use 2FA, protect <code>main</code> (require PR, no force push) <span class="tbv">[TO BE VERIFIED branch protection]</span>.</li></ul>
+</section>
+
+<section id="c16">
+<h2>16 · Monitoring and maintenance</h2>
+<table><tr><th>Area</th><th>How</th><th>When</th></tr>
+<tr><td>CPU / RAM / disk / temperature</td><td>Beszel <code>http://192.168.150.60:8090</code></td><td>Continuous</td></tr>
+<tr><td>Container and API health, alerts</td><td>Uptime Kuma <code>http://192.168.150.60:3001</code> → Telegram</td><td>Continuous</td></tr>
+<tr><td>Workers</td><td><code>GET /api/v1/health/workers</code></td><td>Continuous (Kuma)</td></tr>
+<tr><td>Database</td><td><code>pg_isready</code> health check; <code>backups/backup.log</code></td><td>Daily</td></tr>
+<tr><td>Redis</td><td><code>redis-cli ping</code> health check</td><td>Continuous</td></tr>
+<tr><td>VMs</td><td>Proxmox UI; <code>qm list</code></td><td>Weekly</td></tr>
+<tr><td>Network / relays</td><td><code>systemctl is-active nas-relay-5433 nas-relay-6379</code></td><td>Weekly</td></tr>
+<tr><td>UPS</td><td><code>upsc ups@localhost ups.status battery.charge</code> on the NAS</td><td>Weekly</td></tr>
+<tr><td>Logs</td><td>NAS: Synology <code>db</code> log driver <span class="tbv">[TO BE VERIFIED retention]</span>; VMs: <code>logs/</code> dirs plus the Docker json-file default</td><td>Monthly</td></tr>
+<tr><td>Backup verification</td><td><code>tail /var/log/sidra-backup-sync.log</code> on Z2; restore test</td><td>Daily / monthly</td></tr>
+<tr><td>Disk health</td><td><code>smartctl -A /dev/sda</code> (Z2 HDD), DSM Storage Manager</td><td>Weekly</td></tr>
+<tr><td>Patching</td><td>DSM, <code>apt upgrade</code> on the VMs and Proxmox; weekends only</td><td>Monthly</td></tr></table>
+<div class="cmd"><span class="where w-any">Any admin shell — weekly health sweep (read-only)</span><pre>ssh nas "cd /volume1/docker/sidra-algo-trading &amp;&amp; scripts/verify-deployment.sh; tail -2 backups/backup.log; /usr/bin/upsc ups@localhost ups.status"
+ssh z2 "tail -2 /var/log/sidra-backup-sync.log; pvesm status; smartctl -A /dev/sda | grep -E 'Reallocated|Pending'"
+ssh research "df -h / /mnt/hdd-research; docker ps --format '{{.Names}} {{.Status}}'"
+ssh sidra@192.168.150.61 "df -h /; free -m; docker ps --format '{{.Names}} {{.Status}}'"</pre></div>
+</section>
+
+<section id="c17">
+<h2>17 · Final installation verification checklist</h2>
+<ul class="check">
+<li>GitHub <code>main</code> is the default branch; the release tag points at the deployed SHA</li>
+<li>The NAS checkout is on <code>main</code>, <code>git status</code> is clean (known untracked files only), and HEAD equals the release SHA</li>
+<li><code>.env</code> is mode 600 and has <code>COMPOSE_FILE</code> with all three files</li>
+<li>postgres, redis, api and web are healthy; caddy is up; the UI loads at <code>https://192.168.150.50:8443</code> with a trusted certificate</li>
+<li><code>alembic_version</code> equals the newest migration in the checkout</li>
+<li>The <code>sidra_research</code> role exists; research is denied on <code>live_order_submissions</code></li>
+<li>The relay units are active on VMs 160 and 161; the NAS <code>authorized_keys</code> matches the template</li>
+<li>VM 161 runs scanner-worker and swing-worker at the release SHA; no scanner or swing runs on the NAS</li>
+<li>VM 160 runs research-worker at the release SHA with no broker secrets</li>
+<li><code>scripts/verify-deployment.sh</code> gives RESULT OK on all 5 services</li>
+<li><code>/api/v1/health/workers</code> shows all workers fresh</li>
+<li><code>check_settings.py</code>: the live state is exactly what Shamseer decided</li>
+<li>The DSM dump task ran (<code>backups/backup.log</code> OK) and the Z2 sync gives SYNCED_AND_VERIFIED</li>
+<li>A restore test passed this month</li>
+<li>The age key and the <code>.env</code> are stored offline</li>
+<li>vzdump of VMs 160/161 is scheduled, and the last run is OK</li>
+<li>UPS status is OL; the Z2 <code>nut-monitor</code> is active</li>
+<li>Uptime Kuma and Beszel show all green; a Telegram test alert arrives</li>
+<li>Upstox connection is OK in the UI (with no order placed during testing)</li>
+</ul>
+</section>
+
+<section id="cfg">
+<h2>Configuration reference</h2>
+<p>Confirm every row before a clean install. Secrets are never written here; they live in the password manager.</p>
+<table><tr><th>Item</th><th>Value</th><th>Source</th></tr>
+<tr><td>LAN subnet</td><td>192.168.150.0/24</td><td>observed</td></tr>
+<tr><td>Gateway / DNS</td><td><span class="tbv">[TO BE VERIFIED]</span></td><td>router</td></tr>
+<tr><td>WAN static IP (Upstox whitelist)</td><td><span class="tbv">[TO BE VERIFIED]</span></td><td>ISP / Upstox portal</td></tr>
+<tr><td>NAS IP / hostname / SSH user</td><td>192.168.150.50 / ShamseerNas / Shamseer_Admin</td><td>observed</td></tr>
+<tr><td>NAS app path</td><td>/volume1/docker/sidra-algo-trading</td><td>observed</td></tr>
+<tr><td>Compose project / volumes prefix</td><td>sidra-algo-trading / intraday-sentinel_*</td><td>repo</td></tr>
+<tr><td>COMPOSE_FILE</td><td>docker-compose.yml:docker-compose.lan-https.yml:docker-compose.nas-volumes.yml</td><td>NAS .env</td></tr>
+<tr><td>UI URL</td><td>https://192.168.150.50:8443</td><td>NAS .env</td></tr>
+<tr><td>Postgres DB / owner role</td><td>intraday_sentinel / intraday_sentinel</td><td>NAS .env</td></tr>
+<tr><td>Postgres / Redis loopback ports</td><td>127.0.0.1:5433 / 127.0.0.1:6379</td><td>docker-compose.yml</td></tr>
+<tr><td>Proxmox host</td><td>pve, 192.168.150.35, root, vmbr0</td><td>observed</td></tr>
+<tr><td>VM 161 / VM 160</td><td>192.168.150.61 / .60, user sidra</td><td>observed</td></tr>
+<tr><td>VM app paths</td><td>/opt/sidra-compute, /opt/sidra (+ /mnt/hdd-research, /opt/sidra-lab, /opt/monitor)</td><td>observed</td></tr>
+<tr><td>VM relay key names</td><td>~/.ssh/nas_relay (comments vm161-sidra-compute-relay, Z2-research-relay)</td><td>observed</td></tr>
+<tr><td>Z2 backup pull key / age key</td><td>/root/.ssh/nas_backup_pull / /root/.config/sidra-backup-age.key</td><td>observed</td></tr>
+<tr><td>UPS</td><td>APC Back-UPS RS 1000G-IN on the NAS, NUT</td><td>observed</td></tr>
+<tr><td>UPS NUT client credentials</td><td><span class="tbv">[TO BE VERIFIED]</span></td><td>DSM UPS page</td></tr>
+<tr><td>Git provider on the NAS</td><td><span class="tbv">[TO BE VERIFIED]</span> (git 2.39.1 present)</td><td>Package Center</td></tr>
+<tr><td>Hyper Backup tasks and targets</td><td><span class="tbv">[TO BE VERIFIED]</span></td><td>DSM</td></tr>
+<tr><td>NAS firewall rules</td><td><span class="tbv">[TO BE VERIFIED]</span></td><td>DSM Security</td></tr>
+<tr><td>Proxmox VM backup target</td><td><span class="tbv">[TO BE VERIFIED]</span> (none today)</td><td>decision</td></tr>
+<tr><td>Off-site backup target</td><td><span class="tbv">[TO BE VERIFIED]</span> (none today)</td><td>decision</td></tr>
+<tr><td>Secrets list</td><td>POSTGRES_PASSWORD, JWT_SECRET, UPSTOX_API_KEY/SECRET/TOKEN_ENCRYPTION_KEY/PIN/TOTP_SECRET/MOBILE_NUMBER, TELEGRAM_BOT_TOKEN/WEBHOOK_SECRET/CONFIG_ENCRYPTION_KEY, FIRSTOCK_*, sidra_research password</td><td>password manager</td></tr></table>
+<footer>Generated from a read-only inventory on 9 Dec 2026 (12:30–12:45 AM IST); deployed commit on all five services at that time: 11becef (claude/epic-knuth-g8brv1). Companion docs: docs/infrastructure/*.md. Host definitions: deploy/.</footer>
+</section>
+</main>
+</div>
+<script>
+(function(){
+  document.querySelectorAll('.cmd').forEach(function(c){
+    var b=document.createElement('button');b.type='button';b.textContent='Copy';
+    b.addEventListener('click',function(){
+      var t=c.querySelector('pre').innerText;
+      var done=function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},1400)};
+      if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t).then(done)}
+      else{var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy')}catch(e){}document.body.removeChild(a);done()}
+    });
+    c.appendChild(b);
+  });
+  var q=document.getElementById('q'),secs=[].slice.call(document.querySelectorAll('main section')),links=[].slice.call(document.querySelectorAll('nav a'));
+  q.addEventListener('input',function(){
+    var v=q.value.trim().toLowerCase();
+    secs.forEach(function(s){var hit=!v||s.textContent.toLowerCase().indexOf(v)>=0;s.classList.toggle('hide',!hit)});
+    links.forEach(function(a){var s=document.querySelector(a.getAttribute('href'));a.parentNode.style.display=(s&&s.classList.contains('hide'))?'none':''});
+  });
+  var nav=document.getElementById('nav');
+  document.getElementById('menu').addEventListener('click',function(){nav.classList.toggle('open')});
+  links.forEach(function(a){a.addEventListener('click',function(){nav.classList.remove('open')})});
+})();
+</script>
+</body>
+</html>

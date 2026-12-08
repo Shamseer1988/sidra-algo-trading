@@ -1,0 +1,74 @@
+# VERBATIM COPY of the file running on the VM, taken read-only on 9 Dec 2026.
+# Keep this copy in step with the VM: copy it to the VM, never edit the VM by hand only.
+# Install: see docs/infrastructure/COMPUTE_VM_SETUP.md / RESEARCH_VM_SETUP.md.
+# SIDRA Compute Node on Proxmox VM 161 (192.168.150.61 | 4 vCPU i7-8700 | 4 GiB RAM + 2 GiB swap).
+# AUDIT NOTE (9 Dec 2026): the "Structurally locked to PAPER mode" line below is NOT accurate. scanner-worker runs
+# APPLICATION_MODE=LIVE and compute.env carries the production DB owner role, JWT_SECRET,
+# Upstox API key/secret and token-encryption key (LIVE set by Shamseer for the 9 Dec live test). See docs/infrastructure/SECURITY_HARDENING.md.
+# Reaches NAS Postgres (127.0.0.1:5433) and Redis (127.0.0.1:6379) through SSH forced-command relays.
+# Structurally locked to PAPER mode: zero live order credentials or live execution enabled on this host.
+name: sidra-compute
+
+services:
+  scanner-worker:
+    build:
+      context: ./src
+      dockerfile: infra/docker/api.Dockerfile
+      args:
+        SIDRA_BUILD_COMMIT: ${SIDRA_BUILD_COMMIT:-unknown}
+    image: sidra-compute:${SIDRA_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    command: ["python", "-m", "app.worker"]
+    network_mode: host
+    env_file: compute.env
+    environment:
+      APPLICATION_MODE: "LIVE"
+      LIVE_TRADING_ENABLED: "true"
+      POSTGRES_HOST: "127.0.0.1"
+      POSTGRES_PORT: "5433"
+      REDIS_URL: "redis://127.0.0.1:6379/0"
+      UPSTOX_PIN: ""
+      UPSTOX_TOTP_SECRET: ""
+      UPSTOX_MOBILE_NUMBER: ""
+      FIRSTOCK_API_KEY: ""
+      FIRSTOCK_PASSWORD: ""
+      FIRSTOCK_TOTP_SECRET: ""
+      FIRSTOCK_USER_ID: ""
+      FIRSTOCK_VENDOR_CODE: ""
+    volumes:
+      - ./logs:/app/logs
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 256
+    mem_limit: 1536m
+
+  swing-worker:
+    image: sidra-compute:${SIDRA_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    command: ["python", "-m", "app.swing_worker"]
+    network_mode: host
+    env_file: compute.env
+    environment:
+      APPLICATION_MODE: "PAPER"
+      LIVE_TRADING_ENABLED: "false"
+      POSTGRES_HOST: "127.0.0.1"
+      POSTGRES_PORT: "5433"
+      REDIS_URL: "redis://127.0.0.1:6379/0"
+      UPSTOX_PIN: ""
+      UPSTOX_TOTP_SECRET: ""
+      UPSTOX_MOBILE_NUMBER: ""
+      FIRSTOCK_API_KEY: ""
+      FIRSTOCK_PASSWORD: ""
+      FIRSTOCK_TOTP_SECRET: ""
+      FIRSTOCK_USER_ID: ""
+      FIRSTOCK_VENDOR_CODE: ""
+    volumes:
+      - ./logs:/app/logs
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 128
+    mem_limit: 512m
