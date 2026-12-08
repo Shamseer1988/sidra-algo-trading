@@ -14,14 +14,21 @@
 import type { TradingControls } from "../components/api";
 
 export type Desk = "intraday" | "swing";
-export type DeskState = { intraday: boolean; swing: boolean };
+/**
+ * ``portfolio`` is the Monthly portfolio desk (real money, Settings > Monthly
+ * portfolio > Live). It has no menu tag -- the Monthly portfolio screens always
+ * show -- but it changes what "both desks off" means: the monthly plan still runs.
+ */
+export type DeskState = { intraday: boolean; swing: boolean; portfolio: boolean };
 
 export function deskState(
   controls: Pick<TradingControls, "intraday_desk_enabled" | "swing_desk_enabled"> | null | undefined,
+  portfolioEnabled = false,
 ): DeskState {
   return {
     intraday: controls?.intraday_desk_enabled ?? true,
     swing: controls?.swing_desk_enabled ?? false,
+    portfolio: portfolioEnabled,
   };
 }
 
@@ -41,15 +48,28 @@ export function visibleSections<Item extends { desk?: Desk }, Section extends { 
 
 export type DeskNotice = { tone: "info" | "warn" | "bad"; title: string; body: string };
 
+const PORTFOLIO_ON = " The Monthly portfolio desk (real money) is on and makes its monthly plan as usual.";
+
 /**
  * What to say above every page, or nothing.
  *
- * Nothing in the normal state (intraday on, swing off). Every other state is
- * one somebody chose and should not forget, so it is stated on every screen in
- * plain words: what stops, and -- the part people worry about -- what does not.
+ * Nothing in the normal state (intraday on, swing off, with or without the
+ * Monthly portfolio desk). Every other state is one somebody chose and should
+ * not forget, so it is stated on every screen in plain words: what stops, and
+ * -- the part people worry about -- what does not.
  */
 export function deskNotice(state: DeskState): DeskNotice | null {
   if (!state.intraday && !state.swing) {
+    if (state.portfolio) {
+      return {
+        tone: "warn",
+        title: "Only the Monthly portfolio desk is on",
+        body:
+          "Intraday and swing trading are off: no new intraday or swing trades. Any position still open keeps its stop " +
+          "and is closed on its own rules." +
+          PORTFOLIO_ON,
+      };
+    }
     return {
       tone: "bad",
       title: "Both trading desks are off",
@@ -62,7 +82,8 @@ export function deskNotice(state: DeskState): DeskNotice | null {
       title: "Intraday trading is off",
       body:
         "No new intraday trades. Intraday positions already open keep their stops and are still closed by the " +
-        "square-off time. Swing trading is on, on paper only.",
+        "square-off time. Swing trading is on, on paper only." +
+        (state.portfolio ? PORTFOLIO_ON : ""),
     };
   }
   if (state.swing) {
@@ -71,7 +92,8 @@ export function deskNotice(state: DeskState): DeskNotice | null {
       title: "Swing trading is on — paper only",
       body:
         "Each evening the swing desk plans and simulates trades with ₹1,00,000 of paper money. No swing order is sent to the " +
-        "broker. Intraday trading is working as normal.",
+        "broker. Intraday trading is working as normal." +
+        (state.portfolio ? PORTFOLIO_ON : ""),
     };
   }
   return null;

@@ -565,6 +565,33 @@ export type PortfolioLiveLine = { n: number; side: "BUY" | "SELL"; token: string
 export type FillReading = { source: "KITE" | "CSV" | "MANUAL"; read_at: string; filename?: string; lines: { n: number; filled: number; average_price: string | null }[]; outside: { symbol: string; side: string; quantity: number; average_price: string | null; note: string }[]; warnings: string[] };
 export type PortfolioLivePlan = { id: string; created_on: string; month: string; variant: string; mode?: string; status: string; lines: PortfolioLiveLine[]; warnings: string[]; refused: string | null; value?: string; peak_value?: string; drawdown?: string; buys_halted?: boolean; cash?: string; signal_date?: string; reading?: FillReading | null; confirmations?: { at: string; tds: string; cash_change: string }[] };
 export type PortfolioLive = { settings: PortfolioLiveSettings; book: { started_on: string; contributed: string; cash: string; peak_value: string; sip_total?: string; lots: { token: string; symbol: string; quantity: number; buy_date: string; price: string }[] } | null; plan: PortfolioLivePlan | null; today: string; disclaimer: string; tax: { tds_estimated: string; tds_actual: string; refunds: string }; zerodha: { token_valid_until: string | null }; order_text: string; variants?: PortfolioVariantInfo[] };
+export type PortfolioHoldingRow = { token: string; symbol: string; sector: string; quantity: number; buy_date: string; buy_price: number; cost: number; last_close: number | null; value: number | null; pnl: number | null; pnl_pct: number | null; weight_pct: number | null; days_held: number; term: "STCG" | "LTCG"; days_to_ltcg: number };
+export type PortfolioCurvePoint = { month: string; contributed: number; value: number; benchmark_value: number; nav_index: number; benchmark_index: number; drawdown_pct: number; benchmark_drawdown_pct: number };
+export type PortfolioSectorSlice = { sector: string; value: number; weight_pct: number; symbols: string[] };
+export type PortfolioLedgerEntry = { kind: "CASH" | "TAX_REFUND"; date: string; amount: string; note: string };
+export type PortfolioAnalytics = {
+  today: string;
+  variant: string;
+  enabled: boolean;
+  mode: string;
+  book: { started_on: string | null; contributed: number; withdrawn: number; cash: number; value: number; gain: number; prices_as_of: string | null; months: Record<string, { attempts?: number; done?: string }> } | null;
+  holdings: PortfolioHoldingRow[];
+  sectors: PortfolioSectorSlice[];
+  ledger: PortfolioLedgerEntry[];
+  rule_curve: { source: string; points: PortfolioCurvePoint[]; xirr: number | null; benchmark_xirr: number | null; max_drawdown_pct: number | null };
+};
+export type PortfolioSleeve = { variant: string; weight: number };
+export type PortfolioSleevePlan = {
+  sleeves: PortfolioSleeve[];
+  rebalance_day: number;
+  preset: string | null;
+  presets: { id: string; label: string; sleeves: PortfolioSleeve[] }[];
+  targets: { symbol: string; weight_pct: number; sleeves: string[] }[];
+  as_of: string | null;
+  live_variant: string;
+  applies_to_live: boolean;
+  note: string;
+};
 export type SafetyStatus = { paper_tracking_enabled: boolean; application_mode: string; live_trading_enabled: boolean; live_execution_available: boolean; emergency_stop_active: boolean; emergency_stop_reason: string | null; emergency_stop_source: string | null; emergency_stop_at: string | null };
 export type DrawdownBreaker = { level: "OK" | "REDUCED" | "HALTED" | "WEEK_HALTED" | string; blocks_entries: boolean; risk_multiplier: string; detail: string; capital: string; baseline_date: string; cumulative_net: string; peak_net: string; drawdown_rs: string; week_net: string; reduce_at_rs: string; halt_at_rs: string; week_halt_at_rs: string; last_reset_reason: string | null; last_reset_at: string | null };
 export type TelegramStatus = { configured: boolean; webhook_configured: boolean; inbound_enabled: boolean; detail: string };
@@ -816,6 +843,10 @@ export const api = {
   portfolioRuns: (book: string) => request<PortfolioRun[]>(`/portfolio/runs/${encodeURIComponent(book)}`),
   portfolioPreview: () => request<PortfolioPreview>("/portfolio/preview"),
   portfolioLive: () => request<PortfolioLive>("/portfolio/live"),
+  portfolioAnalytics: () => request<PortfolioAnalytics>("/portfolio/live/analytics"),
+  portfolioSleeves: () => request<PortfolioSleevePlan>("/portfolio/sleeves"),
+  savePortfolioSleeves: (value: { sleeves: PortfolioSleeve[]; rebalance_day: number; reason: string }) =>
+    request<PortfolioSleevePlan>("/portfolio/sleeves", { method: "PUT", body: JSON.stringify(value) }),
   savePortfolioLiveSettings: (value: PortfolioLiveSettings & { reason: string }) =>
     request<PortfolioLiveSettings>("/portfolio/live/settings", { method: "PUT", body: JSON.stringify(value) }),
   approvePortfolioPlan: (planId: string) =>

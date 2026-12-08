@@ -76,7 +76,7 @@ export function SettingsPanel({
   telegram,
   onTelegram,
   onRegisterWebhook,
-  desks = { intraday: true, swing: false },
+  desks = { intraday: true, swing: false, portfolio: false },
   onOpen,
 }: {
   tab: string;

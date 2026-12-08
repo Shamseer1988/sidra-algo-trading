@@ -167,7 +167,16 @@ export function AppShell() {
   // A desk switch saved in Settings reloads the shell at once rather than at the
   // next 15-second poll, so the menu and the banner never contradict the switch.
   useEffect(() => { const reload = () => void load(); window.addEventListener("sidra:controls-saved", reload); return () => window.removeEventListener("sidra:controls-saved", reload); }, [load]);
-  const desks = useMemo(() => deskState(controls), [controls]);
+  // The Monthly portfolio desk's own switch (Monthly portfolio > Live). Read once
+  // per sign-in and after a settings save; unknown means off, which renders the
+  // banner exactly as before the portfolio desk existed.
+  const [portfolioOn, setPortfolioOn] = useState(false);
+  const loadPortfolioDesk = useCallback(async () => {
+    try { setPortfolioOn(Boolean((await api.portfolioLive()).settings.enabled)); } catch { setPortfolioOn(false); }
+  }, []);
+  useEffect(() => { if (user) void loadPortfolioDesk(); }, [loadPortfolioDesk, user]);
+  useEffect(() => { const reload = () => void loadPortfolioDesk(); window.addEventListener("sidra:controls-saved", reload); return () => window.removeEventListener("sidra:controls-saved", reload); }, [loadPortfolioDesk]);
+  const desks = useMemo(() => deskState(controls, portfolioOn), [controls, portfolioOn]);
   // A screen whose desk was just switched off is not left on display.
   useEffect(() => {
     const item = navigationSections.flatMap((section) => section.items).find((entry) => entry.id === active);
@@ -243,7 +252,7 @@ export function AppShell() {
   let content: ReactNode;
   switch (active) {
     case "dashboard":
-      content = <Dashboard services={services} scanner={scanner} safety={safety} signals={signals} canOperate={Boolean(canOperate)} onStart={() => void scannerAction("start")} onStop={() => void scannerAction("stop")} onRefresh={() => { setGlanceRevision((value) => value + 1); refreshAll(); }} onOpenOrders={() => { orderSource.setSource("paper"); selectWorkspace("orders"); setTab("positions"); }} onOpenHistory={() => selectWorkspace("history")} onOpenReports={() => { selectWorkspace("reports"); setTab("strategies"); }} revision={glanceRevision} controls={controls} intraday={desks.intraday} />;
+      content = <Dashboard services={services} scanner={scanner} safety={safety} signals={signals} canOperate={Boolean(canOperate)} onStart={() => void scannerAction("start")} onStop={() => void scannerAction("stop")} onRefresh={() => { setGlanceRevision((value) => value + 1); refreshAll(); }} onOpenOrders={() => { orderSource.setSource("paper"); selectWorkspace("orders"); setTab("positions"); }} onOpenHistory={() => selectWorkspace("history")} onOpenReports={() => { selectWorkspace("reports"); setTab("strategies"); }} onOpenPortfolio={() => selectWorkspace("portfolio")} revision={glanceRevision} controls={controls} intraday={desks.intraday} />;
       break;
     case "strategies":
       content = showing === "builder" ? <StrategyBuilder isAdmin={Boolean(isAdmin)} onMessage={setMessage} onOpenControlCenter={() => setTab("control")} onOpenPortfolio={() => selectWorkspace("portfolio")} /> : <StrategiesPanel isAdmin={Boolean(isAdmin)} onMessage={setMessage} onOpenBuilder={() => setTab("builder")} onOpenPortfolio={() => selectWorkspace("portfolio")} />;
@@ -276,7 +285,7 @@ export function AppShell() {
       content = <SwingWorkspace tab={showing ?? "portfolio"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
       break;
     case "portfolio":
-      content = <PortfolioWorkspace tab={showing ?? "books"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
+      content = <PortfolioWorkspace tab={showing ?? "overview"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
       break;
     case "research":
       content = <ResearchLab tab={showing ?? "overview"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;

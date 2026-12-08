@@ -12,6 +12,7 @@ import {
   type PortfolioSettings,
 } from "../../components/api";
 import { PortfolioLivePanel } from "./portfolio-live";
+import { PortfolioOverviewPanel, SleevePlanner } from "./portfolio-pro";
 
 /**
  * The monthly portfolio desk, on paper.
@@ -318,8 +319,12 @@ export function PortfolioWorkspace({ tab, isAdmin = false, onMessage }: { tab: s
 
   return (
     <section className="mt-6 space-y-5" data-testid="portfolio-workspace">
-      {tab === "live" ? null : <Banner overview={overview} onRefresh={() => void load()} />}
-      {tab === "live" ? (
+      {tab === "live" || tab === "overview" || tab === "sleeves" ? null : <Banner overview={overview} onRefresh={() => void load()} />}
+      {tab === "overview" ? (
+        <PortfolioOverviewPanel onMessage={onMessage} />
+      ) : tab === "sleeves" ? (
+        <SleevePlanner isAdmin={isAdmin} onMessage={onMessage} />
+      ) : tab === "live" ? (
         <PortfolioLivePanel isAdmin={isAdmin} onMessage={onMessage} />
       ) : tab === "preview" ? (
         <PreviewPanel onMessage={onMessage} />

@@ -3,6 +3,7 @@
 import { AlertTriangle, Check, ClipboardCopy, Download, LogIn, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
+import { ExecutionStepper } from "./portfolio-pro";
 import { api, type NseCalendar, type PortfolioLive, type PortfolioLivePlan, type PortfolioLiveSettings, type PortfolioVariantInfo } from "../../components/api";
 
 /**
@@ -83,6 +84,8 @@ export function PortfolioLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; o
             : "Switched off: no plan is made."}
         </p>
       </div>
+
+      {data.settings.enabled ? <ExecutionStepper plan={plan} manual={manual} /> : null}
 
       {manual ? (
         <div className="panel flex flex-col gap-3 rounded-md p-4 sm:flex-row sm:items-center" data-testid="zerodha-login">

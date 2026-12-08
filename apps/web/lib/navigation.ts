@@ -135,10 +135,12 @@ export const workspaceTabs: Partial<Record<WorkspaceId, WorkspaceTab[]>> = {
     { id: "data", label: "Data & events" },
   ],
   portfolio: [
+    { id: "overview", label: "Overview" },
     { id: "books", label: "Books" },
     { id: "preview", label: "If the month ended today" },
     { id: "history", label: "Months" },
     { id: "live", label: "Live (real money)" },
+    { id: "sleeves", label: "Sleeve planner" },
     { id: "settings", label: "Settings" },
   ],
   settings: [
