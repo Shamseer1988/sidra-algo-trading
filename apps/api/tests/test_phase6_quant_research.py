@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import gzip
+import importlib.util
 import json
 import math
 import random
@@ -46,6 +47,17 @@ def _write_gz_csv(path: Path, header: list[str], rows: list[list]) -> None:
         w.writerows(rows)
 
 
+# The Parquet lake runs on the research VM, whose image installs the ``research``
+# extra (pyarrow, duckdb). The NAS API image does not, and should not carry
+# ~100 MB of libraries it never uses, so these two tests skip there instead of
+# failing ``scripts/run-tests.sh``. CI installs the extra and still runs them.
+requires_parquet = pytest.mark.skipif(
+    importlib.util.find_spec("pyarrow") is None or importlib.util.find_spec("duckdb") is None,
+    reason="needs the research extra (pyarrow, duckdb); installed on the research VM and in CI",
+)
+
+
+@requires_parquet
 def test_parquet_minute_conversion_manifest_tamper_and_duckdb_benchmark(tmp_path: Path):
     src = tmp_path / "research_data" / "mini-1m"
     pq_root = tmp_path / "parquet"
@@ -119,6 +131,7 @@ def test_parquet_minute_conversion_manifest_tamper_and_duckdb_benchmark(tmp_path
     assert any(m.startswith("sha_mismatch:") for m in tampered["mismatches"])
 
 
+@requires_parquet
 def test_bhavcopy_parquet_and_duckdb_pit_top_universe(tmp_path: Path):
     bhav_dir = tmp_path / "bhavcopy"
     pq_root = tmp_path / "parquet"
