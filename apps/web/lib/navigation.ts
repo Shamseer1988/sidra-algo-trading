@@ -119,13 +119,10 @@ export const workspaceTabs: Partial<Record<WorkspaceId, WorkspaceTab[]>> = {
     { id: "quality", label: "Execution quality" },
   ],
   research: [
-    { id: "overview", label: "Overview" },
     { id: "studies", label: "Studies" },
     { id: "forward", label: "Forward tests" },
     { id: "experiments", label: "Experiments" },
-    { id: "backtesting", label: "Backtesting" },
-    { id: "datasets", label: "Datasets" },
-    { id: "jobs", label: "Jobs" },
+    { id: "data", label: "Data & jobs" },
   ],
   swing: [
     { id: "portfolio", label: "Portfolio" },
@@ -144,18 +141,57 @@ export const workspaceTabs: Partial<Record<WorkspaceId, WorkspaceTab[]>> = {
     { id: "settings", label: "Settings" },
   ],
   settings: [
-    { id: "general", label: "General" },
-    { id: "intraday", label: "Intraday trading" },
-    { id: "swing", label: "Swing trading" },
-    { id: "connections", label: "Connections" },
-    { id: "charges", label: "Charges" },
-    { id: "alerts", label: "Alerts" },
-    { id: "data", label: "Market data" },
-    { id: "security", label: "Sessions" },
-    { id: "users", label: "Users" },
-    { id: "setup", label: "Setup checklist" },
+    { id: "setup", label: "Setup & Status" },
+    { id: "desks", label: "Desks & Trading" },
+    { id: "brokers", label: "Brokers & Data Hub" },
+    { id: "alerts", label: "Notifications & Approvals" },
+    { id: "charges", label: "Charges & Rate Cards" },
+    { id: "account", label: "Account, Access & Backups" },
   ],
 };
+
+/**
+ * Settings has six guided tabs; three of them hold sections. A section id is the
+ * old tab id (``connections``, ``intraday``, ``users``...), so every deep link
+ * and every ``setTab("general")`` written before the regrouping still lands on
+ * the same form.
+ */
+export const settingsSections: Record<string, WorkspaceTab[]> = {
+  desks: [
+    { id: "general", label: "Desks" },
+    { id: "intraday", label: "Intraday trading" },
+    { id: "swing", label: "Swing trading" },
+  ],
+  brokers: [
+    { id: "connections", label: "Connections" },
+    { id: "data", label: "Market data feed" },
+    { id: "hub", label: "Data Hub" },
+  ],
+  account: [
+    { id: "users", label: "Users" },
+    { id: "security", label: "My sessions" },
+    { id: "revisions", label: "Backups & revisions" },
+  ],
+};
+
+const SETTINGS_ALIASES: Record<string, string> = { trading: "general", indicators: "intraday" };
+
+/** Where a settings address points: the tab to highlight and the section inside it. */
+export function settingsLocation(raw: string | null | undefined): { tab: string; section: string | null } {
+  const id = SETTINGS_ALIASES[raw ?? ""] ?? raw ?? "setup";
+  if (workspaceTabs.settings?.some((item) => item.id === id)) {
+    return { tab: id, section: settingsSections[id]?.[0]?.id ?? null };
+  }
+  for (const [tab, sections] of Object.entries(settingsSections)) {
+    if (sections.some((item) => item.id === id)) return { tab, section: id };
+  }
+  return { tab: "setup", section: null };
+}
+
+/** True for any settings address the shell should accept: a tab, a section, or an old alias. */
+export function isSettingsAddress(raw: string): boolean {
+  return settingsLocation(raw).tab !== "setup" || raw === "setup";
+}
 
 export function defaultTab(workspace: WorkspaceId): string | null {
   return workspaceTabs[workspace]?.[0]?.id ?? null;

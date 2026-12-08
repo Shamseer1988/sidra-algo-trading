@@ -67,14 +67,57 @@ type HoldoutSummary = {
 const r = (value: number | null | undefined, digits = 3) => (value === null || value === undefined ? "—" : value.toFixed(digits));
 const pct = (part: number, whole: number) => (whole ? `${((part / whole) * 100).toFixed(1)}%` : "—");
 
+/**
+ * Four tabs (Stage 3D): Studies (the lab overview, then every study), Forward
+ * tests, Experiments (pre-registered experiments, with the backtesting lab as a
+ * section), and Data & jobs (datasets, then the job queue). The old tab ids
+ * still work: the shell maps them, and this component accepts them too.
+ */
 export function ResearchLab({ tab, isAdmin, onMessage }: Props) {
-  if (tab === "studies") return <Studies isAdmin={isAdmin} onMessage={onMessage} />;
   if (tab === "forward") return <ForwardTests isAdmin={isAdmin} onMessage={onMessage} />;
-  if (tab === "datasets") return <Datasets isAdmin={isAdmin} onMessage={onMessage} />;
-  if (tab === "jobs") return <Jobs isAdmin={isAdmin} onMessage={onMessage} />;
-  if (tab === "experiments") return <Experiments isAdmin={isAdmin} onMessage={onMessage} />;
-  if (tab === "backtesting") return <BacktestingWorkspace isAdmin={isAdmin} onMessage={onMessage} />;
-  return <Overview onMessage={onMessage} />;
+  if (tab === "data" || tab === "datasets" || tab === "jobs") {
+    return (
+      <div className="space-y-8">
+        <Datasets isAdmin={isAdmin} onMessage={onMessage} />
+        <Jobs isAdmin={isAdmin} onMessage={onMessage} />
+      </div>
+    );
+  }
+  if (tab === "experiments" || tab === "backtesting") {
+    return <ExperimentsTab initial={tab === "backtesting" ? "backtests" : "experiments"} isAdmin={isAdmin} onMessage={onMessage} />;
+  }
+  return (
+    <div className="space-y-8">
+      <Overview onMessage={onMessage} />
+      <Studies isAdmin={isAdmin} onMessage={onMessage} />
+    </div>
+  );
+}
+
+function ExperimentsTab({ initial, isAdmin, onMessage }: { initial: "experiments" | "backtests"; isAdmin: boolean; onMessage: (m: string) => void }) {
+  const [section, setSection] = useState<"experiments" | "backtests">(initial);
+  return (
+    <div>
+      <div className="mt-4 flex flex-wrap gap-2" data-testid="research-sections">
+        {(
+          [
+            ["experiments", "Pre-registered experiments"],
+            ["backtests", "Backtests"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            aria-pressed={section === id}
+            onClick={() => setSection(id)}
+            className={`secondary-button px-3 py-1.5 text-xs ${section === id ? "border-sky-400/60 text-sky-200" : ""}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {section === "backtests" ? <BacktestingWorkspace isAdmin={isAdmin} onMessage={onMessage} /> : <Experiments isAdmin={isAdmin} onMessage={onMessage} />}
+    </div>
+  );
 }
 
 function Header({ eyebrow, title, copy, onRefresh, loading }: { eyebrow: string; title: string; copy: string; onRefresh: () => void; loading: boolean }) {
