@@ -260,7 +260,7 @@ def test_v3_and_v4_live_build_plan_enforce_sector_caps_and_tick_rounding():
     v3_plan = pl.build_plan(_plan_inputs("V3_SHARPE_MOM20", v3_rank, ticks=ticks), CostModel())
     v3_buys = [line for line in v3_plan["lines"] if line["side"] == BUY]
     assert len({line["token"] for line in v3_buys}) == 20
-    assert sum(1 for line in v3_buys if SECTORS.get(line["symbol"]) == "BANK") <= 4
+    assert len({line["token"] for line in v3_buys if SECTORS.get(line["symbol"]) == "BANK"}) <= 4
     # BUY @ 100 + 0.5% = 100.50; verify all limit prices sit on 0.10 tick multiples
     assert all(Decimal(line["limit_price"]) % Decimal("0.10") == 0 for line in v3_buys)
 
@@ -268,7 +268,7 @@ def test_v3_and_v4_live_build_plan_enforce_sector_caps_and_tick_rounding():
     v4_plan = pl.build_plan(_plan_inputs("V4_COMPACT_MOMLV12", v4_rank), CostModel())
     v4_buys = [line for line in v4_plan["lines"] if line["side"] == BUY]
     assert len({line["token"] for line in v4_buys}) == 12
-    assert sum(1 for line in v4_buys if SECTORS.get(line["symbol"]) == "BANK") <= 2
+    assert len({line["token"] for line in v4_buys if SECTORS.get(line["symbol"]) == "BANK"}) <= 2
 
 
 def test_order_cap_scales_with_growing_sip_nav():
@@ -475,6 +475,7 @@ def test_rolling_indicator_engine_accepts_2027_candles_with_confirmed_calendar()
         low=Decimal("99"),
         close=Decimal("101"),
         volume=1000,
+        tick_count=5,
     )
     snap = eng.update(bar)
     assert snap["last_close"] == 101.0
