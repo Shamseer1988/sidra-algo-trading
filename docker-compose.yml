@@ -37,9 +37,11 @@ services:
       retries: 10
     networks: [internal]
 
-  # The application services below are one deployment: rebuild them
-  # together, from one commit, every time --
-  #   SIDRA_BUILD_COMMIT=$(git rev-parse HEAD) docker compose up -d --build api scanner-worker swing-worker research-worker web
+  # The application services are one deployment, on three hosts since 7 Dec
+  # 2026: api + web here on the NAS; scanner-worker + swing-worker on VM 161
+  # (/opt/sidra-compute); research-worker on VM 160 (/opt/sidra). On the NAS:
+  # rebuild from one commit, every time --
+  #   SIDRA_BUILD_COMMIT=$(git rev-parse HEAD) docker compose up -d --build api web
   # and check the result with scripts/verify-deployment.sh.
   api:
     build:
