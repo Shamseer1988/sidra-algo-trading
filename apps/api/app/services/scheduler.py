@@ -32,6 +32,7 @@ def active_scheduler() -> AsyncIOScheduler | None:
     """Return the running process-wide APScheduler instance, if started."""
     return _active_scheduler
 
+
 # Redis key that surfaces the last auto-auth result to the status API
 AUTO_AUTH_STATUS_KEY = "upstox:auto_auth:last_result"
 
@@ -710,6 +711,19 @@ def _make_session_open_job(settings: Settings, calendar: TradingCalendar):
                 {"step": result.step, "detail": result.detail, "findings": result.findings},
             )
         logger.info("scheduler.session_open_finished", opened=result.opened, step=result.step)
+        if result.step == "runtime":
+            # A paper runtime: nothing to open, but the day must still be scanned.
+            # On 8 Dec 2026 nothing started the scanner and no strategy ran until
+            # 15:32. Only a failure is announced; a normal paper morning is quiet.
+            from app.services.scanner_watchdog import send_watch_alert, start_paper_session
+
+            paper = await start_paper_session(settings)
+            await _persist_audit(
+                "scheduler.paper_session_started" if paper.ok else "scheduler.paper_session_refused",
+                {"step": paper.step, "detail": paper.detail},
+            )
+            if not paper.ok:
+                await send_watch_alert(settings, paper)
         # A runtime that is not live refuses on every weekday by design; alerting
         # on that would train the operator to ignore this channel.
         if result.step != "runtime":
@@ -719,6 +733,27 @@ def _make_session_open_job(settings: Settings, calendar: TradingCalendar):
                 logger.warning("scheduler.calendar_note_failed", error=str(exc))
                 warning = None
             await send_session_open_alert(settings, result, calendar_warning=warning)
+
+    return _job
+
+
+def _make_scanner_watchdog_job(settings: Settings, calendar: TradingCalendar):
+    """At 09:40, a trading day with no strategy evaluation since 09:15 is reported."""
+
+    async def _job() -> None:
+        from app.services.scanner_watchdog import check_scanner_activity, send_watch_alert
+
+        try:
+            outcome = await check_scanner_activity(settings, await _effective_calendar(settings, calendar))
+        except Exception as exc:  # noqa: BLE001 - a watchdog that crashes reports nothing
+            logger.exception("scheduler.scanner_watchdog_error")
+            from app.services.scanner_watchdog import WatchOutcome
+
+            outcome = WatchOutcome(False, "idle", f"The scanner check itself failed: {type(exc).__name__}: {exc}")
+        logger.info("scheduler.scanner_watchdog", ok=outcome.ok, step=outcome.step)
+        if not outcome.ok:
+            await _persist_audit("scheduler.scanner_idle", {"detail": outcome.detail})
+            await send_watch_alert(settings, outcome)
 
     return _job
 
@@ -1091,6 +1126,17 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         # Deliberately short: a container that comes up at 11:00 must not decide
         # the morning's reconcile is still good enough to arm on.
         misfire_grace_time=900,
+    )
+
+    # 25 minutes into the session, paper or live: was anything evaluated at all?
+    scheduler.add_job(
+        _make_scanner_watchdog_job(settings, calendar),
+        trigger=CronTrigger(day_of_week="mon-fri", hour=9, minute=40, timezone="Asia/Kolkata"),
+        id="scanner_watchdog",
+        name="Scanner activity check (09:40 IST)",
+        replace_existing=True,
+        misfire_grace_time=1800,
+        max_instances=1,
     )
 
     # Every ten minutes while the exchange is open. The job is inert unless the
