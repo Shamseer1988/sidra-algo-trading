@@ -474,3 +474,155 @@ async def manual_refund(
         return await pm.record_refund(session, request.day, request.amount, request.note, user.id)
     except ValueError as exc:
         raise _conflict(exc) from exc
+
+
+# ---------------------------------------------------------------- analytics and the sleeve planner (read-mostly)
+
+
+@router.get("/live/analytics")
+async def live_analytics(session: DbSession, _: CurrentUser) -> dict:
+    """Holdings with STCG/LTCG tags, sector allocation, and the rule's growth curve. Writes nothing."""
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from app.db.models import PortfolioRun
+    from app.services import portfolio_analytics as pa
+    from app.services import portfolio_live as pl
+    from app.services.swing_data import load_daily
+
+    today = _today()
+    cfg = await pl.live_settings(session)
+    book = await pl.book(session)
+    lots = list((book or {}).get("lots") or [])
+    closes: dict[str, float | None] = {}
+    as_of: str | None = None
+    for token in sorted({lot["token"] for lot in lots}):
+        last = (await load_daily(session, token, from_date=today - timedelta(days=15)))[-1:]
+        closes[token] = float(last[0].close) if last else None
+        if last and (as_of is None or last[0].session_date.isoformat() > as_of):
+            as_of = last[0].session_date.isoformat()
+    cash = float((book or {}).get("cash") or 0)
+    holdings = pa.live_holdings(lots, closes, today)
+    value = pa.with_weights(holdings, cash)
+    contributed = float((book or {}).get("contributed") or 0)
+    withdrawn = float((book or {}).get("withdrawn") or 0)
+
+    rows = (
+        await session.scalars(
+            select(PortfolioRun).where(PortfolioRun.book_id == cfg.variant).order_by(PortfolioRun.month)
+        )
+    ).all()
+    curve = pa.growth_curve(
+        [
+            pa.MonthPoint(r.month, float(r.contribution), float(r.value_after), float(r.benchmark_value_after))
+            for r in rows
+        ]
+    )
+    flows = [(r.fill_date, -float(r.contribution)) for r in rows]
+    last_run = rows[-1] if rows else None
+    xirr = pd.xirr([*flows, (last_run.fill_date, float(last_run.value_after))]) if last_run else None
+    bench_xirr = pd.xirr([*flows, (last_run.fill_date, float(last_run.benchmark_value_after))]) if last_run else None
+    tax = (book or {}).get("tax") or {}
+    return {
+        "today": today.isoformat(),
+        "variant": cfg.variant,
+        "enabled": cfg.enabled,
+        "mode": cfg.mode,
+        "book": None
+        if book is None
+        else {
+            "started_on": book.get("started_on"),
+            "contributed": contributed,
+            "withdrawn": withdrawn,
+            "cash": cash,
+            "value": round(value, 2),
+            "gain": round(value + withdrawn - contributed, 2),
+            "prices_as_of": as_of,
+            "months": book.get("months") or {},
+        },
+        "holdings": holdings,
+        "sectors": pa.sector_allocation(holdings, cash),
+        "ledger": sorted(
+            [{"kind": "CASH", **entry} for entry in (book or {}).get("cash_adjustments") or []]
+            + [{"kind": "TAX_REFUND", **entry} for entry in tax.get("refunds") or []],
+            key=lambda e: e["date"],
+            reverse=True,
+        ),
+        "rule_curve": {
+            "source": f"Paper book of {cfg.variant}: the same rule, filled monthly on paper.",
+            "points": curve,
+            "xirr": xirr,
+            "benchmark_xirr": bench_xirr,
+            "max_drawdown_pct": pa.max_drawdown_pct(curve),
+        },
+    }
+
+
+class SleevePlanRequest(BaseModel):
+    sleeves: list[dict]
+    rebalance_day: int = 1
+    reason: str = Field(min_length=10, max_length=300)
+
+
+@router.get("/sleeves")
+async def get_sleeves(session: DbSession, settings: AppSettings, _: CurrentUser) -> dict:
+    """The saved sleeve split, its presets, and the blended targets from the last stored close."""
+    from app.services import portfolio_analytics as pa
+    from app.services import portfolio_live as pl
+
+    row = await session.get(ApplicationSetting, pa.SLEEVES_KEY)
+    try:
+        plan = pa.SleevePlan.model_validate(row.value if row and isinstance(row.value, dict) else {})
+    except ValidationError:
+        plan = pa.SleevePlan()
+    preview = await pr.preview(session, settings.upstox_nifty_benchmark_key, nifty200(), _today())
+    picks = {v: [item["symbol"] for item in items] for v, items in (preview.get("variants") or {}).items()}
+    live = await pl.live_settings(session)
+    return {
+        **plan.model_dump(),
+        "preset": plan.preset(),
+        "presets": [
+            {"id": key, "label": pa.PRESET_LABELS[key], "sleeves": sleeves} for key, sleeves in pa.PRESETS.items()
+        ],
+        "targets": pa.blend_targets(plan, picks),
+        "as_of": preview.get("as_of"),
+        "live_variant": live.variant,
+        "applies_to_live": False,
+        "note": (
+            "Planner only. The live desk keeps running the single rule in Live settings "
+            f"({live.variant}) and rebalances on the first trading day of the month."
+        ),
+    }
+
+
+@router.put("/sleeves")
+async def save_sleeves(
+    request: SleevePlanRequest,
+    session: DbSession,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """Save the sleeve split. Revisioned and audited; it does not change the live desk's plan."""
+    from app.services import portfolio_analytics as pa
+
+    try:
+        plan = pa.SleevePlan(sleeves=request.sleeves, rebalance_day=request.rebalance_day)
+    except ValidationError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, exc.errors()[0]["msg"]) from exc
+    row = await session.get(ApplicationSetting, pa.SLEEVES_KEY)
+    before = row.value if row and isinstance(row.value, dict) else {}
+    after = plan.model_dump()
+    if row is None:
+        session.add(ApplicationSetting(key=pa.SLEEVES_KEY, value=after, updated_by_user_id=user.id))
+    else:
+        row.value, row.updated_by_user_id = after, user.id
+    await record_revision(session, pa.SLEEVES_KEY, after, summarise(before, after), changed_by_user_id=user.id)
+    session.add(
+        AuditLog(
+            user_id=user.id,
+            event_type="settings.portfolio_sleeves_changed",
+            metadata_json={"from": before, "to": after, "reason": request.reason},
+        )
+    )
+    await session.commit()
+    return {**after, "preset": plan.preset()}

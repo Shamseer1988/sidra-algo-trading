@@ -4214,3 +4214,140 @@ test.describe("Stage 3A UI bug fixes & live safety UI", () => {
     await expect.poll(() => stops.length).toBe(1);
   });
 });
+
+const STAGE3C_LIVE = {
+  settings: { enabled: true, variant: "V3_SHARPE_MOM20", capital: 500000, limit_band_percent: 0.5, mode: "MANUAL", broker: "ZERODHA", monthly_sip: 100000, tax_regime: "NRI_TDS" },
+  book: { started_on: "2025-11-03", contributed: "1300000", cash: "20000", peak_value: "1500000", lots: [] },
+  plan: {
+    id: "plan-dec",
+    created_on: "2026-12-01",
+    month: "2026-12",
+    variant: "V3_SHARPE_MOM20",
+    status: "OPEN",
+    lines: [{ n: 1, side: "BUY", token: "T1", symbol: "HDFCBANK", quantity: 10, ref_price: "1000", limit_price: "1005", reason: "top 20", status: "PENDING", filled: 0, average_price: null, detail: "", applied: 0 }],
+    warnings: [],
+    refused: null,
+  },
+  today: "2026-12-08",
+  disclaimer: "Real money.",
+  tax: { tds_estimated: "0", tds_actual: "0", refunds: "0" },
+  zerodha: { token_valid_until: null },
+  order_text: "BUY HDFCBANK 10 @ 1005",
+  variants: [],
+};
+const curvePoint = (month: string, nav: number, bench: number, dd: number) => ({ month, contributed: 100000, value: nav * 1000, benchmark_value: bench * 1000, nav_index: nav, benchmark_index: bench, drawdown_pct: dd, benchmark_drawdown_pct: 0 });
+const STAGE3C_ANALYTICS = {
+  today: "2026-12-08",
+  variant: "V3_SHARPE_MOM20",
+  enabled: true,
+  mode: "MANUAL",
+  book: { started_on: "2025-11-03", contributed: 1300000, withdrawn: 0, cash: 20000, value: 1452000, gain: 152000, prices_as_of: "2026-12-07", months: {} },
+  holdings: [
+    { token: "T1", symbol: "HDFCBANK", sector: "BANK", quantity: 400, buy_date: "2025-11-03", buy_price: 1500, cost: 600000, last_close: 1800, value: 720000, pnl: 120000, pnl_pct: 20, weight_pct: 49.6, days_held: 400, term: "LTCG", days_to_ltcg: 0 },
+    { token: "T2", symbol: "TRENT", sector: "Other (unmapped)", quantity: 100, buy_date: "2026-10-01", buy_price: 6800, cost: 680000, last_close: 7120, value: 712000, pnl: 32000, pnl_pct: 4.71, weight_pct: 49.03, days_held: 68, term: "STCG", days_to_ltcg: 298 },
+  ],
+  sectors: [
+    { sector: "BANK", value: 720000, weight_pct: 49.59, symbols: ["HDFCBANK"] },
+    { sector: "Other (unmapped)", value: 712000, weight_pct: 49.04, symbols: ["TRENT"] },
+    { sector: "Cash", value: 20000, weight_pct: 1.38, symbols: [] },
+  ],
+  ledger: [{ kind: "TAX_REFUND", date: "2026-07-31", amount: "15600", note: "LTCG exemption refund" }],
+  rule_curve: {
+    source: "Paper book of V3_SHARPE_MOM20: the same rule, filled monthly on paper.",
+    points: [curvePoint("2026-09-01", 100, 100, 0), curvePoint("2026-10-01", 94, 98, -6), curvePoint("2026-11-01", 104, 101, 0), curvePoint("2026-12-01", 110, 102, 0)],
+    xirr: 0.214,
+    benchmark_xirr: 0.112,
+    max_drawdown_pct: -6,
+  },
+};
+const STAGE3C_SLEEVES = {
+  sleeves: [{ variant: "V3_SHARPE_MOM20", weight: 100 }],
+  rebalance_day: 1,
+  preset: "V3_100",
+  presets: [
+    { id: "V3_100", label: "100% V3_SHARPE_MOM20", sleeves: [{ variant: "V3_SHARPE_MOM20", weight: 100 }] },
+    { id: "V3_60_V2_40", label: "60% V3_SHARPE_MOM20 + 40% V2_MOMLV20", sleeves: [{ variant: "V3_SHARPE_MOM20", weight: 60 }, { variant: "V2_MOMLV20", weight: 40 }] },
+  ],
+  targets: [{ symbol: "HDFCBANK", weight_pct: 5, sleeves: ["V3_SHARPE_MOM20"] }],
+  as_of: "2026-12-07",
+  live_variant: "V3_SHARPE_MOM20",
+  applies_to_live: false,
+  note: "Planner only. The live desk keeps running the single rule in Live settings (V3_SHARPE_MOM20) and rebalances on the first trading day of the month.",
+};
+
+async function mockStage3cPortfolio(page: Page) {
+  const puts: Record<string, unknown>[] = [];
+  await page.route("**/api/v1/portfolio/live", async (route: Route) => { await route.fulfill({ json: STAGE3C_LIVE }); });
+  await page.route("**/api/v1/portfolio/live/analytics", async (route: Route) => { await route.fulfill({ json: STAGE3C_ANALYTICS }); });
+  await page.route("**/api/v1/portfolio", async (route: Route) => { await route.fulfill({ json: { settings: { enabled: false, monthly_contribution: 100000, variants: [] }, paper_only: true, books: [], variants: [], disclaimer: "Paper only." } }); });
+  await page.route("**/api/v1/portfolio/sleeves", async (route: Route) => {
+    if (route.request().method() === "PUT") {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      puts.push(body);
+      await route.fulfill({ json: { ...STAGE3C_SLEEVES, sleeves: body.sleeves, rebalance_day: body.rebalance_day, preset: "V3_60_V2_40" } });
+      return;
+    }
+    await route.fulfill({ json: STAGE3C_SLEEVES });
+  });
+  return puts;
+}
+
+test.describe("Stage 3C flagship dashboard & Monthly portfolio pro", () => {
+  test("the dashboard leads with the portfolio hero, and the desk banner knows the portfolio desk is on", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: false, swing: false });
+    await mockStage3cPortfolio(page);
+    await page.goto("/");
+    const hero = page.getByTestId("portfolio-hero");
+    await expect(hero).toContainText("V3_SHARPE_MOM20");
+    await expect(hero).toContainText("Manual (Zerodha Kite)");
+    await expect(page.getByTestId("hero-book-value")).toContainText("14,52,000");
+    await expect(hero).toContainText("21.4%");
+    await expect(page.getByTestId("hero-next-action")).toContainText("Next: Place / send on Kite.");
+    await expect(hero.getByTestId("execution-stepper").locator('[aria-current="step"]')).toContainText("Place on Kite");
+    await expect(page.getByTestId("desk-banner")).toContainText("Only the Monthly portfolio desk is on");
+    await expect(page.getByTestId("intraday-strip")).toHaveCount(0);
+    await expect(page.getByTestId("safety-perimeter")).toContainText("Emergency protection");
+    await hero.getByRole("button", { name: "Open portfolio" }).click();
+    await expect(page.getByTestId("portfolio-overview")).toBeVisible();
+  });
+
+  test("the portfolio overview shows curves, holdings with tax terms, sectors, ledger and the export", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockStage3cPortfolio(page);
+    await page.goto("/");
+    await go(page, "Monthly portfolio", "Overview");
+    const overview = page.getByTestId("portfolio-overview");
+    await expect(overview.getByTestId("growth-chart")).toBeVisible();
+    await expect(overview.getByTestId("drawdown-chart")).toBeVisible();
+    const holdings = overview.getByTestId("live-holdings");
+    await expect(holdings.getByRole("row", { name: /HDFCBANK/ })).toContainText("LTCG");
+    await expect(holdings.getByRole("row", { name: /TRENT/ })).toContainText("LTCG in 298d");
+    await expect(overview.getByTestId("sector-allocation")).toContainText("BANK");
+    await expect(overview.getByTestId("sector-allocation")).toContainText("Cash");
+    await expect(overview.getByTestId("portfolio-ledger")).toContainText("Tax refund");
+    await expect(overview.getByRole("button", { name: "Export advisor report (PDF)" })).toBeVisible();
+    await expect(overview.getByTestId("execution-stepper")).toBeVisible();
+  });
+
+  test("the sleeve planner applies the 60/40 preset and saves it with a reason, planner only", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const puts = await mockStage3cPortfolio(page);
+    await page.goto("/");
+    await go(page, "Monthly portfolio", "Sleeve planner");
+    const planner = page.getByTestId("sleeve-planner");
+    await expect(planner).toContainText("Planner only");
+    await planner.getByRole("button", { name: "60% V3_SHARPE_MOM20 + 40% V2_MOMLV20" }).click();
+    await expect(planner.getByTestId("sleeve-total")).toHaveText("Total 100%");
+    const save = planner.getByRole("button", { name: "Save sleeve plan" });
+    await expect(save).toBeDisabled();
+    await planner.getByLabel("Reason for the change").fill("Plan the 60/40 split for review");
+    await save.click();
+    await expect.poll(() => puts.length).toBe(1);
+    expect(puts[0]).toEqual({
+      sleeves: [{ variant: "V3_SHARPE_MOM20", weight: 60 }, { variant: "V2_MOMLV20", weight: 40 }],
+      rebalance_day: 1,
+      reason: "Plan the 60/40 split for review",
+    });
+  });
+});
