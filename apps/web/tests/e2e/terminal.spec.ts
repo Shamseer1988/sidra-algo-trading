@@ -4260,6 +4260,7 @@ test.describe("Stage 3A UI bug fixes & live safety UI", () => {
 test.describe("Stage 3B navigation declutter & consolidated admin views", () => {
   test("Admin menu is narrowed to System health + Audit log, scheduler/parity/connections merge cleanly, and Audit log filters & expands JSON", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
+    await mockConnections(page);
     await page.route("**/api/v1/settings/upstox-instruments/refresh", async (route: Route) => {
       await route.fulfill({ json: { status: "ok", instrument_count: 2150 } });
     });
@@ -4293,7 +4294,9 @@ test.describe("Stage 3B navigation declutter & consolidated admin views", () => 
     await expect(page.getByTestId("execution-parity-table")).toContainText("RELIANCE");
 
     await go(page, "Settings", "Connections");
-    await expect(page.getByRole("button", { name: "Run auto-login" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Refresh scrip master" })).toBeVisible();
+    await page.getByTestId("broker-upstox").click();
+    const upstox = page.getByTestId("connection-upstox");
+    await expect(upstox.getByRole("button", { name: "Run auto-login" })).toBeVisible();
+    await expect(upstox.getByRole("button", { name: "Refresh scrip master" })).toBeVisible();
   });
 });
