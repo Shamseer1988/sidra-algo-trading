@@ -193,11 +193,82 @@ async def engage_emergency_stop(
 ) -> SafetyStatus:
     redis = await _redis(settings)
     try:
-        await emergency_stop(redis, payload.reason, "web")
+        await emergency_stop(redis, payload.reason, "web", session=session)
+        await session.commit()
     finally:
         await redis.aclose()
     await _audit(user, "safety.emergency_stop_engaged", {"reason": payload.reason})
     return await get_safety_status(settings, session)
+
+
+CLOSE_ALL_CONFIRMATION = "CLOSE ALL"
+
+
+class CloseAllRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=250)
+    # Typed by the operator, so a stray click or a replayed request cannot
+    # flatten the account.
+    confirm: str
+
+
+class CloseAllLineResponse(BaseModel):
+    symbol: str
+    action: str
+    detail: str
+
+
+class CloseAllResponse(BaseModel):
+    ran: bool
+    complete: bool
+    detail: str
+    cancelled: int
+    cancel_problems: list[str]
+    lines: list[CloseAllLineResponse]
+
+
+@router.post("/close-all", response_model=CloseAllResponse)
+async def close_all_positions(
+    payload: CloseAllRequest,
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN, UserRole.TRADER)),
+) -> CloseAllResponse:
+    """Emergency stop, cancel working intraday orders, market-close intraday positions."""
+    if payload.confirm.strip().upper() != CLOSE_ALL_CONFIRMATION:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=f'Type "{CLOSE_ALL_CONFIRMATION}" to confirm.'
+        )
+    from app.services.live_close_all import alert_text, close_all
+
+    outcome = await close_all(settings, reason=payload.reason, source="web")
+    lines = [CloseAllLineResponse(symbol=line.symbol, action=line.action, detail=line.detail) for line in outcome.lines]
+    await _audit(
+        user,
+        "safety.close_all",
+        {
+            "reason": payload.reason,
+            "detail": outcome.detail,
+            "complete": outcome.complete,
+            "lines": [line.model_dump() for line in lines],
+            "cancel_problems": outcome.cancel_problems,
+        },
+    )
+    try:
+        from app.services.telegram import TelegramNotificationService
+        from app.services.telegram_config import configured_settings
+
+        effective = await configured_settings(settings)
+        if effective.telegram_is_configured:
+            await TelegramNotificationService(effective).send_message(alert_text(outcome), parse_mode="HTML")
+    except Exception:  # noqa: BLE001,S110 - the screen already shows the result
+        pass
+    return CloseAllResponse(
+        ran=outcome.ran,
+        complete=outcome.complete,
+        detail=outcome.detail,
+        cancelled=outcome.cancelled,
+        cancel_problems=outcome.cancel_problems,
+        lines=lines,
+    )
 
 
 @router.post("/emergency-stop/clear", response_model=SafetyStatus)

@@ -45,6 +45,7 @@ budget a cancel will need.
 
 import asyncio
 import time
+import weakref
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -131,7 +132,7 @@ class UpstoxTransportUnknown(UpstoxError):
 
 
 class RateLimiter:
-    """Token bucket. Shared across a client so one budget covers every call."""
+    """Token bucket. Shared across clients on the same event loop so one SEBI budget covers all calls."""
 
     def __init__(self, rate_per_second: float) -> None:
         self._rate = rate_per_second
@@ -141,14 +142,33 @@ class RateLimiter:
 
     async def acquire(self) -> None:
         async with self._lock:
-            now = time.monotonic()
-            self._allowance = min(self._rate, self._allowance + (now - self._last_check) * self._rate)
-            self._last_check = now
-            if self._allowance < 1.0:
+            while True:
+                now = time.monotonic()
+                self._allowance = min(self._rate, self._allowance + (now - self._last_check) * self._rate)
+                self._last_check = now
+                if self._allowance >= 1.0:
+                    self._allowance -= 1.0
+                    return
                 await asyncio.sleep((1.0 - self._allowance) / self._rate)
-                self._allowance = 0.0
-            else:
-                self._allowance -= 1.0
+
+
+_SHARED_LIMITERS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[float, RateLimiter]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def shared_rate_limiter(rate_per_second: float) -> RateLimiter:
+    """One RateLimiter per event loop & rate so short-lived clients share the same ops/sec cap."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return RateLimiter(rate_per_second=rate_per_second)
+    by_rate = _SHARED_LIMITERS.setdefault(loop, {})
+    limiter = by_rate.get(rate_per_second)
+    if limiter is None:
+        limiter = RateLimiter(rate_per_second=rate_per_second)
+        by_rate[rate_per_second] = limiter
+    return limiter
 
 
 @dataclass(frozen=True)
@@ -167,9 +187,8 @@ class UpstoxReportClient:
         rate_limiter: RateLimiter | None = None,
     ) -> None:
         self._session = session
-        self._limiter = rate_limiter or RateLimiter(
-            rate_per_second=getattr(settings, "upstox_rate_limit_per_second", DEFAULT_REQUESTS_PER_SECOND)
-        )
+        rate = float(getattr(settings, "upstox_rate_limit_per_second", DEFAULT_REQUESTS_PER_SECOND))
+        self._limiter = rate_limiter or shared_rate_limiter(rate)
         self._algo_name = (getattr(settings, "upstox_algo_name", None) or "").strip()
 
     def _headers(self) -> dict[str, str]:
@@ -234,6 +253,8 @@ class UpstoxReportClient:
             raise UpstoxAuthError(f"{method} {url}: access token rejected")
         if status_code == 429:
             raise UpstoxRateLimitError(f"{method} {url}: rate limit exceeded")
+        if status_code >= 500:
+            raise UpstoxTransportUnknown(f"{method} {url}: broker HTTP {status_code} ({detail})")
         raise UpstoxApiError(f"{method} {url}: {detail}", code=code, property_path=property_path)
 
     async def order_book(self) -> list[dict[str, Any]]:

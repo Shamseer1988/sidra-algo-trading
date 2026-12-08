@@ -18,7 +18,9 @@ PROVIDER = "TELEGRAM"
 
 
 def _key(settings: Settings) -> str | None:
-    return settings.telegram_config_encryption_key or settings.upstox_token_encryption_key
+    return getattr(settings, "telegram_config_encryption_key", None) or getattr(
+        settings, "upstox_token_encryption_key", None
+    )
 
 
 def _fernet(settings: Settings) -> Fernet:

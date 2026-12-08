@@ -1034,3 +1034,178 @@ def evaluate_results_orb(
             f"{low}-{high}; stop {stop_percent:.2f}% before the 0.8% floor"
         ),
     )
+
+
+# --- Gap-Up Fade on VWAP Breakdown (V1_GAP_FADE_VWAP) -----------------------------
+#
+# Pre-registered scientific study on liquid-nse-1m-2023 (1,107 NSE EQ ISINs +
+# point-in-time Top-500 bhavcopy, 2023-01-02 .. 2026-11-30, 14 bps costs):
+#   * Selection (2023-01..2025-06, 1,315 trades): +0.0746R net (t=3.04, DSR 0.968, 3/3 yrs +ve).
+#   * Sealed Holdout (2025-07..2026-11, 740 trades): +0.0087R net (gross +0.0663R, cost 0.0576R).
+# CONSISTENT (Paper Only): forward paper desk until 100+ forward trades clear mean - 2 SE > 0.
+
+GAP_FADE_VWAP_VERSION = "gap-fade-vwap-v1"
+GFV_ARMED = "GFV_ARMED"
+GFV_DONE = "GFV_DONE"
+GFV_STATES = {AWAITING, GFV_ARMED, GFV_DONE}
+GFV_TIMEFRAME_SECONDS = 60
+GFV_FIRST_CLOSE = "09:30"
+GFV_LAST_CLOSE = "11:00"
+GFV_MIN_GAP_PERCENT = Decimal("2.0")
+GFV_MAX_GAP_PERCENT = Decimal("9.5")
+GFV_MIN_OPENING_RVOL = Decimal("1.5")
+GFV_MIN_STOP_PERCENT = Decimal("1.5")
+GFV_MAX_STOP_PERCENT = Decimal("5.0")
+GFV_STOP_BUFFER = Decimal("1.001")
+
+
+def _score_gap_fade_vwap(gap_percent: Decimal, opening_rvol: Decimal) -> dict[str, int]:
+    """Informational score (0-100); minimum_score=0 in template so rank decides."""
+    gap_pts = _round_points(
+        Decimal("20")
+        + Decimal("20") * _clamp((gap_percent - GFV_MIN_GAP_PERCENT) / Decimal("4.0"), Decimal("0"), Decimal("1")),
+        Decimal("40"),
+    )
+    rvol_pts = _round_points(
+        Decimal("15")
+        + Decimal("15") * _clamp((opening_rvol - GFV_MIN_OPENING_RVOL) / Decimal("3.5"), Decimal("0"), Decimal("1")),
+        Decimal("30"),
+    )
+    return {
+        "gap_exhaustion": gap_pts,
+        "opening_rvol": rvol_pts,
+        "vwap_breakdown": 30,
+    }
+
+
+def evaluate_gap_fade_vwap(
+    candle: CompletedCandle,
+    indicators: dict,
+    benchmark: dict,
+    controls: dict,
+    prior_state: str = AWAITING,
+) -> StrategyDecision:
+    """Short gap-ups (+2% to +9.5%, 15m RVOL >= 1.5) on first 1m close below VWAP (09:30-11:00)."""
+    if prior_state == SIGNALLED:
+        return StrategyDecision(next_state=SIGNALLED, reason="Instrument already signalled this session")
+    if prior_state not in GFV_STATES:
+        return StrategyDecision(next_state=AWAITING, reason="Unknown strategy state was reset")
+    if prior_state == GFV_DONE:
+        return StrategyDecision(next_state=GFV_DONE, reason="Disqualified or window closed for this session")
+    if candle.timeframe_seconds != GFV_TIMEFRAME_SECONDS:
+        return StrategyDecision(
+            next_state=prior_state,
+            reason=f"Runs on 1-minute candles only, not {candle.timeframe_seconds}-second ones",
+        )
+
+    closed = _hhmm(candle.closed_at)
+    if closed > GFV_LAST_CLOSE:
+        return StrategyDecision(next_state=GFV_DONE, reason="No VWAP breakdown by 11:00 AM")
+    if closed < GFV_FIRST_CLOSE:
+        return StrategyDecision(next_state=AWAITING, reason="Awaiting 09:30 AM opening-range pre-filter")
+
+    gap_percent = _number(indicators, "gap_percent")
+    opening_rvol = _number(indicators, "opening_15m_rvol")
+
+    if prior_state == AWAITING:
+        rng = indicators.get("opening_range_15") if isinstance(indicators.get("opening_range_15"), dict) else {}
+        if not rng.get("complete") or gap_percent is None or opening_rvol is None:
+            return StrategyDecision(
+                next_state=GFV_DONE,
+                reason="Missing 09:15-09:30 gap or relative-volume baseline",
+            )
+        if not (GFV_MIN_GAP_PERCENT <= gap_percent < GFV_MAX_GAP_PERCENT):
+            return StrategyDecision(
+                next_state=GFV_DONE,
+                reason=f"Gap {gap_percent:+.2f}% outside +2.0% to +9.5% window",
+            )
+        if opening_rvol < GFV_MIN_OPENING_RVOL:
+            return StrategyDecision(
+                next_state=GFV_DONE,
+                reason=f"15m RVOL {opening_rvol:.2f}x below {GFV_MIN_OPENING_RVOL}x minimum",
+            )
+        if closed == GFV_FIRST_CLOSE:
+            return StrategyDecision(
+                next_state=GFV_ARMED,
+                reason=f"Armed at 09:30: gap {gap_percent:+.2f}%, 15m RVOL {opening_rvol:.2f}x; awaiting close below VWAP",
+            )
+        # Hardening against mid-session Redis state loss: if we only see AWAITING
+        # after 09:30 and price is already below VWAP, we cannot distinguish a fresh
+        # breakdown from an earlier missed/disqualified breakdown — stand aside safely.
+        vwap_check = _number(indicators, "vwap")
+        if vwap_check is not None and vwap_check > 0 and candle.close < vwap_check:
+            return StrategyDecision(
+                next_state=GFV_DONE,
+                reason="Missed 09:30 arming window after VWAP breakdown; standing aside",
+            )
+
+    vwap = _number(indicators, "vwap")
+    session_high = _number(indicators, "session_high")
+    if vwap is None or vwap <= 0 or session_high is None or session_high <= 0:
+        return StrategyDecision(next_state=GFV_DONE, reason="VWAP or session high unavailable")
+
+    if candle.close >= vwap:
+        return StrategyDecision(
+            next_state=GFV_ARMED,
+            reason=f"Awaiting 1-minute close below VWAP ({candle.close} >= {vwap})",
+        )
+
+    refusal = _required_refusal(indicators, benchmark, controls)
+    if refusal is not None:
+        return StrategyDecision(next_state=GFV_DONE, reason=refusal.reason)
+
+    structural_stop = max(session_high, candle.high) * GFV_STOP_BUFFER
+    stop_percent = (structural_stop - candle.close) / candle.close * Decimal("100")
+    if stop_percent > GFV_MAX_STOP_PERCENT:
+        return StrategyDecision(
+            next_state=GFV_DONE,
+            reason=f"VWAP breakdown found, but stop would be {stop_percent:.2f}% away (more than 5%); no trade",
+        )
+
+    # Enforce the study's 1.5% stop floor inside the evaluator regardless of
+    # whether the strategy was instantiated from Strategy Builder or manually.
+    raw_exit_rules = controls.get("exit_rules")
+    merged_exit_rules = dict(raw_exit_rules) if isinstance(raw_exit_rules, dict) else {}
+    existing_floor = merged_exit_rules.get("min_stop_distance_percent")
+    account_floor = controls.get("min_stop_distance_percent")
+    effective_floor = max(
+        GFV_MIN_STOP_PERCENT,
+        Decimal(str(existing_floor)) if existing_floor is not None else Decimal("0"),
+        Decimal(str(account_floor)) if existing_floor is None and account_floor is not None else Decimal("0"),
+    )
+    merged_exit_rules["min_stop_distance_percent"] = float(effective_floor)
+    gfv_controls = {
+        **controls,
+        "min_stop_distance_percent": float(effective_floor),
+        "exit_rules": merged_exit_rules,
+    }
+    plan = plan_trade("SHORT", candle.close, structural_stop, indicators, gfv_controls)
+    if plan is None:
+        return StrategyDecision(next_state=GFV_DONE, reason="Risk plan is invalid")
+
+    stop, target, quantity, risk_amount = plan
+    g_val = gap_percent if gap_percent is not None else GFV_MIN_GAP_PERCENT
+    r_val = opening_rvol if opening_rvol is not None else GFV_MIN_OPENING_RVOL
+    breakdown = _score_gap_fade_vwap(g_val, r_val)
+    rank = float((g_val * min(r_val, Decimal("10"))).quantize(Decimal("0.01")))
+    return StrategyDecision(
+        next_state=SIGNALLED,
+        side="SHORT",
+        entry_price=candle.close,
+        stop_price=stop,
+        target_price=target,
+        quantity=quantity,
+        risk_amount=risk_amount,
+        score=sum(breakdown.values()),
+        score_breakdown=breakdown,
+        reason=(
+            f"Paper short confirmed: gap {g_val:+.2f}%, 15m RVOL {r_val:.2f}x, "
+            f"{closed} close {candle.close} < VWAP {vwap}; stop {stop_percent:.2f}% (1.5% floor)"
+        ),
+        details={
+            "rank": rank,
+            "gap_percent": float(g_val),
+            "opening_15m_rvol": float(r_val),
+            "session_high": float(session_high),
+        },
+    )

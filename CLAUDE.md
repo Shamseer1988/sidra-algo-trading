@@ -20,14 +20,23 @@ bare `docker` fails with `sh: docker: command not found`. It works when you ssh 
 and type it, because that shell is interactive and reads the profile. The same
 command through Claude is not.
 
-Application services on the NAS: `api`, `scanner-worker`, `swing-worker`,
-`web` -- one deployment, always rebuilt together.
-`research-worker` (backtests, sweeps, backfills, experiments; no broker
-credentials) runs on the **research VM** (Z2, 192.168.150.60, `/opt/sidra/compose.yml`)
-since 28 Nov 2026. On the NAS it sits behind the `nas-research` profile and stays
-stopped. Never run a sweep or backfill on the NAS. Infrastructure: `postgres`, `redis`,
-`caddy` (LAN TLS, from `docker-compose.lan-https.yml` via `COMPOSE_FILE`).
-The scanner is `scanner-worker`, not `worker`.
+**The application runs on three hosts.** All of them share the NAS's
+Postgres and Redis, and every host is built from the same commit:
+
+| Host | Services | Where |
+|---|---|---|
+| NAS (192.168.150.50) | `api`, `web`, plus `postgres`, `redis`, `caddy` | `/volume1/docker/sidra-algo-trading` |
+| VM 161 `sidra-compute` (192.168.150.61, `ssh sidra@192.168.150.61`) | `scanner-worker`, `swing-worker` | `/opt/sidra-compute` (`compose.yml`, `src/`, `.env`, `compute.env`) |
+| VM 160 research (192.168.150.60, `ssh research`) | `research-worker` (backtests, sweeps, backfills, experiments; no broker credentials) | `/opt/sidra` (`compose.yml`, `src/`) |
+
+- **VM 161** has run the scanner and swing worker since 7 Dec 2026.
+- **VM 160** has run research since 28 Nov 2026.
+- **On the NAS** `scanner-worker` and `swing-worker` are not defined at all (removed 8 Dec 2026, along with their stopped containers and images). `research-worker` sits behind the `nas-research` profile and stays stopped. A plain `docker compose up -d` there starts no worker.
+- **Never start `scanner-worker` or `swing-worker` on the NAS while VM 161 runs.** Two scanners on one account act twice on every signal.
+- **Never run a sweep or backfill on the NAS.**
+- `caddy` (LAN TLS) comes from `docker-compose.lan-https.yml` via `COMPOSE_FILE`.
+- The scanner is `scanner-worker`, not `worker`.
+- The Proxmox host itself is `ssh z2` (192.168.150.35).
 
 ## What may be run, and when
 
@@ -73,22 +82,47 @@ run without a prompt. Anything else still asks.
 ```
 ssh nas "cd /volume1/docker/sidra-algo-trading && git pull origin <branch> && scripts/run-tests.sh"
 # only once the suite is green:
-ssh nas 'cd /volume1/docker/sidra-algo-trading && SIDRA_BUILD_COMMIT=$(git rev-parse HEAD) /usr/local/bin/docker compose up -d --build api scanner-worker swing-worker web'
-# a change under apps/api also reaches the research VM: rebuild its worker from
-# the same commit (git archive of the NAS checkout), or ask the session that runs it
-# then prove every container runs that checkout (read-only, safe any time):
+ssh nas 'cd /volume1/docker/sidra-algo-trading && SIDRA_BUILD_COMMIT=$(git rev-parse HEAD) /usr/local/bin/docker compose up -d --build --no-deps api web'
+# the same commit to both VMs, from the NAS checkout:
+ssh nas "cd /volume1/docker/sidra-algo-trading && git archive --format=tar HEAD" > /tmp/sidra.tar
+# VM 161: replace src/ (keep the old one), stamp .env, rebuild both workers
+#   scp /tmp/sidra.tar sidra@192.168.150.61:/tmp/ ; then on the VM, in /opt/sidra-compute:
+#   mv src src.bak-<ts> && mkdir src && tar -xf /tmp/sidra.tar -C src
+#   .env: SIDRA_BUILD_COMMIT=<full sha>  SIDRA_IMAGE_TAG=<short sha>
+#   docker compose build && docker compose up -d
+# VM 160: `docker top` the worker first (a rebuild kills a study run with exec)
+#   same src/ swap in /opt/sidra; the commit and image tag are written in
+#   compose.yml there (SIDRA_BUILD_COMMIT, image: sidra-research-worker:<short>)
+#   docker compose build && docker compose up -d
+# then prove every host runs that checkout (read-only, safe any time):
 ssh nas "cd /volume1/docker/sidra-algo-trading && scripts/verify-deployment.sh"
 ```
 
-**Every application service, every time.** The command used to rebuild
-only `api scanner-worker`; on 27 November 2026 the swing worker had been
-running code 45 hours older than the API, and nothing on any screen said so.
-`SIDRA_BUILD_COMMIT` stamps the commit into each image (never put it in
-`.env`, which would override it). `verify-deployment.sh` compares each
-container's source fingerprint and build commit with the checkout and exits 1
-on a mismatch or a missing service.
+**Every application service, every time, on every host.** On 27 November
+2026 the swing worker had been running code 45 hours older than the API,
+because the command rebuilt only `api scanner-worker`, and nothing on any
+screen said so. `SIDRA_BUILD_COMMIT` stamps the commit into each image. On
+the NAS never put it in `.env`, which would override it. On VM 161 `.env`
+is where it goes, because that `.env` holds nothing else.
 
-Single quotes on that `ssh` line, so `$(git rev-parse HEAD)` runs on the NAS.
+`verify-deployment.sh`:
+- On the NAS it compares `api`'s source fingerprint and every NAS
+  container's build commit with the checkout.
+- It checks the VM workers through the host snapshot each publishes to
+  Redis every 30-60 s (`infra:host:compute-scanner`,
+  `infra:host:compute-swing`, `infra:host:research-vm`). That covers the
+  commit they were built from and whether they reported in the last
+  5 minutes.
+- It fails if a VM worker is also running on the NAS.
+- It exits 1 on any mismatch. `--remote-workers none` checks every worker
+  on the NAS instead.
+
+The NAS compose file no longer defines the scanner or swing worker, so no NAS
+command can start one. `scripts/rotate-secrets.sh` recreates `api web` only.
+After a Postgres password rotation, update `DATABASE_URL` in
+`/opt/sidra-compute/compute.env` on VM 161 and restart both workers there.
+
+Single quotes on the NAS `ssh` line, so `$(git rev-parse HEAD)` runs on the NAS.
 
 Deploys are coordinated between sessions through `~/sidra-deploy/LOCK` and
 `~/sidra-deploy/log.txt` on the NAS (protocol in `~/sidra-deploy/README.txt`):
@@ -117,6 +151,21 @@ Load tests are off the default path (`scripts/run-tests.sh tests/load/ -q` runs
 them). They measure the NAS, not the code, and answered differently to the same
 commit.
 
+The NAS API image has no `pyarrow`/`duckdb`, the `research` extra. The Parquet
+lake runs on VM 160, so on the NAS the two Parquet/DuckDB tests in
+`test_phase6_quant_research.py` report as skipped, not failed. CI installs
+`apps/api[dev,research]` and runs them.
+
+There is no local Python or Node on the Windows workstation. For lint and
+typecheck use a throwaway container on VM 160:
+- `python:3.12-slim` with `ruff>=0.6,<1`
+- `node:20` with `npm ci && npx tsc --noEmit && npx eslint .`
+
+Run ruff on named files only, never `--fix` a directory.
+`apps/api/scripts/verify_deployment.py` runs on the NAS host's plain
+Python 3.8, so it keeps `typing.List`/`Optional` and `timezone.utc` with
+`noqa` markers.
+
 ## The rules that are not negotiable
 
 - **Order placement, the live risk gates and protective-stop logic** are not
@@ -137,11 +186,49 @@ commit.
   trade, 3 trades a day, daily loss limit ₹750, 1:2, window 09:45-11:30,
   flat by 15:00. These live in Postgres; `check_settings.py` is the source
   of truth if this line drifts again.
-- Five strategies exist; only **RS Pullback** trades live. ORB Retest and VWAP
-  Pullback were disabled on sweep evidence, EMA Momentum never traded.
-  **CPR Breakout** (`cpr-breakout-v1`) runs paper-only: `live_orders: false`
-  on a strategy skips the broker entirely and keeps its paper fills out of the
-  live daily ceilings.
+- **Live since 9 Dec 2026, as an app-workflow test, losses accepted.** The
+  scanner on VM 161 runs `APPLICATION_MODE=LIVE`, `LIVE_TRADING_ENABLED=true`
+  (`.env`-only master locks; the UI shows them read-only and must never be
+  able to change them). `execution_approval_mode` is `TELEGRAM_APPROVAL`:
+  every entry waits for a tap, which needs the Telegram webhook registered
+  (the `approval_delivery` readiness gate says whether it is). One strategy
+  sends real orders: **Gap-Up Fade VWAP** (`gap-fade-vwap-v1`, SHORT only),
+  despite "(paper)" in its stored name. Shamseer's decision (9 Dec): it stays
+  live to test the real order, stop and exit path, not as a proven edge --
+  its holdout was +0.0087R, t 0.27, and that holdout window (Jul 2025 - Nov
+  2026) is spent; only forward results count now. Results-day ORB
+  (`results-orb-v1`) is paper. Swing Trend Pullback and Base Breakout are
+  paper. `live_orders: false` on a strategy skips the broker entirely and
+  keeps its paper fills out of the live daily ceilings. `check_settings.py`
+  section 0 lists the desks and every strategy's mode.
+- **To end live exposure now:** Trading card › *Close all positions* (`POST /safety/close-all`, typed CLOSE ALL). It engages the emergency stop, cancels working intraday orders and market-closes every INTRADAY position; delivery is never touched. The emergency stop alone does not close anything.
+- **Monthly portfolio desk** (`app/services/portfolio_live.py`, UI: Monthly
+  portfolio):
+  - Settings: ₹1L a month SIP, NRI TDS, `MANUAL` mode on Zerodha Kite (read-only Kite: Claude plans, Shamseer places the orders and books the fills).
+  - Target: 1 Jan 2027 with 100% `V3_SHARPE_MOM20`. On 8 Dec 2026 the desk was still `enabled: false` with variant `V1_MOM20`.
+  - The sleeve planner (60% V3 + 40% `V2_MOMLV20`, rebalance day) is a planner only. `propose()` still plans one variant on the first trading day. Wiring sleeves into it changes order planning and needs Shamseer's go.
+  - A January plan needs the 2027 NSE holiday calendar confirmed in Settings › Brokers & Data Hub › Data Hub.
+- **Settings UI** has six tabs:
+  - Setup & Status
+  - Desks & Trading
+  - Brokers & Data Hub
+  - Notifications & Approvals
+  - Charges & Rate Cards
+  - Account, Access & Backups
+
+  Old `#settings/<tab>` links still resolve (`settingsLocation` in `apps/web/lib/navigation.ts`). Give Shamseer UI steps for a settings change rather than a script.
+- Most of the code from PR #79 onward was built in an external tool
+  ("antigravity", branches `antigravity/*`). It is merged through this repo's
+  PRs and CI like any other code: Release Gates CI (ruff, alembic, pytest,
+  lint, typecheck, build, Playwright) must pass before a merge into
+  `claude/epic-knuth-g8brv1`. It added:
+  - the cost-aware risk gate (#82)
+  - the Upstox portfolio streamer, live spread/depth checks and execution parity (#83)
+  - the Parquet/DuckDB research lake with CPCV/PBO (#84)
+  - the V3/V4 portfolio strategies (#85)
+  - the portfolio live desk (#87)
+  - live-safety hardening (#88)
+  - the UI overhaul (#89-#92)
 - Four daily ceilings, all counted from fills: account trades, per share, per
   sector (`app/services/sectors.py`), per strategy. The per-sector map is keyed
   by trading symbol and `watchlist.py` warns when the watchlist outgrows it.

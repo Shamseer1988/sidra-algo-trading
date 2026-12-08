@@ -3,9 +3,11 @@
 import { RefreshCw } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 
-import { api, type ExecutionQuality } from "../../components/api";
+import { api, type ExecutionParityReport, type ExecutionQuality } from "../../components/api";
 import { BrokerSelect } from "../orders/source-controls";
 import type { OrderSource } from "../orders/use-order-source";
+import { formatPrice } from "../../lib/formatting";
+import { istDate } from "../../lib/strategy-names";
 import { Money, percent, toNumber } from "../history/money";
 
 /**
@@ -40,10 +42,6 @@ const RANGES = [
   { days: 365, label: "Last year" },
 ];
 
-function isoDate(value: Date): string {
-  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
-}
-
 export function ExecutionQualityPanel({
   onMessage,
   source,
@@ -54,17 +52,27 @@ export function ExecutionQualityPanel({
   const broker = source.source === "broker" ? (source.broker ?? undefined) : undefined;
   const [days, setDays] = useState(30);
   const [report, setReport] = useState<ExecutionQuality | null>(null);
+  const [parity, setParity] = useState<ExecutionParityReport | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     setLoading(true);
-    const to = new Date();
-    const from = new Date();
-    from.setDate(from.getDate() - (days - 1));
+    const to = istDate(0);
+    const from = istDate(days - 1);
+    // The two reports are independent: a failed trade-quality query must not
+    // hide the execution safeguards and paper-vs-live parity, and vice versa.
+    const [nextReport, nextParity] = await Promise.allSettled([
+      api.historyQuality({ from_date: from, to_date: to, broker }),
+      api.executionParity(),
+    ]);
     try {
-      setReport(await api.historyQuality({ from_date: isoDate(from), to_date: isoDate(to), broker }));
-    } catch (error) {
-      onMessage(error instanceof Error ? error.message : "Could not load the execution report");
+      if (nextReport.status === "fulfilled") {
+        setReport(nextReport.value);
+      } else {
+        const error: unknown = nextReport.reason;
+        onMessage(error instanceof Error ? error.message : "Could not load the execution report");
+      }
+      setParity(nextParity.status === "fulfilled" ? nextParity.value : null);
     } finally {
       setLoading(false);
     }
@@ -207,10 +215,10 @@ export function ExecutionQualityPanel({
                 <Figure label="Gross" value={<Money value={report.gross} signed />} />
                 <Figure
                   label="Charges"
-                  value={<Money value={report.charges_broker ?? report.charges_estimated} />}
+                  value={<Money value={report.charges_broker ?? report.charges_estimated} tone="neutral" />}
                   note={report.charges_broker !== null ? "broker's own" : "this system's estimate"}
                 />
-                <Figure label="Per trade" value={<Money value={report.charges_per_trade} />} />
+                <Figure label="Per trade" value={<Money value={report.charges_per_trade} tone="neutral" />} />
                 <Figure label="Share of gross" value={percent(report.charges_percent_of_gross)} />
               </dl>
               <p className="mt-4 text-xs text-slate-500 dark:text-slate-400">
@@ -270,6 +278,114 @@ export function ExecutionQualityPanel({
             </article>
           )}
         </>
+      )}
+
+      {parity && (
+        <div className="mt-6 space-y-4">
+          <div className="grid gap-4 lg:grid-cols-2">
+            <article className="panel p-5" data-testid="live-spreads-card">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-white">Order-book spreads &amp; depth gates</h3>
+                <span className={`status-pill ${parity.live_spreads.available ? "status-good" : "status-muted"}`}>
+                  {parity.live_spreads.available ? `${parity.live_spreads.instruments} live` : "Market closed"}
+                </span>
+              </div>
+              <dl className="mt-4 grid grid-cols-3 gap-2 text-xs">
+                <Figure
+                  label="Median spread"
+                  value={parity.live_spreads.available && parity.live_spreads.median_spread_bps !== undefined ? `${parity.live_spreads.median_spread_bps} bps` : "—"}
+                />
+                <Figure
+                  label="Spread gate"
+                  value={parity.microstructure_gates.max_entry_spread_bps > 0 ? `≤ ${parity.microstructure_gates.max_entry_spread_bps} bps` : "Off"}
+                />
+                <Figure
+                  label="Depth gate"
+                  value={parity.microstructure_gates.min_orderbook_depth_multiple > 0 ? `≥ ${parity.microstructure_gates.min_orderbook_depth_multiple}x` : "Off"}
+                />
+              </dl>
+            </article>
+
+            <article className="panel p-5" data-testid="protective-invariants-card">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-white">Execution safeguards</h3>
+                <span className="status-pill status-good">SL-M + No MKT Fallback</span>
+              </div>
+              <dl className="mt-4 grid grid-cols-3 gap-2 text-xs">
+                <Figure label="Chase cap" value={`${parity.adaptive_chase_policy.max_drift_bps} bps / ${parity.adaptive_chase_policy.max_drift_r}R`} />
+                <Figure label="Chase window" value={`${parity.adaptive_chase_policy.max_chase_seconds}s (${parity.adaptive_chase_policy.max_reprices}x)`} />
+                <Figure label="SL-M band" value={`${parity.protective_invariants.upstox_market_protection_percent}%`} />
+              </dl>
+            </article>
+          </div>
+
+          <article className="panel overflow-hidden" data-testid="execution-parity-table">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+              <div>
+                <p className="eyebrow">Matched entries ({parity.parity_summary.matched_entries} signals)</p>
+                <h3 className="font-semibold text-slate-900 dark:text-white">Paper vs. Live Implementation Shortfall</h3>
+              </div>
+              <div className="flex flex-wrap gap-3 font-mono text-xs text-slate-400">
+                <span>
+                  Live shortfall:{" "}
+                  <strong className="text-slate-200">
+                    {parity.parity_summary.avg_live_shortfall_bps !== null ? `${parity.parity_summary.avg_live_shortfall_bps} bps` : "—"}
+                  </strong>
+                </span>
+                <span>
+                  Paper shortfall:{" "}
+                  <strong className="text-slate-200">
+                    {parity.parity_summary.avg_paper_shortfall_bps !== null ? `${parity.parity_summary.avg_paper_shortfall_bps} bps` : "—"}
+                  </strong>
+                </span>
+                <span>
+                  Partial fills: <strong className="text-slate-200">{parity.parity_summary.partial_fills}</strong>
+                </span>
+              </div>
+            </div>
+            {parity.recent_matched.length > 0 ? (
+              <div className="table-scroll">
+                <table className="terminal-table w-full text-left text-xs">
+                  <thead>
+                    <tr>
+                      <th className="py-3 pl-5 pr-3">Date / Share</th>
+                      <th className="py-3 px-3">Strategy</th>
+                      <th className="py-3 px-3 text-right">Signal</th>
+                      <th className="py-3 px-3 text-right">Paper entry</th>
+                      <th className="py-3 px-3 text-right">Live entry</th>
+                      <th className="py-3 px-3 text-right">Live shortfall</th>
+                      <th className="py-3 pl-3 pr-5 text-right">Live − Paper</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {parity.recent_matched.slice(0, 10).map((row) => (
+                      <tr key={row.signal_id}>
+                        <td className="py-2.5 pl-5 pr-3">
+                          <strong className="text-slate-200">{row.script_name}</strong>
+                          <span className="ml-2 font-mono text-[11px] text-slate-500">
+                            {row.session_date} · {row.side}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-[11px] text-slate-400">{row.strategy_version}</td>
+                        <td className="py-2.5 px-3 text-right font-mono">₹{formatPrice(row.signal_price)}</td>
+                        <td className="py-2.5 px-3 text-right font-mono">
+                          {row.paper_entry_price !== null ? `₹${formatPrice(row.paper_entry_price)}` : "—"}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono">₹{formatPrice(row.live_entry_price)}</td>
+                        <td className="py-2.5 px-3 text-right font-mono">{row.live_shortfall_bps.toFixed(1)} bps</td>
+                        <td className="py-2.5 pl-3 pr-5 text-right font-mono">
+                          {row.live_minus_paper_bps !== null ? `${row.live_minus_paper_bps.toFixed(1)} bps` : "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="p-5 text-xs text-slate-500">No matched live-and-paper entries recorded yet.</p>
+            )}
+          </article>
+        </div>
       )}
     </section>
   );

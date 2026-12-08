@@ -11,7 +11,9 @@ import {
   type PortfolioRun,
   type PortfolioSettings,
 } from "../../components/api";
+import { PortfolioBacktestPanel } from "./portfolio-backtest";
 import { PortfolioLivePanel } from "./portfolio-live";
+import { PortfolioOverviewPanel, SleevePlanner } from "./portfolio-pro";
 
 /**
  * The monthly portfolio desk, on paper.
@@ -210,8 +212,8 @@ function HistoryPanel({ books, onMessage }: { books: PortfolioBook[]; onMessage:
   }, [book, onMessage]);
   return (
     <div className="space-y-3">
-      <select value={book} onChange={(e) => setBook(e.target.value)} className="field max-w-xs">
-        {(books.length ? books.map((b) => b.id) : ["V1_MOM20", "V2_MOMLV20"]).map((id) => (
+      <select value={book} onChange={(e) => setBook(e.target.value)} className="field-input max-w-xs">
+        {(books.length ? books.map((b) => b.id) : ["V3_SHARPE_MOM20", "V2_MOMLV20", "V4_COMPACT_MOMLV12", "V1_MOM20"]).map((id) => (
           <option key={id} value={id}>
             {id}
           </option>
@@ -270,7 +272,7 @@ function SettingsTab({
         Monthly contribution (₹)
         <input
           type="number"
-          className="field mt-1"
+          className="field-input mt-1"
           min={1000}
           step={1000}
           value={draft.monthly_contribution}
@@ -292,7 +294,7 @@ function SettingsTab({
       </div>
       <label className="block text-sm">
         Reason for the change
-        <input className="field mt-1" value={reason} disabled={!isAdmin} onChange={(e) => setReason(e.target.value)} />
+        <input className="field-input mt-1" value={reason} disabled={!isAdmin} onChange={(e) => setReason(e.target.value)} />
       </label>
       <button className="primary-button" disabled={!isAdmin || saving || !draft.variants.length} onClick={() => void save()}>
         <Save className="h-4 w-4" />
@@ -318,8 +320,14 @@ export function PortfolioWorkspace({ tab, isAdmin = false, onMessage }: { tab: s
 
   return (
     <section className="mt-6 space-y-5" data-testid="portfolio-workspace">
-      <Banner overview={overview} onRefresh={() => void load()} />
-      {tab === "live" ? (
+      {tab === "live" || tab === "overview" || tab === "sleeves" || tab === "backtest" ? null : <Banner overview={overview} onRefresh={() => void load()} />}
+      {tab === "overview" ? (
+        <PortfolioOverviewPanel onMessage={onMessage} />
+      ) : tab === "sleeves" ? (
+        <SleevePlanner isAdmin={isAdmin} onMessage={onMessage} />
+      ) : tab === "backtest" ? (
+        <PortfolioBacktestPanel isAdmin={isAdmin} onMessage={onMessage} />
+      ) : tab === "live" ? (
         <PortfolioLivePanel isAdmin={isAdmin} onMessage={onMessage} />
       ) : tab === "preview" ? (
         <PreviewPanel onMessage={onMessage} />

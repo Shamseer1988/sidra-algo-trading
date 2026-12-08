@@ -41,7 +41,7 @@ async def refresh_upstox_instruments(settings: Settings) -> InstrumentMasterRefr
         for item in instruments
         if isinstance(item, dict) and isinstance(item.get("instrument_key"), str)
     }
-    configured = set(configured_subscriptions(settings)) | {settings.upstox_nifty_benchmark_key}
+    configured = set(configured_subscriptions(settings)) | {settings.upstox_nifty_benchmark_key} | _nifty200_keys()
     selected = {
         key: {
             field: by_key[key].get(field)
@@ -82,7 +82,7 @@ async def refresh_is_due(settings: Settings) -> bool:
         )
     if latest is None:
         return True
-    if _uncovered_keys(settings, latest):
+    if _uncovered_keys(settings, latest, include_nifty200=True):
         # Stale in coverage rather than in age or shape. ``configured_keys``
         # holds only the instruments that were subscribed when it was fetched,
         # so adding a name to UPSTOX_SUBSCRIPTIONS leaves a master that is
@@ -105,7 +105,17 @@ async def refresh_is_due(settings: Settings) -> bool:
     return (datetime.now(UTC) - latest.fetched_at).total_seconds() >= settings.upstox_instrument_refresh_hours * 3600
 
 
-def _uncovered_keys(settings: Settings, record: InstrumentMasterRefresh) -> list[str]:
+def _nifty200_keys() -> set[str]:
+    """The monthly portfolio desk's universe: its orders need each share's own tick too."""
+    try:
+        from app.services.swing_universe import nifty200
+
+        return {member.instrument_token for member in nifty200()}
+    except Exception:  # noqa: BLE001 - a missing universe file must not stop the refresh
+        return set()
+
+
+def _uncovered_keys(settings: Settings, record: InstrumentMasterRefresh, *, include_nifty200: bool = False) -> list[str]:
     """Subscribed instruments this stored master says nothing about.
 
     ``missing_keys`` is deliberately not consulted: a key Upstox itself does
@@ -117,6 +127,8 @@ def _uncovered_keys(settings: Settings, record: InstrumentMasterRefresh) -> list
         return []
     unpublished = set(record.missing_keys or [])
     wanted = set(configured_subscriptions(settings)) | {settings.upstox_nifty_benchmark_key}
+    if include_nifty200:
+        wanted |= _nifty200_keys()
     return sorted(wanted - set(stored) - unpublished)
 
 

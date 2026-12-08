@@ -21,13 +21,29 @@ from apscheduler.triggers.cron import CronTrigger
 from app.core.config import Settings
 from app.db.models import AuditLog
 from app.db.session import SessionLocal
-from app.services.trading_calendar import MARKET_TIMEZONE, TradingCalendar
+from app.services.trading_calendar import MARKET_TIMEZONE, TradingCalendar, load_trading_calendar
 from app.services.upstox_auto_auth import UpstoxAutoAuthError, perform_auto_login
 
 logger = structlog.get_logger("scheduler")
+_active_scheduler: AsyncIOScheduler | None = None
+
+
+def active_scheduler() -> AsyncIOScheduler | None:
+    """Return the running process-wide APScheduler instance, if started."""
+    return _active_scheduler
+
 
 # Redis key that surfaces the last auto-auth result to the status API
 AUTO_AUTH_STATUS_KEY = "upstox:auto_auth:last_result"
+
+
+async def _effective_calendar(settings: Settings, fallback: TradingCalendar) -> TradingCalendar:
+    """Resolve DB-stored calendar overrides on top of .env settings, falling back cleanly if DB is stubbed."""
+    try:
+        async with SessionLocal() as session:
+            return await load_trading_calendar(session, settings)
+    except Exception:  # noqa: BLE001
+        return fallback
 
 
 async def _persist_audit(event_type: str, metadata: dict) -> None:
@@ -228,7 +244,8 @@ def _make_fyers_refresh_job(settings: Settings, calendar: TradingCalendar):
         from app.services.credential_store import effective_settings
 
         today = datetime.now(UTC).astimezone(MARKET_TIMEZONE).date()
-        if calendar.session_for(today) is None:
+        effective_cal = await _effective_calendar(settings, calendar)
+        if effective_cal.session_for(today) is None:
             return
         effective = await effective_settings(settings)
         if not effective.fyers_auto_refresh_is_configured:
@@ -279,10 +296,11 @@ def _make_job_func(settings: Settings, calendar: TradingCalendar):
         from app.services.credential_store import effective_settings
 
         effective = await effective_settings(settings)
+        effective_cal = await _effective_calendar(settings, calendar)
         if not effective.upstox_auto_auth_is_configured:
             logger.info("scheduler.auto_renewal_not_configured")
         else:
-            result = await run_upstox_auto_renewal(effective, calendar)
+            result = await run_upstox_auto_renewal(effective, effective_cal)
             status_data = {
                 "last_run_at": datetime.now(UTC).isoformat(),
                 "success": result is not None,
@@ -293,7 +311,7 @@ def _make_job_func(settings: Settings, calendar: TradingCalendar):
         # The swing desk's own account, when it trades on the one that is not
         # active. After the active account, and separately: a failure here is
         # that account's alone and never touches the intraday login above.
-        await _renew_swing_account(settings, calendar)
+        await _renew_swing_account(settings, effective_cal)
 
     return _job
 
@@ -449,6 +467,7 @@ def _make_submission_recovery_job(settings: Settings):
     async def _job() -> None:
         from app.db.session import SessionLocal
         from app.services.desks import normalise_desk
+        from app.services.live_approval import expire_stale_approvals
         from app.services.live_execution_gateway import BrokerNotSelectedError, live_report_adapter
         from app.services.live_order_recovery import NEEDS_REVIEW, RESOLVED_PLACED, pending_resolution
         from app.services.live_order_recovery import resolve_submission as resolve
@@ -460,8 +479,12 @@ def _make_submission_recovery_job(settings: Settings):
         escalated: list[str] = []
         resolved: list[str] = []
         async with SessionLocal() as db:
+            expired = await expire_stale_approvals(db) if hasattr(db, "scalars") else 0
             rows = await pending_resolution(db, before=before)
             if not rows:
+                if expired:
+                    await db.commit()
+                    logger.info("scheduler.stale_approvals_expired", count=expired)
                 return
             for record in rows:
                 try:
@@ -673,8 +696,9 @@ def _make_session_open_job(settings: Settings, calendar: TradingCalendar):
     async def _job() -> None:
         from app.services.live_session_open import open_live_session
 
+        effective_cal = await _effective_calendar(settings, calendar)
         try:
-            result = await open_live_session(settings, calendar)
+            result = await open_live_session(settings, effective_cal)
         except Exception as exc:
             logger.exception("scheduler.session_open_unexpected_error")
             await _persist_audit("scheduler.live_session_open_error", {"error": f"{type(exc).__name__}: {exc}"})
@@ -687,15 +711,95 @@ def _make_session_open_job(settings: Settings, calendar: TradingCalendar):
                 {"step": result.step, "detail": result.detail, "findings": result.findings},
             )
         logger.info("scheduler.session_open_finished", opened=result.opened, step=result.step)
+        if result.step == "runtime":
+            # A paper runtime: nothing to open, but the day must still be scanned.
+            # On 8 Dec 2026 nothing started the scanner and no strategy ran until
+            # 15:32. Only a failure is announced; a normal paper morning is quiet.
+            from app.services.scanner_watchdog import send_watch_alert, start_paper_session
+
+            paper = await start_paper_session(settings)
+            await _persist_audit(
+                "scheduler.paper_session_started" if paper.ok else "scheduler.paper_session_refused",
+                {"step": paper.step, "detail": paper.detail},
+            )
+            if not paper.ok:
+                await send_watch_alert(settings, paper)
         # A runtime that is not live refuses on every weekday by design; alerting
         # on that would train the operator to ignore this channel.
         if result.step != "runtime":
             try:
-                warning = calendar_note(calendar)
+                warning = calendar_note(effective_cal)
             except Exception as exc:  # noqa: BLE001 - a note must never stop the morning alert
                 logger.warning("scheduler.calendar_note_failed", error=str(exc))
                 warning = None
             await send_session_open_alert(settings, result, calendar_warning=warning)
+
+    return _job
+
+
+def _make_depth_watch_job(settings: Settings, calendar: TradingCalendar):
+    """Every five minutes of the session: is order-book depth arriving at all?"""
+
+    async def _job() -> None:
+        from datetime import time as clock
+
+        from redis.asyncio import Redis
+
+        from app.db.session import SessionLocal
+        from app.services.depth_watch import check_and_alert
+
+        now = datetime.now(UTC)
+        status = (await _effective_calendar(settings, calendar)).status_at(now)
+        # 09:20, not 09:15: the feed needs a few minutes after the open.
+        if not status.trading_day or now.astimezone(MARKET_TIMEZONE).time() < clock(9, 20):
+            return
+        redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+        try:
+            async with SessionLocal() as session:
+                verdict = await check_and_alert(settings, session, redis)
+        finally:
+            await redis.aclose()
+        if not verdict.ok:
+            logger.warning("scheduler.depth_missing", detail=verdict.detail)
+
+    return _job
+
+
+def _make_scanner_watchdog_job(settings: Settings, calendar: TradingCalendar):
+    """At 09:40, a trading day with no strategy evaluation since 09:15 is reported."""
+
+    async def _job() -> None:
+        from app.services.scanner_watchdog import check_scanner_activity, send_watch_alert
+
+        try:
+            outcome = await check_scanner_activity(settings, await _effective_calendar(settings, calendar))
+        except Exception as exc:  # noqa: BLE001 - a watchdog that crashes reports nothing
+            logger.exception("scheduler.scanner_watchdog_error")
+            from app.services.scanner_watchdog import WatchOutcome
+
+            outcome = WatchOutcome(False, "idle", f"The scanner check itself failed: {type(exc).__name__}: {exc}")
+        logger.info("scheduler.scanner_watchdog", ok=outcome.ok, step=outcome.step)
+        if not outcome.ok:
+            await _persist_audit("scheduler.scanner_idle", {"detail": outcome.detail})
+            await send_watch_alert(settings, outcome)
+
+    return _job
+
+
+def _make_evaluation_prune_job():
+    """Old rejected evaluations out, every weekday evening. Never raises."""
+
+    async def _job() -> None:
+        from app.services.evaluation_retention import KEEP_DAYS, prune_old_evaluations
+
+        try:
+            deleted = await prune_old_evaluations()
+        except Exception as exc:  # noqa: BLE001 - housekeeping must not take the scheduler down
+            logger.warning("scheduler.evaluation_prune_failed", error=f"{type(exc).__name__}: {exc}")
+            return
+        logger.info("scheduler.evaluation_prune", deleted=deleted, keep_days=KEEP_DAYS)
+        if deleted:
+            await _persist_audit("scheduler.evaluation_prune", {"deleted": deleted, "keep_days": KEEP_DAYS})
 
     return _job
 
@@ -711,7 +815,7 @@ def _make_reconciliation_refresh_job(settings: Settings, calendar: TradingCalend
     async def _job() -> None:
         from app.services.live_session_open import refresh_reconciliation
 
-        result = await refresh_reconciliation(settings, calendar)
+        result = await refresh_reconciliation(settings, await _effective_calendar(settings, calendar))
         if not result.ran:
             logger.debug("scheduler.reconciliation_refresh_skipped", step=result.step, detail=result.detail)
             return
@@ -759,6 +863,21 @@ async def _send_reconciliation_alert(settings: Settings, result) -> None:
         logger.warning("scheduler.reconciliation_alert_failed", error=str(exc))
 
 
+async def _beat_exit_sweep(settings: Settings) -> None:
+    """Never raises: a heartbeat that cannot be written must not stop an exit."""
+    from redis.asyncio import Redis
+
+    from app.services.exit_sweep_watch import beat
+
+    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    try:
+        await beat(redis)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("scheduler.exit_sweep_heartbeat_failed", error=str(exc))
+    finally:
+        await redis.aclose()
+
+
 def _make_exit_sweep_job(settings: Settings, calendar: TradingCalendar):
     """Close positions that have reached their target or their square-off time.
 
@@ -772,7 +891,10 @@ def _make_exit_sweep_job(settings: Settings, calendar: TradingCalendar):
     async def _job() -> None:
         from app.services.live_exit_manager import sweep_live_exits
 
-        result = await sweep_live_exits(settings, calendar)
+        # Proof of life for the watcher on VM 161 (exit_sweep_watch): written
+        # before the sweep, so a sweep that hangs stops the heartbeat too.
+        await _beat_exit_sweep(settings)
+        result = await sweep_live_exits(settings, await _effective_calendar(settings, calendar))
         if not result.ran:
             logger.debug("scheduler.exit_sweep_skipped", step=result.step, detail=result.detail)
             return
@@ -894,7 +1016,8 @@ def _make_demotion_job(settings: Settings, calendar: TradingCalendar):
         from app.services import demotion_rule
 
         today = datetime.now(UTC).astimezone(MARKET_TIMEZONE).date()
-        if calendar.session_for(today) is None:
+        effective_cal = await _effective_calendar(settings, calendar)
+        if effective_cal.session_for(today) is None:
             return
         try:
             async with SessionLocal() as session:
@@ -918,8 +1041,9 @@ def _make_portfolio_live_job(settings: Settings, calendar: TradingCalendar):
     async def _job() -> None:
         from app.services.portfolio_live import tick
 
+        effective_cal = await _effective_calendar(settings, calendar)
         try:
-            step = await tick(settings, calendar)
+            step = await tick(settings, effective_cal)
         except Exception as exc:  # noqa: BLE001 - a failed run is retried in two minutes
             logger.exception("scheduler.portfolio_live_failed", error=str(exc))
             return
@@ -956,8 +1080,9 @@ def _make_sip_reminder_job(settings: Settings, calendar: TradingCalendar):
     async def _job() -> None:
         from app.services.portfolio_manual import remind
 
+        effective_cal = await _effective_calendar(settings, calendar)
         try:
-            step = await remind(settings, calendar)
+            step = await remind(settings, effective_cal)
         except Exception as exc:  # noqa: BLE001
             logger.exception("scheduler.sip_reminder_failed", error=str(exc))
             return
@@ -1088,6 +1213,40 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         misfire_grace_time=900,
     )
 
+    # 25 minutes into the session, paper or live: was anything evaluated at all?
+    scheduler.add_job(
+        _make_scanner_watchdog_job(settings, calendar),
+        trigger=CronTrigger(day_of_week="mon-fri", hour=9, minute=40, timezone="Asia/Kolkata"),
+        id="scanner_watchdog",
+        name="Scanner activity check (09:40 IST)",
+        replace_existing=True,
+        misfire_grace_time=1800,
+        max_instances=1,
+    )
+
+    # F-11: live entries need depth; say so when none is arriving.
+    scheduler.add_job(
+        _make_depth_watch_job(settings, calendar),
+        trigger=CronTrigger(day_of_week="mon-fri", hour="9-14", minute="*/5", timezone="Asia/Kolkata"),
+        id="depth_watch",
+        name="Order-book depth check (every 5 min, session)",
+        replace_existing=True,
+        misfire_grace_time=120,
+        max_instances=1,
+    )
+
+    # F-14: evaluations older than 30 days, never ACCEPTED ones. Evening, well
+    # clear of the session and before the 4:30 AM backup window.
+    scheduler.add_job(
+        _make_evaluation_prune_job(),
+        trigger=CronTrigger(day_of_week="mon-fri", hour=18, minute=15, timezone="Asia/Kolkata"),
+        id="evaluation_prune",
+        name="Prune old scanner evaluations (18:15 IST)",
+        replace_existing=True,
+        misfire_grace_time=3600,
+        max_instances=1,
+    )
+
     # Every ten minutes while the exchange is open. The job is inert unless the
     # deployment is live AND armed, so a paper or disarmed one spends nothing.
     scheduler.add_job(
@@ -1193,6 +1352,8 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         max_instances=1,
     )
 
+    global _active_scheduler
+    _active_scheduler = scheduler
     logger.info(
         "scheduler.configured",
         auto_auth_enabled=settings.upstox_auto_auth_is_configured,
@@ -1224,7 +1385,7 @@ async def check_and_renew_on_startup(settings: Settings) -> None:
         pass  # token missing or expired → proceed with renewal
 
     logger.info("scheduler.startup_renewal_needed")
-    calendar = TradingCalendar.from_settings(settings)
+    calendar = await _effective_calendar(settings, TradingCalendar.from_settings(settings))
     result = await run_upstox_auto_renewal(settings, calendar, trigger="Server Startup")
     if result:
         await _publish_status_to_redis(

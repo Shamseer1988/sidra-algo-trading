@@ -12,12 +12,14 @@ from app.services.exit_rules import ExitRules
 from app.services.extra_strategies import (
     CPR_BREAKOUT_VERSION,
     EMA_MOMENTUM_VERSION,
+    GAP_FADE_VWAP_VERSION,
     RESULTS_ORB_VERSION,
     RS_PULLBACK_VERSION,
     SIP_MOMENTUM_VERSION,
     VWAP_PULLBACK_VERSION,
     evaluate_cpr_breakout,
     evaluate_ema_momentum,
+    evaluate_gap_fade_vwap,
     evaluate_results_orb,
     evaluate_rs_pullback,
     evaluate_sip_momentum,
@@ -92,6 +94,10 @@ class StrategyConfiguration(BaseModel):
     sip_min_session_rvol: float | None = Field(default=None, ge=1, le=20)
     sip_min_move_percent: float | None = Field(default=None, ge=0.1, le=10)
     sip_stop_daily_atr: float | None = Field(default=None, ge=0.1, le=3)
+    # Optional strategy-specific share-price band (e.g., Rs 50 floor for paper
+    # strategies decoupled from the live account's Rs 2,000 capital cap).
+    min_share_price: float | None = Field(default=None, ge=0, le=1_000_000)
+    max_share_price: float | None = Field(default=None, ge=0, le=1_000_000)
     # Indicator inputs this strategy depends on. A required input that is
     # missing blocks the signal outright rather than scoring it lower: a
     # breakout-retest without volume confirmation is not a weaker version of
@@ -282,6 +288,20 @@ class ResultsOrbDefinition:
         )
 
 
+class GapFadeVwapDefinition:
+    metadata = StrategyMetadata(
+        identifier=GAP_FADE_VWAP_VERSION,
+        name="Gap-Up Fade VWAP",
+        implementation_version=GAP_FADE_VWAP_VERSION,
+        prerequisites=("completed candle", "prior daily close", "15m opening RVOL", "VWAP", "session high"),
+    )
+
+    def evaluate(self, candle, indicators, benchmark, controls, configuration, prior_state) -> StrategyDecision:
+        return _direction_gated(
+            evaluate_gap_fade_vwap(candle, indicators, benchmark, controls, prior_state), configuration
+        )
+
+
 def _direction_gated(decision: StrategyDecision, configuration: "StrategyConfiguration") -> StrategyDecision:
     if decision.side and decision.side not in configuration.allowed_sides:
         return StrategyDecision(next_state=AWAITING, reason=f"{decision.side.title()} signals are disabled")
@@ -302,6 +322,7 @@ class StrategyRegistry:
         CPR_BREAKOUT_VERSION: CprBreakoutDefinition(),
         SIP_MOMENTUM_VERSION: SipMomentumDefinition(),
         RESULTS_ORB_VERSION: ResultsOrbDefinition(),
+        GAP_FADE_VWAP_VERSION: GapFadeVwapDefinition(),
     }
 
     @classmethod
@@ -322,6 +343,30 @@ class StrategyRegistry:
             StrategyConfiguration.model_validate(item) for item in (setting.value if setting else DEFAULT_STRATEGIES)
         ]
         return [item for item in strategies if item.enabled and item.strategy_type in cls._definitions]
+
+    @classmethod
+    async def withdrawn_from_live(cls, session: AsyncSession, configuration_id: str | None) -> str | None:
+        """Why this configuration may no longer send a live order, or None.
+
+        Read when an operator approves, not when the question was asked: a
+        strategy switched to paper or off in the minutes between must not reach
+        the broker through an answer already in flight. Only positive evidence
+        refuses -- a configuration this store does not hold (a swing desk line,
+        a signal with no snapshot) is left to the gates that do own it.
+        """
+        if not configuration_id:
+            return None
+        setting = await session.get(ApplicationSetting, STRATEGIES_KEY)
+        for item in setting.value if setting else DEFAULT_STRATEGIES:
+            configuration = StrategyConfiguration.model_validate(item)
+            if configuration.id != configuration_id:
+                continue
+            if not configuration.enabled:
+                return f"Strategy {configuration.name} has been disabled since this approval was asked."
+            if not configuration.live_orders:
+                return f"Strategy {configuration.name} has been switched to paper since this approval was asked."
+            return None
+        return None
 
     @classmethod
     async def paper_only_types(cls, session: AsyncSession) -> tuple[str, ...]:

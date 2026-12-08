@@ -204,9 +204,10 @@ async def switch_refusal(session: AsyncSession, settings: Settings, now: datetim
     switch then would leave a position nobody can exit.
     """
     from app.services.live_activation import current_activation
+    from app.services.trading_calendar import load_trading_calendar
 
     now = now or datetime.now(UTC)
-    refusal = window_refusal(TradingCalendar.from_settings(settings), now)
+    refusal = window_refusal(await load_trading_calendar(session, settings), now)
     if refusal:
         return refusal
     if await current_activation(session) is not None:

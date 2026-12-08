@@ -1,6 +1,6 @@
 "use client";
 
-import { FlaskConical, Hammer, Save, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, FlaskConical, Hammer, PieChart, Save, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import {
@@ -8,27 +8,33 @@ import {
   type BacktestRunDetail,
   type BuilderCatalog,
   type BuilderInstrument,
+  type BuilderTemplate,
   type PaperStrategy,
 } from "../../components/api";
-import { formatPrice } from "../../lib/formatting";
 import { Modal } from "../../components/modal";
+import { formatPrice } from "../../lib/formatting";
 import { StrategyRulesForm } from "./rules-form";
 
 /**
  * Strategies > Builder.
  *
- * 1. Start from one of the tested strategy types, or from a strategy you have.
+ * 1. Start from a paper-vetted intraday strategy type, or from a strategy you already have.
+ *    Failed / retired intraday templates stay tucked under an archived disclosure so the
+ *    workspace stays uncluttered.
  * 2. Set its rules.
  * 3. Backtest the draft on the shares the scanner watches -- nothing is saved.
- * 4. Save it. A new strategy is always saved Off and on paper; it starts
- *    paper trading only when you set it to Paper in the control center, and
- *    goes live only through the control center's own confirmation.
- *
- * The server holds every one of those rules; this screen explains them.
+ * 4. Save it (always Off and paper-only; mode changes happen in the Control center).
  */
 
 type Source = { kind: "template"; type: string } | { kind: "copy" | "edit"; id: string };
 
+const KNOWN_VETTED_TYPES = new Set(["gap-fade-vwap-v1", "results-orb-v1"]);
+
+function isVettedTemplate(item: BuilderTemplate): boolean {
+  if (item.status === "VETTED") return true;
+  if (item.status === "ARCHIVED") return false;
+  return KNOWN_VETTED_TYPES.has(item.strategy_type);
+}
 
 function isoDaysAgo(days: number): string {
   return new Date(Date.now() + 5.5 * 3600 * 1000 - days * 86400 * 1000).toISOString().slice(0, 10);
@@ -42,10 +48,12 @@ export function StrategyBuilder({
   isAdmin,
   onMessage,
   onOpenControlCenter,
+  onOpenPortfolio,
 }: {
   isAdmin: boolean;
   onMessage: (message: string) => void;
   onOpenControlCenter: () => void;
+  onOpenPortfolio?: () => void;
 }) {
   const [catalog, setCatalog] = useState<BuilderCatalog | null>(null);
   const [instruments, setInstruments] = useState<BuilderInstrument[]>([]);
@@ -58,6 +66,7 @@ export function StrategyBuilder({
   const [running, setRunning] = useState(false);
   const [reason, setReason] = useState("");
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
 
   const load = () =>
     void api
@@ -78,6 +87,17 @@ export function StrategyBuilder({
     () => catalog?.templates.find((item) => item.strategy_type === draft?.strategy_type),
     [catalog, draft?.strategy_type],
   );
+
+  const { primaryTemplates, archivedTemplates } = useMemo(() => {
+    const all = catalog?.templates ?? [];
+    const vetted = all.filter(isVettedTemplate);
+    const archived = all.filter((item) => !isVettedTemplate(item));
+    // If a minimal catalog only contains non-vetted items (e.g. legacy mock), show them directly.
+    if (vetted.length === 0) {
+      return { primaryTemplates: all, archivedTemplates: [] as BuilderTemplate[] };
+    }
+    return { primaryTemplates: vetted, archivedTemplates: archived };
+  }, [catalog]);
 
   function begin(next: Source) {
     if (!catalog) return;
@@ -159,6 +179,36 @@ export function StrategyBuilder({
 
   const summary = run?.summary;
 
+  function renderTemplateCard(item: BuilderTemplate, archived = false) {
+    const chosen = source?.kind === "template" && source.type === item.strategy_type;
+    return (
+      <button
+        key={item.strategy_type}
+        type="button"
+        role="radio"
+        aria-checked={chosen}
+        onClick={() => begin({ kind: "template", type: item.strategy_type })}
+        className={`rounded-md border p-3.5 text-left transition ${
+          chosen
+            ? "border-emerald-500/60 bg-emerald-950/20"
+            : archived
+            ? "border-slate-800/80 opacity-85 hover:border-slate-600 hover:opacity-100"
+            : "border-slate-800 hover:border-slate-600"
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm font-semibold text-white">{item.name}</span>
+          {item.verdict && (
+            <span className={`status-pill ${archived ? "status-bad" : "status-good"}`}>
+              {item.verdict}
+            </span>
+          )}
+        </div>
+        <span className="mt-1.5 block text-xs leading-5 text-slate-400">{item.about}</span>
+      </button>
+    );
+  }
+
   return (
     <section className="mt-6 space-y-5" data-testid="strategy-builder">
       {deleting && (
@@ -183,37 +233,69 @@ export function StrategyBuilder({
           <p className="text-sm text-slate-300">Only the configuration goes. Its past signals, trades and backtests are kept.</p>
         </Modal>
       )}
+
       <article className="panel p-5 sm:p-7">
         <div className="flex items-center gap-3 border-b border-slate-800 pb-4">
           <Hammer className="h-5 w-5 text-emerald-400" />
           <div>
             <p className="eyebrow">Step 1 · Start from</p>
-            <h3 className="font-semibold text-white">A tested strategy type, or one you already have</h3>
+            <h3 className="font-semibold text-white">Vetted intraday strategy types, or one you already have</h3>
             <p className="mt-1 text-xs text-slate-400">
               New strategies are always saved <strong>Off</strong> and paper-only. Nothing here can place a real order.
             </p>
           </div>
         </div>
-        <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3" role="radiogroup" aria-label="Strategy type">
-          {catalog?.templates.map((item) => {
-            const chosen = source?.kind === "template" && source.type === item.strategy_type;
-            return (
-              <button
-                key={item.strategy_type}
-                role="radio"
-                aria-checked={chosen}
-                onClick={() => begin({ kind: "template", type: item.strategy_type })}
-                className={`rounded-md border p-3 text-left ${chosen ? "border-emerald-500/60 bg-emerald-950/20" : "border-slate-800 hover:border-slate-600"}`}
-              >
-                <span className="block text-sm font-semibold text-white">{item.name}</span>
-                <span className="mt-1 block text-xs leading-5 text-slate-400">{item.about}</span>
-              </button>
-            );
-          })}
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Strategy type">
+          {primaryTemplates.map((item) => renderTemplateCard(item, false))}
         </div>
+
+        {/* Validated Monthly Portfolio Desk Callout */}
+        <div className="glass-inset mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md p-3.5">
+          <div className="flex items-start gap-2.5">
+            <PieChart className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+            <div className="text-xs leading-5 text-slate-400">
+              <strong className="text-white">Validated Monthly Portfolio Rules (19y + Sealed Holdout PASS):</strong>{" "}
+              <span className="font-mono">V3_SHARPE_MOM20</span>, <span className="font-mono">V2_MOMLV20</span>, and{" "}
+              <span className="font-mono">V4_COMPACT_MOMLV12</span> use locked research rules and are switched On/Off directly from the Control center.
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="secondary-button px-2.5 py-1.5 text-xs" onClick={onOpenControlCenter}>
+              Control center
+            </button>
+            {onOpenPortfolio && (
+              <button type="button" className="secondary-button px-2.5 py-1.5 text-xs" onClick={onOpenPortfolio}>
+                <ExternalLink className="h-3.5 w-3.5" />
+                Portfolio desk
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Collapsible Archived / Failed Backtest Templates */}
+        {archivedTemplates.length > 0 && (
+          <div className="mt-4 border-t border-slate-800 pt-3">
+            <button
+              type="button"
+              onClick={() => setShowArchived((v) => !v)}
+              className="flex items-center gap-2 text-xs font-medium text-slate-400 hover:text-white"
+              data-testid="toggle-archived-templates"
+            >
+              {showArchived ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+              Archived / failed backtest templates ({archivedTemplates.length}) — not recommended for paper or live
+            </button>
+            {showArchived && (
+              <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3" role="radiogroup" aria-label="Archived strategy types">
+                {archivedTemplates.map((item) => renderTemplateCard(item, true))}
+              </div>
+            )}
+          </div>
+        )}
+
         {catalog && catalog.strategies.length > 0 && (
           <div className="table-scroll mt-5 border-t border-slate-800 pt-4">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Your strategies</p>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Your active intraday configurations</p>
             <table className="w-full text-sm">
               <tbody>
                 {catalog.strategies.map((item) => (

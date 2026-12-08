@@ -1,18 +1,23 @@
 from datetime import UTC, datetime
 from functools import lru_cache
+from typing import Any
 
 from fastapi import APIRouter
 from pydantic import BaseModel
 from redis.asyncio import Redis
 from sqlalchemy import text
 
-from app.api.deps import CurrentUser
+from app.api.deps import AppSettings, CurrentUser, DbSession
 from app.api.routes.scanner import get_scanner_status
 from app.core.config import get_settings
 from app.db.session import engine
 from app.services import build_info as build
+from app.services.credential_store import effective_settings
 from app.services.firstock.market_data import CONNECTION_STATE_KEY
-from app.services.trading_calendar import MARKET_TIMEZONE, CalendarCoverageState, TradingCalendar
+from app.services.infra_telemetry import read_infrastructure_snapshot
+from app.services.scheduler import active_scheduler
+from app.services.strategy_governance import build_strategy_governance
+from app.services.trading_calendar import MARKET_TIMEZONE, CalendarCoverageState, TradingCalendar, load_trading_calendar
 
 router = APIRouter(prefix="/system", tags=["System"])
 
@@ -35,11 +40,11 @@ _CALENDAR_STATUS = {
 }
 
 
-def calendar_status(checked_at: datetime) -> "ServiceStatus":
+def calendar_status(checked_at: datetime, calendar: TradingCalendar | None = None) -> "ServiceStatus":
     """The NSE calendar's coverage, in the shape every other service card uses."""
     try:
-        calendar = TradingCalendar.from_settings(get_settings())
-        coverage = calendar.coverage(checked_at.astimezone(MARKET_TIMEZONE).date())
+        effective = calendar or TradingCalendar.from_settings(get_settings())
+        coverage = effective.coverage(checked_at.astimezone(MARKET_TIMEZONE).date())
     except Exception as exc:  # noqa: BLE001 - a status card must not take the overview down
         return ServiceStatus(
             status="unknown", detail=f"Calendar unreadable: {type(exc).__name__}", checked_at=checked_at
@@ -86,6 +91,42 @@ class MarketSessionStatus(BaseModel):
     is_special_session: bool
 
 
+class ScheduledJobInfo(BaseModel):
+    id: str
+    name: str
+    trigger: str
+    next_run_at: datetime | None
+    misfire_grace_time: int | None
+
+
+class SchedulerStatusResponse(BaseModel):
+    running: bool
+    timezone: str
+    jobs: list[ScheduledJobInfo]
+
+
+@router.get("/scheduler", response_model=SchedulerStatusResponse)
+async def scheduler_status(_: CurrentUser) -> SchedulerStatusResponse:
+    scheduler = active_scheduler()
+    if scheduler is None:
+        return SchedulerStatusResponse(running=False, timezone="Asia/Kolkata", jobs=[])
+    jobs = sorted(scheduler.get_jobs(), key=lambda job: (job.next_run_time is None, job.next_run_time or datetime.max.replace(tzinfo=UTC), job.id))
+    return SchedulerStatusResponse(
+        running=bool(getattr(scheduler, "running", False)),
+        timezone="Asia/Kolkata",
+        jobs=[
+            ScheduledJobInfo(
+                id=str(job.id),
+                name=str(job.name or job.id),
+                trigger=str(job.trigger),
+                next_run_at=getattr(job, "next_run_time", None),
+                misfire_grace_time=getattr(job, "misfire_grace_time", None),
+            )
+            for job in jobs
+        ],
+    )
+
+
 @router.get("/version", response_model=VersionResponse)
 async def version() -> VersionResponse:
     settings = get_settings()
@@ -98,16 +139,21 @@ async def version() -> VersionResponse:
 
 
 @router.get("/market-session", response_model=MarketSessionStatus)
-async def market_session(_: CurrentUser, at: datetime | None = None) -> MarketSessionStatus:
+async def market_session(_: CurrentUser, session: DbSession, at: datetime | None = None) -> MarketSessionStatus:
     settings = get_settings()
-    calendar = TradingCalendar.from_settings(settings)
+    calendar = await load_trading_calendar(session, settings)
     status = calendar.status_at(at or datetime.now(UTC))
     return MarketSessionStatus.model_validate(status.as_dict())
 
 
 @router.get("/overview", response_model=SystemOverview)
-async def overview(_: CurrentUser) -> SystemOverview:
+async def overview(_: CurrentUser, session: DbSession) -> SystemOverview:
     settings = get_settings()
+    effective = await effective_settings(settings)
+    try:
+        effective_calendar = await load_trading_calendar(session, settings)
+    except Exception:  # noqa: BLE001 - calendar fallback must never fail /overview
+        effective_calendar = None
     checked_at = datetime.now(UTC)
     database = ServiceStatus(status="offline", detail="Database unavailable", checked_at=checked_at)
     redis_status = ServiceStatus(status="offline", detail="Redis unavailable", checked_at=checked_at)
@@ -125,10 +171,10 @@ async def overview(_: CurrentUser) -> SystemOverview:
         pass
     redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
     firstock = ServiceStatus(
-        status="disconnected" if settings.firstock_is_configured else "not_configured",
+        status="disconnected" if effective.firstock_is_configured else "not_configured",
         detail="Credentials configured; scanner is stopped"
-        if settings.firstock_is_configured
-        else "Set server-side Firstock credentials to enable the market feed",
+        if effective.firstock_is_configured
+        else "Set Firstock credentials in Settings › Connections to enable",
         checked_at=checked_at,
     )
     try:
@@ -157,14 +203,35 @@ async def overview(_: CurrentUser) -> SystemOverview:
         market_data=market_data,
         firstock=firstock,
         telegram=ServiceStatus(
-            status="configured" if settings.telegram_is_configured else "not_configured",
+            status="configured" if effective.telegram_is_configured else "not_configured",
             detail=(
                 "Dedicated-bot alerts are configured"
-                if settings.telegram_is_configured
+                if effective.telegram_is_configured
                 else "Set a dedicated Telegram bot token and chat ID to enable alerts"
             ),
             checked_at=checked_at,
         ),
-        calendar=calendar_status(checked_at),
+        calendar=calendar_status(checked_at, effective_calendar),
         build=BuildStatus(**_this_build()),
     )
+
+
+@router.get("/infrastructure")
+async def infrastructure(settings: AppSettings, _: CurrentUser, session: DbSession) -> dict[str, Any]:
+    """Live NAS, Proxmox compute/research hosts, scanner latency, data-quality, and UPS telemetry."""
+    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    try:
+        try:
+            await redis.ping()
+            active_redis: Redis | None = redis
+        except Exception:
+            active_redis = None
+        return await read_infrastructure_snapshot(active_redis, session)
+    finally:
+        await redis.aclose()
+
+
+@router.get("/strategy-governance")
+async def strategy_governance(settings: AppSettings, _: CurrentUser, session: DbSession) -> dict[str, Any]:
+    """Part 4/5/12/13 strategy audit matrix: Backtest vs Holdout vs Forward Paper vs Actual Live."""
+    return await build_strategy_governance(session, settings)

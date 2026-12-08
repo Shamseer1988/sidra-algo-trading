@@ -26,8 +26,12 @@ export function ReportsWorkspace({
   onMessage: (message: string) => void;
   source: OrderSource;
 }) {
-  if (tab === "pnl") return <PnlSummary onMessage={onMessage} source={source} />;
   if (tab === "strategies") return <StrategyReport onMessage={onMessage} />;
   if (tab === "quality") return <ExecutionQualityPanel onMessage={onMessage} source={source} />;
-  return <PnlCalendar onMessage={onMessage} source={source} />;
+  return (
+    <div className="space-y-8">
+      <PnlSummary embedded onMessage={onMessage} source={source} />
+      <PnlCalendar onMessage={onMessage} source={source} />
+    </div>
+  );
 }

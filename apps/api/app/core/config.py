@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     upstox_pin: str | None = None
     upstox_totp_secret: str | None = None
     upstox_auto_auth_enabled: bool = False
+    # Read-only Upstox /v2/feed/portfolio-stream-feed event observer (Part 6.1).
+    # Off by default so unit tests and offline stacks never open external sockets.
+    upstox_portfolio_stream_enabled: bool = False
     # Exchange-approved algo name, sent as X-Algo-Name on every Upstox call.
     # Required only for a SEBI-registered algo — which is required only above ten
     # orders a second — so it is unset by default. Must match the name in Upstox

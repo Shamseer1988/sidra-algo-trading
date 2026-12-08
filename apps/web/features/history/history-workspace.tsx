@@ -10,6 +10,7 @@ import {
   type HistoryOverview,
   type HistoryTrade,
   type ReconciliationStatus,
+  type SafetyStatus,
 } from "../../components/api";
 import { formatIstTimestamp } from "../../lib/formatting";
 import { strategyLabel } from "../../lib/strategy-names";
@@ -30,13 +31,19 @@ import { TradeDetail } from "./trade-detail";
 
 export function HistoryWorkspace({
   canOperate = true,
+  safety,
   onMessage,
 }: {
   canOperate?: boolean;
+  safety?: SafetyStatus | null;
   onMessage: (message: string) => void;
 }) {
+  const defaultLedger: "LIVE" | "PAPER" =
+    safety?.live_execution_available || (safety?.application_mode === "LIVE" && safety?.live_trading_enabled)
+      ? "LIVE"
+      : "PAPER";
   const [range, setRange] = useState<Range>(() => lastDays(30));
-  const [mode, setMode] = useState<"" | "LIVE" | "PAPER">("");
+  const [mode, setMode] = useState<"LIVE" | "PAPER">(defaultLedger);
   const [strategy, setStrategy] = useState("");
   const [strategies, setStrategies] = useState<string[]>([]);
   const filter = {
@@ -144,7 +151,6 @@ export function HistoryWorkspace({
       <div className="mt-5 flex flex-wrap items-end gap-3">
         <div role="group" aria-label="Ledger" className="flex gap-1">
           {([
-            ["", "All"],
             ["LIVE", "Live"],
             ["PAPER", "Paper"],
           ] as const).map(([value, label]) => (
@@ -168,11 +174,6 @@ export function HistoryWorkspace({
           }}
         />
       </div>
-      {mode === "" && (
-        <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
-          All adds live and paper trades together. Choose Live for real money only.
-        </p>
-      )}
 
       {overview && <Summary overview={overview} />}
 
@@ -341,7 +342,7 @@ function DaysTable({
               </thead>
               <tbody>
                 {visible.map((day) => (
-                  <tr key={day.session_date} className="cursor-pointer" onClick={() => onOpenDay(day.session_date)}>
+                  <tr key={day.session_date} className="clickable-row" onClick={() => onOpenDay(day.session_date)}>
                     <td>
                       <strong className="block text-slate-100">{day.session_date}</strong>
                       {day.live_trades > 0 && <span className="text-[11px] text-amber-300">{day.live_trades} live</span>}
@@ -440,7 +441,7 @@ function TradesTable({
                 {visible.map((trade) => {
                   const r = toNumber(trade.r_multiple);
                   return (
-                    <tr key={trade.position_id} className="cursor-pointer" onClick={() => onOpen(trade.position_id)}>
+                    <tr key={trade.position_id} className="clickable-row" onClick={() => onOpen(trade.position_id)}>
                       <td>
                         <strong className="block text-slate-100">{trade.session_date}</strong>
                         <span className="text-[11px] text-slate-500">{formatIstTimestamp(trade.opened_at)}</span>

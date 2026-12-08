@@ -9,7 +9,7 @@ export type NotificationCatalog = { toggles: NotificationToggle[]; always_sent: 
 export type SetupStatus = { needs_first_admin: boolean };
 export type ManagedUser = { id: string; email: string; role: "ADMIN" | "TRADER" | "VIEWER"; is_active: boolean; locked: boolean; created_at: string };
 export type ChecklistItem = { id: string; title: string; done: boolean; detail: string; workspace: string; tab: string | null; required: boolean };
-export type BuilderTemplate = { strategy_type: string; name: string; about: string; prerequisites: string[]; defaults: PaperStrategy };
+export type BuilderTemplate = { strategy_type: string; name: string; about: string; prerequisites: string[]; defaults: PaperStrategy; status?: "VETTED" | "ARCHIVED"; verdict?: string };
 export type BuilderExisting = { id: string; name: string; strategy_type: string; mode: "OFF" | "PAPER" | "LIVE"; version: number; configuration: PaperStrategy };
 export type BuilderCatalog = { templates: BuilderTemplate[]; strategies: BuilderExisting[] };
 export type BuilderInstrument = { instrument_token: string; symbol: string };
@@ -45,7 +45,7 @@ export type ScannerStrategyDay = { strategy_id: string; strategy_name: string; c
 export type ScannerShareDay = { instrument_token: string; script_name: string; last_close: number | null; accepted: number; scored: number; blocked: number; best: ScannerMoment | null };
 export type ScannerDay = { session_date: string; sessions: string[]; totals: { checks: number; outside_hours: number; blocked_by_data: number; scored: number; accepted: number; shares: number; last_candle: string | null }; strategies: ScannerStrategyDay[]; reasons: { reason: string; count: number }[]; signals: ScannerMoment[]; near: ScannerMoment[]; shares: ScannerShareDay[] };
 export type EvaluationPage = { total: number; items: ScannerEvaluation[] };
-export type DataQuality = { script_name?: string; instrument_token: string; state: "GOOD" | "DEGRADED" | "STALE" | "INVALID"; reason: string; session_date: string; expected_bars: number; received_bars: number; missing_buckets: string[]; received_ticks: number; duplicate_ticks: number; out_of_order_ticks: number; invalid_ticks: number; average_latency_ms: number; max_latency_ms: number; last_exchange_timestamp: string | null; last_received_timestamp: string | null; observed_at: string; allows_signals: boolean };
+export type DataQuality = { script_name?: string; instrument_token: string; state: "GOOD" | "DEGRADED" | "STALE" | "INVALID"; reason: string; session_date: string; expected_bars: number; received_bars: number; missing_buckets: string[]; received_ticks: number; duplicate_ticks: number; out_of_order_ticks: number; invalid_ticks: number; average_latency_ms: number; max_latency_ms: number; last_exchange_timestamp: string | null; last_received_timestamp: string | null; observed_at: string; allows_signals: boolean; no_trade_minutes?: number; missing_data_minutes?: number; synthetic_candles?: number; stale_feed_minutes?: number; invalid_candles?: number };
 export type ScannerEvaluation = { id: string; instrument_token: string; script_name?: string; session_date: string; candle_opened_at: string; strategy_id: string; strategy_name: string; strategy_version: number; status: "ACCEPTED" | "WATCHING" | "REJECTED"; decision_state: string; side: "LONG" | "SHORT" | null; reason: string; failed_conditions: string[]; data_quality_state: "GOOD" | "DEGRADED" | "STALE" | "INVALID" | "MISSING"; candle_close: number; candle_volume: number; score: number; score_breakdown: Record<string, number>; indicator_snapshot: Record<string, unknown>; entry_price: number | null; stop_price: number | null; target_price: number | null; quantity: number | null; risk_amount: number | null; created_at: string };
 export type PaperSignal = { strategy_version?: string; id: string; instrument_token: string; script_name?: string; session_date: string; candle_opened_at: string; side: "LONG" | "SHORT"; status: string; entry_price: number; stop_price: number; target_price: number; quantity: number; score: number; score_breakdown: Record<string, number>; created_at: string };
 export type PaperOrder = { id: string; paper_signal_id: string; client_order_id: string; instrument_token: string; session_date: string; side: "BUY" | "SELL"; order_type: string; order_role: string; status: string; quantity: number; filled_quantity: number; average_fill_price: number | null; limit_price: number | null; stop_price: number | null; fee_total: number; eligible_after: string; rejection_reason: string | null; created_at: string };
@@ -63,10 +63,49 @@ export type BacktestSummary = { trades: number; winners: number; losers: number;
 export type BacktestRun = { id: string; status: string; start_date: string; end_date: string; timeframe_seconds: number; instrument_tokens: string[]; source_candle_count: number; data_fingerprint: string; initial_capital: number; final_equity: number | null; net_pnl: number | null; max_drawdown: number | null; summary: BacktestSummary; failure_detail: string | null; created_at: string };
 export type BacktestTrade = { id: string; strategy_id: string; strategy_name: string; strategy_version: number; instrument_token: string; session_date: string; side: string; quantity: number; signal_at: string; entered_at: string; exited_at: string; entry_price: number; exit_price: number; gross_pnl: number; fees_total: number; net_pnl: number; realized_r: number; exit_reason: string };
 export type BacktestRunDetail = BacktestRun & { trades: BacktestTrade[] };
-export type OmsOrder = { id: string; intent_id: string; idempotency_key: string; instrument_token: string; side: string; quantity: number; mode: string; venue: string; status: string; filled_quantity: number; average_fill_price: number | null; unknown_since: string | null; created_at: string; updated_at: string };
 export type OmsReconciliation = { id: string; mode: string; status: string; internal_orders: number; external_orders: number; unknown_orders: number; detail: string; created_at: string };
-export type ShadowOrder = { id: string; instrument_token: string; side: string; intended_quantity: number; intended_price: number; comparison_status: string; paper_fill_price: number | null; price_delta: number | null; observed_at: string; compared_at: string | null };
-export type ShadowSummary = { intended_orders: number; compared_orders: number; awaiting_paper_fill: number; average_price_delta: number; broker_submissions: number };
+export type ScheduledJob = { id: string; name: string; trigger: string; next_run_at: string | null; misfire_grace_time: number | null };
+export type SchedulerStatus = { running: boolean; timezone: string; jobs: ScheduledJob[] };
+export type ExecutionParityReport = {
+  generated_at: string;
+  live_trading_enabled: boolean;
+  application_mode: string;
+  portfolio_streamer: {
+    enabled: boolean;
+    status: string;
+    detail: string;
+    updated_at?: string | null;
+    last_heartbeat: string | null;
+    metrics: Record<string, number>;
+    recent_events: {
+      event_key: string;
+      update_type: string;
+      order_id: string | null;
+      symbol: string | null;
+      side: string | null;
+      canonical_status: string;
+      quantity: number;
+      filled_quantity: number;
+      pending_quantity: number;
+      average_price: string | null;
+      received_at: string;
+    }[];
+  };
+  live_spreads: {
+    available: boolean;
+    instruments: number;
+    avg_spread_bps?: number;
+    median_spread_bps?: number;
+    max_spread_bps?: number;
+    above_20bps_count?: number;
+    widest: { instrument_token: string; best_bid: number; best_ask: number; spread_bps: number; top5_bid_value: number; top5_ask_value: number }[];
+  };
+  microstructure_gates: { max_cost_to_risk_percent: number; max_entry_spread_bps: number; min_orderbook_depth_multiple: number };
+  adaptive_chase_policy: { initial_offset_bps: number; step_bps: number; max_reprices: number; reprice_interval_seconds: number; max_chase_seconds: number; max_drift_bps: number; max_drift_r: number; allow_market_fallback: boolean };
+  protective_invariants: { sl_order_type: string; upstox_market_protection_percent: number; paper_stop_limit_band_percent: number; cancel_before_exit: boolean; flatten_if_unprotected: boolean; exit_sweep_interval_seconds: number; submission_recovery_interval_seconds: number; reconciliation_interval_seconds: number; market_order_fallback_on_limit_miss: boolean };
+  parity_summary: { matched_entries: number; partial_fills: number; avg_live_shortfall_bps: number | null; avg_paper_shortfall_bps: number | null; avg_live_minus_paper_bps: number | null };
+  recent_matched: { signal_id: string; session_date: string; script_name: string; strategy_version: string; side: string; requested_quantity: number; live_filled_quantity: number; signal_price: number; paper_entry_price: number | null; live_entry_price: number; paper_shortfall_bps: number | null; live_shortfall_bps: number; live_minus_paper_bps: number | null }[];
+};
 export type LiveGate = { key: string; label: string; passed: boolean; detail: string };
 export type LiveReadiness = { status: string; overall_ready: boolean; live_execution_available: boolean; checked_at: string; gates: LiveGate[] };
 export type LiveReadinessHistory = { id: string; status: string; overall_ready: boolean; checked_at: string; checked_by_user_id: string | null };
@@ -402,7 +441,7 @@ export type SwingSummary = {
   closed_trades: number;
   open_positions: SwingPosition[];
   planned: SwingPosition[];
-};export type TradingControls = { intraday_desk_enabled?: boolean; swing_desk_enabled?: boolean; account_capital: number; risk_per_trade_percent: number; maximum_daily_risk_percent: number; maximum_open_positions: number; maximum_open_exposure_percent: number; maximum_daily_trades: number; daily_loss_limit?: number; minimum_score: number; minimum_rr: number; volume_multiplier: number; retest_tolerance_percent: number; minimum_ema_spread_percent: number; stop_atr_multiple: number; min_stop_distance_percent: number; trade_start_time: string; trade_cutoff_time: string; intraday_leverage_enabled?: boolean; intraday_leverage_multiplier?: number; execution_approval_mode?: ExecutionApprovalMode; live_broker?: LiveBroker; portfolio_live_broker?: "SAME" | LiveBroker; live_entry_order_type?: "MARKET" | "LIMIT"; entry_slippage_cap_percent?: number; entry_slippage_cap_r?: number; universe_max_share_price?: number; universe_min_share_price?: number; session_square_off_time?: string };
+};export type TradingControls = { intraday_desk_enabled?: boolean; swing_desk_enabled?: boolean; account_capital: number; risk_per_trade_percent: number; maximum_daily_risk_percent: number; maximum_open_positions: number; maximum_open_exposure_percent: number; maximum_daily_trades: number; daily_loss_limit?: number; minimum_score: number; minimum_rr: number; volume_multiplier: number; retest_tolerance_percent: number; minimum_ema_spread_percent: number; stop_atr_multiple: number; min_stop_distance_percent: number; max_cost_to_risk_percent?: number; max_entry_spread_bps?: number; min_orderbook_depth_multiple?: number; trade_start_time: string; trade_cutoff_time: string; intraday_leverage_enabled?: boolean; intraday_leverage_multiplier?: number; execution_approval_mode?: ExecutionApprovalMode; live_broker?: LiveBroker; portfolio_live_broker?: "SAME" | LiveBroker; live_entry_order_type?: "MARKET" | "LIMIT"; entry_slippage_cap_percent?: number; entry_slippage_cap_r?: number; universe_max_share_price?: number; universe_min_share_price?: number; session_square_off_time?: string };
 export type ExitRules = {
   stop_rule: "WIDEST_OF_STRUCTURE_ATR_PERCENT";
   stop_atr_multiple: number | null;
@@ -552,10 +591,77 @@ export type PortfolioLiveSettings = { enabled: boolean; variant: string; capital
 export type PortfolioLiveLine = { n: number; side: "BUY" | "SELL"; token: string; symbol: string; quantity: number; ref_price: string; limit_price: string; reason: string; status: string; filled: number; average_price: string | null; detail: string; applied?: number; fill_source?: string };
 export type FillReading = { source: "KITE" | "CSV" | "MANUAL"; read_at: string; filename?: string; lines: { n: number; filled: number; average_price: string | null }[]; outside: { symbol: string; side: string; quantity: number; average_price: string | null; note: string }[]; warnings: string[] };
 export type PortfolioLivePlan = { id: string; created_on: string; month: string; variant: string; mode?: string; status: string; lines: PortfolioLiveLine[]; warnings: string[]; refused: string | null; value?: string; peak_value?: string; drawdown?: string; buys_halted?: boolean; cash?: string; signal_date?: string; reading?: FillReading | null; confirmations?: { at: string; tds: string; cash_change: string }[] };
-export type PortfolioLive = { settings: PortfolioLiveSettings; book: { started_on: string; contributed: string; cash: string; peak_value: string; sip_total?: string; lots: { token: string; symbol: string; quantity: number; buy_date: string; price: string }[] } | null; plan: PortfolioLivePlan | null; today: string; disclaimer: string; tax: { tds_estimated: string; tds_actual: string; refunds: string }; zerodha: { token_valid_until: string | null }; order_text: string };
+export type PortfolioLive = { settings: PortfolioLiveSettings; book: { started_on: string; contributed: string; cash: string; peak_value: string; sip_total?: string; lots: { token: string; symbol: string; quantity: number; buy_date: string; price: string }[] } | null; plan: PortfolioLivePlan | null; today: string; disclaimer: string; tax: { tds_estimated: string; tds_actual: string; refunds: string }; zerodha: { token_valid_until: string | null }; order_text: string; variants?: PortfolioVariantInfo[] };
+export type PortfolioHoldingRow = { token: string; symbol: string; sector: string; quantity: number; buy_date: string; buy_price: number; cost: number; last_close: number | null; value: number | null; pnl: number | null; pnl_pct: number | null; weight_pct: number | null; days_held: number; term: "STCG" | "LTCG"; days_to_ltcg: number };
+export type PortfolioCurvePoint = { month: string; contributed: number; value: number; benchmark_value: number; nav_index: number; benchmark_index: number; drawdown_pct: number; benchmark_drawdown_pct: number };
+export type PortfolioSectorSlice = { sector: string; value: number; weight_pct: number; symbols: string[] };
+export type PortfolioLedgerEntry = { kind: "CASH" | "TAX_REFUND"; date: string; amount: string; note: string };
+export type PortfolioAnalytics = {
+  today: string;
+  variant: string;
+  enabled: boolean;
+  mode: string;
+  book: { started_on: string | null; contributed: number; withdrawn: number; cash: number; value: number; gain: number; prices_as_of: string | null; months: Record<string, { attempts?: number; done?: string }> } | null;
+  holdings: PortfolioHoldingRow[];
+  sectors: PortfolioSectorSlice[];
+  ledger: PortfolioLedgerEntry[];
+  rule_curve: { source: string; points: PortfolioCurvePoint[]; xirr: number | null; benchmark_xirr: number | null; max_drawdown_pct: number | null };
+};
+export type PortfolioSleeve = { variant: string; weight: number };
+export type PortfolioBacktestMetrics = { months?: number; total_return_pct?: number | null; cagr_pct?: number | null; ann_vol_pct?: number | null; sharpe?: number | null; sortino?: number | null; max_dd_pct?: number | null; calmar?: number | null };
+export type PortfolioBacktestYear = { year: number; months: number; return_pct: number; nifty_pct: number; excess_pct: number };
+export type PortfolioBacktestResult = {
+  variant: string;
+  study_name: string;
+  start_date: string;
+  end_date: string;
+  first_month: string;
+  last_month: string;
+  initial_capital: number;
+  monthly_sip: number;
+  contributed: number | null;
+  final_value: number | null;
+  fees: number | null;
+  tax: number | null;
+  portfolio: PortfolioBacktestMetrics;
+  nifty: PortfolioBacktestMetrics;
+  excess_cagr_pct: number | null;
+  curve: PortfolioCurvePoint[];
+  years: PortfolioBacktestYear[];
+  note: string;
+};
+export type PortfolioBacktestRun = {
+  id: string;
+  status: "queued" | "running" | "done" | "failed";
+  queued_at: string | null;
+  finished_at: string | null;
+  params: { variant: string; start_date: string; end_date: string; initial_capital: number; monthly_sip: number };
+  detail: string;
+  result: PortfolioBacktestResult | null;
+};
+export type PortfolioBacktests = {
+  variants: { id: string; name: string; study_name: string }[];
+  earliest: string;
+  today: string;
+  research_window_open: boolean;
+  note: string;
+  runs: PortfolioBacktestRun[];
+};
+export type PortfolioSleevePlan = {
+  sleeves: PortfolioSleeve[];
+  rebalance_day: number;
+  preset: string | null;
+  presets: { id: string; label: string; sleeves: PortfolioSleeve[] }[];
+  targets: { symbol: string; weight_pct: number; sleeves: string[] }[];
+  as_of: string | null;
+  live_variant: string;
+  applies_to_live: boolean;
+  note: string;
+};
 export type SafetyStatus = { paper_tracking_enabled: boolean; application_mode: string; live_trading_enabled: boolean; live_execution_available: boolean; emergency_stop_active: boolean; emergency_stop_reason: string | null; emergency_stop_source: string | null; emergency_stop_at: string | null };
+export type CloseAllResult = { ran: boolean; complete: boolean; detail: string; cancelled: number; cancel_problems: string[]; lines: { symbol: string; action: string; detail: string }[] };
 export type DrawdownBreaker = { level: "OK" | "REDUCED" | "HALTED" | "WEEK_HALTED" | string; blocks_entries: boolean; risk_multiplier: string; detail: string; capital: string; baseline_date: string; cumulative_net: string; peak_net: string; drawdown_rs: string; week_net: string; reduce_at_rs: string; halt_at_rs: string; week_halt_at_rs: string; last_reset_reason: string | null; last_reset_at: string | null };
-export type TelegramStatus = { configured: boolean; webhook_configured: boolean; inbound_enabled: boolean; detail: string };
+export type TelegramStatus = { configured: boolean; webhook_configured: boolean; inbound_enabled: boolean; detail: string; webhook_registered?: boolean | null; webhook_detail?: string | null };
 export type BrokerControls = { upstox_paper_enabled: boolean; firstock_feed_enabled: boolean };
 export type UpstoxOAuthStart = { authorization_url: string };
 export type AutoAuthStatus = { enabled: boolean; configured: boolean; last_run_at: string | null; last_success: boolean | null; expires_at: string | null; error: string | null; next_run: string | null };
@@ -564,6 +670,17 @@ export type InstrumentRefreshResponse = { status: string; instrument_count: numb
 export type FirstockBrokerStatus = { configured: boolean; user_id_masked: string | null; websocket_status: string; detail: string; updated_at: string | null; subscription_count: number };
 export type UserSession = { id: string; created_at: string; expires_at: string; ip_address: string | null; user_agent: string | null };
 export type AuditLog = { id: string; event_type: string; created_at: string; user_id: string | null; ip_address: string | null; message: string | null; metadata_json: Record<string, unknown> };
+export type UnresolvedSubmission = {
+  id: string;
+  client_order_id: string;
+  trading_symbol: string;
+  transaction_type: string;
+  quantity: number;
+  status: string;
+  resolution_attempts: number;
+  resolution_detail: string | null;
+  created_at: string;
+};
 
 function csrfToken(): string | undefined {
   return document.cookie.split("; ").find((value) => value.startsWith("csrf_token="))?.split("=")[1];
@@ -712,10 +829,76 @@ export type PortfolioBook = {
   last_run: PortfolioRun | null;
 };
 export type PortfolioVariantInfo = { id: string; name: string; evidence: string; note: string };
+export type NseCalendar = {
+  overrides: { confirmed_years: number[]; holidays: { date: string; label: string }[] };
+  env_confirmed_years: number[];
+  usable: Record<string, boolean>;
+  coverage: Record<string, unknown> | string;
+};
 export type PortfolioOverview = { settings: PortfolioSettings; paper_only: boolean; books: PortfolioBook[]; variants: PortfolioVariantInfo[]; disclaimer: string };
 export type PortfolioPreview = { as_of: string | null; universe?: number; variants: Record<string, PortfolioRankRow[]> };
+export type InfraHost = { role: string; label: string; hostname: string; cpu_count: number; load_1m: number | null; load_5m: number | null; load_15m: number | null; mem_used_mb: number | null; mem_total_mb: number | null; mem_used_percent: number | null; disk_used_gb: number | null; disk_total_gb: number | null; disk_used_percent: number | null; uptime_seconds: number | null; commit: string; observed_at: string; age_seconds: number | null; status: string };
+export type InfraWorker = { name: string; host_hint: string; last_heartbeat: string | null; age_seconds: number | null; status: string; detail?: string | null; commit?: string | null };
+export type InfraScannerTelemetry = { available: boolean; tracked_instruments?: number; candles_processed?: number; synthetic_updates?: number; out_of_order_rebuilds?: number; avg_compute_ms?: number; max_compute_ms?: number; updated_at?: string | null; age_seconds?: number | null };
+export type InfraUps = { available: boolean; status?: string | null; model?: string; battery_charge?: number | null; ups_load?: number | null; battery_runtime_seconds?: number | null; proxmox_nut_connected?: boolean; proxmox_shutdown_delay_seconds?: number; wol_watchdog_active?: boolean; wol_target_online?: boolean | null; wake_pending?: boolean; observed_at?: string | null; age_seconds?: number | null; fresh?: boolean };
+export type SystemInfrastructure = {
+  checked_at: string;
+  database_size_mb: number | null;
+  redis_memory: { used_memory_mb: number | null; maxmemory_mb: number | null };
+  hosts: InfraHost[];
+  workers: InfraWorker[];
+  scanner_telemetry: InfraScannerTelemetry;
+  websocket_feed: { status: string; detail: string; last_tick_at: string | null; last_tick_age_seconds: number | null };
+  data_quality: { total: number; good: number; degraded: number; stale: number; invalid: number; allows_signals: number; no_trade_minutes: number; missing_data_minutes: number; synthetic_candles: number; stale_feed_minutes: number; invalid_candles: number };
+  ups: InfraUps;
+};
+export type GovernanceLedger = { trades: number; closed_trades: number; open_trades: number; wins: number; losses: number; win_rate_percent: number | null; gross_pnl: number; charges: number; net_pnl: number; average_r: number | null; voided_trades: number };
+export type GovernanceStrategyRow = {
+  id: string;
+  name: string;
+  family: string;
+  desk: "intraday" | "swing" | "portfolio";
+  runtime_mode: "OFF" | "PAPER" | "LIVE";
+  live_status: "LIVE DISABLED" | "LIVE ENABLED";
+  governance_status: "PAPER ACTIVE" | "RESEARCH" | "SUSPENDED" | "VALIDATION REQUIRED";
+  validation_required: boolean;
+  audit_classification: string;
+  study_id: string | null;
+  study_verdict: string | null;
+  holdout_status: string;
+  selection_summary: string;
+  holdout_summary: string;
+  rationale: string;
+  forward_paper: GovernanceLedger;
+  actual_live: GovernanceLedger;
+  forward_target_trades: number;
+};
+export type CapitalScalingIntradayRow = { capital: number; risk_percent: number; risk_inr: number; stop_percent: number; notional_inr: number; leverage_capped: boolean; statutory_charges_inr: number; slippage_inr: number; total_cost_inr: number; cost_to_risk_percent: number; passes_12pct_gate: boolean };
+export type CapitalScalingSwingRow = { capital: number; risk_percent: number; risk_inr: number; stop_percent: number; notional_inr: number; statutory_charges_inr: number; slippage_inr: number; total_cost_inr: number; cost_to_risk_percent: number };
+export type StrategyGovernance = {
+  generated_at: string;
+  live_trading_locked_off: boolean;
+  application_mode: string;
+  live_trading_enabled: boolean;
+  execution_approval_mode: string;
+  max_cost_to_risk_percent: number;
+  strategies: GovernanceStrategyRow[];
+  capital_scaling: {
+    intraday_rate_card: { brokerage_percent: number; brokerage_cap_inr: number; slippage_bps_per_side: number };
+    swing_rate_card: { brokerage_per_order_inr: number; dp_charge_per_sale_inr: number; stt_percent_each_side: number };
+    intraday: CapitalScalingIntradayRow[];
+    swing_delivery: CapitalScalingSwingRow[];
+  };
+};
 export const api = {
-  me: () => request<User>("/auth/me"), login: (email: string, password: string) => request<{ email: string; role: string }>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }), refresh: () => request<{ email: string; role: string }>("/auth/refresh", { method: "POST" }), logout: () => request<void>("/auth/logout", { method: "POST" }), sessions: () => request<UserSession[]>("/auth/sessions"), revokeSession: (id: string) => request<void>(`/auth/sessions/${id}`, { method: "DELETE" }), auditLogs: () => request<AuditLog[]>("/auth/audit-logs"), overview: () => request<Overview>("/system/overview"), researchWorker: () => request<ResearchWorkerStatus>("/research/worker"), researchJobs: () => request<ResearchJob[]>("/research/jobs"), cancelResearchJob: (id: string) => request<ResearchJob>(`/research/jobs/${id}/cancel`, { method: "POST" }), researchDatasets: () => request<ResearchDataset[]>("/research/datasets"), buildDataset: (body: NewDataset) => request<ResearchJob>("/research/datasets", { method: "POST", body: JSON.stringify(body) }), resumeDataset: (id: string) => request<ResearchJob>(`/research/datasets/${id}/resume`, { method: "POST" }), researchHypotheses: () => request<ResearchHypothesis[]>("/research/hypotheses"), createHypothesis: (body: { title: string; statement: string; rationale?: string }) => request<ResearchHypothesis>("/research/hypotheses", { method: "POST", body: JSON.stringify(body) }), researchStudies: () => request<ResearchStudy[]>("/research/studies"), researchForward: () => request<ForwardDesk[]>("/research/forward"), studyRuns: () => request<StudyRun[]>("/research/study-runs"), queueStudyRun: (study: string, phase: "selection" | "holdout") => request<ResearchJob>("/research/study-runs", { method: "POST", body: JSON.stringify({ study, phase }) }), runForwardGapFade: () => request<ResearchJob>("/research/forward/gap-fade/run", { method: "POST" }), researchExperiments: () => request<ResearchExperiment[]>("/research/experiments"), researchExperiment: (id: string) => request<ResearchExperimentDetail>(`/research/experiments/${id}`), createExperiment: (body: NewExperiment) => request<ResearchExperiment>("/research/experiments", { method: "POST", body: JSON.stringify(body) }), registerExperiment: (id: string) => request<ResearchExperiment>(`/research/experiments/${id}/register`, { method: "POST" }), scoreHoldout: (id: string) => request<ResearchExperiment>(`/research/experiments/${id}/holdout`, { method: "POST", body: JSON.stringify({ confirm_single_use: true }) }), marketSession: (at?: string) => request<MarketSession>(`/system/market-session${at ? `?at=${encodeURIComponent(at)}` : ""}`), scanner: () => request<ScannerStatus>("/scanner/status"), dataQuality: () => request<DataQuality[]>("/scanner/data-quality"), evaluations: (limit = 100) => request<ScannerEvaluation[]>(`/scanner/evaluations?limit=${limit}`), signals: () => request<PaperSignal[]>("/scanner/signals"), paperSummary: () => request<PaperExecutionSummary>("/paper/summary"), paperOrders: () => request<PaperOrder[]>("/paper/orders"), paperPositions: () => request<PaperPosition[]>("/paper/positions"), paperRiskSummary: () => request<PaperRiskSummary>("/risk/summary"), shadowOrders: () => request<ShadowOrder[]>("/shadow/orders"), shadowSummary: () => request<ShadowSummary>("/shadow/summary"), omsOrders: () => request<OmsOrder[]>("/oms/orders"), omsReconciliations: () => request<OmsReconciliation[]>("/oms/reconciliations"), runOmsReconciliation: () => request<OmsReconciliation>("/oms/reconciliations/run", { method: "POST" }), backtests: () => request<BacktestRun[]>("/backtests"), runBacktest: (input: { start_date: string; end_date: string; instrument_tokens: string[]; strategy_ids: string[]; timeframe_seconds: number }) => request<BacktestRunDetail>("/backtests/run", { method: "POST", body: JSON.stringify(input) }), queueBacktest: (input: { start_date: string; end_date: string; instrument_tokens: string[]; strategy_ids: string[]; timeframe_seconds: number }) => request<QueuedResearch>("/backtests/run/queue", { method: "POST", body: JSON.stringify(input) }), queueSweep: (input: { strategy_id: string; start_date: string; end_date: string; instrument_tokens: string[]; validation_fraction: number; parameter_grid: Record<string, number[]> }) => request<QueuedResearch>("/backtests/sweeps/queue", { method: "POST", body: JSON.stringify(input) }), sweeps: () => request<BacktestSweep[]>("/backtests/sweeps"), createSweep: (input: { strategy_id: string; start_date: string; end_date: string; instrument_tokens: string[]; validation_fraction: number; parameter_grid: Record<string, number[]> }) => request<BacktestSweep>("/backtests/sweeps", { method: "POST", body: JSON.stringify(input) }), promoteSweepCombination: (id: string, index: number) => request<PaperStrategy[]>(`/backtests/sweeps/${id}/promote?combination_index=${index}`, { method: "POST" }), candles: (instrument: string, sessionDate: string) => request<MarketCandle[]>(`/market-data/candles/${encodeURIComponent(instrument)}?session_date=${encodeURIComponent(sessionDate)}`), strategies: () => request<PaperStrategy[]>("/settings/strategies"), strategyMetrics: () => request<StrategyMetric[]>("/settings/strategies/metrics"), strategyDefinitions: () => request<StrategyDefinition[]>("/settings/strategies/definitions"), strategyDetail: (id: string) => request<StrategyDetail>(`/settings/strategies/${encodeURIComponent(id)}/detail`), updateStrategies: (items: PaperStrategy[]) => request<PaperStrategy[]>("/settings/strategies", { method: "PUT", body: JSON.stringify(items) }), startScanner: () => request<ScannerStatus>("/scanner/start", { method: "POST" }), stopScanner: () => request<ScannerStatus>("/scanner/stop", { method: "POST" }), universe: (sessionDate?: string) => request<UniverseEntry[]>(`/universe${historyQuery({ session_date: sessionDate })}`), universeSummary: (sessionDate?: string) => request<UniverseSummary>(`/universe/summary${historyQuery({ session_date: sessionDate })}`), refreshUniverse: () => request<UniverseSummary>("/universe/refresh", { method: "POST" }), marketRegime: () => request<MarketRegime>("/market-data/regime"), dayType: () => request<DayType>("/market-data/day-type"), scoreAnalysis: () => request<ScoreAnalysis>("/journal/score-analysis"), controls: () => request<TradingControls>("/settings/trading"), updateControls: (controls: TradingControls) => request<TradingControls>("/settings/trading", { method: "PUT", body: JSON.stringify(controls) }), settingsCatalog: () => request<SettingsCatalog>("/settings/trading/catalog"), indicatorCatalog: () => request<IndicatorCatalog>("/settings/indicators/catalog"), updateIndicators: (indicators: IndicatorSettings) => request<IndicatorSettings>("/settings/indicators", { method: "PUT", body: JSON.stringify(indicators) }), brokerSnapshot: (options: { broker?: string; force?: boolean } = {}) => request<BrokerSnapshot>(`/broker-books/snapshot${brokerBookQuery(options)}`), brokerChoices: () => request<BrokerChoices>("/broker-books/brokers"), tradingStatus: () => request<TradingStatus>("/safety/trading-status"), notificationCatalog: () => request<NotificationCatalog>("/settings/notifications"), updateNotifications: (values: Record<string, boolean>) => request<Record<string, boolean>>("/settings/notifications", { method: "PUT", body: JSON.stringify(values) }), settingsHistory: () => request<SettingRevision[]>("/settings/trading/history"), riskPresets: () => request<RiskPreset[]>("/settings/trading/presets"), applyRiskPreset: (preset: string, confirmRiskIncrease: boolean) => request<TradingControls>(`/settings/trading/presets/${encodeURIComponent(preset)}`, { method: "POST", body: JSON.stringify({ preset, confirm_risk_increase: confirmRiskIncrease }) }),
+  me: () => request<User>("/auth/me"), login: (email: string, password: string) => request<{ email: string; role: string }>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }), refresh: () => request<{ email: string; role: string }>("/auth/refresh", { method: "POST" }), logout: () => request<void>("/auth/logout", { method: "POST" }), sessions: () => request<UserSession[]>("/auth/sessions"), revokeSession: (id: string) => request<void>(`/auth/sessions/${id}`, { method: "DELETE" }), auditLogs: (params?: { limit?: number; search?: string; event_type?: string }) => {
+  const qs = new URLSearchParams();
+  if (params?.limit) qs.set("limit", String(params.limit));
+  if (params?.search?.trim()) qs.set("search", params.search.trim());
+  if (params?.event_type?.trim()) qs.set("event_type", params.event_type.trim());
+  const suffix = qs.toString();
+  return request<AuditLog[]>(`/auth/audit-logs${suffix ? `?${suffix}` : ""}`);
+}, overview: () => request<Overview>("/system/overview"), infrastructure: () => request<SystemInfrastructure>("/system/infrastructure"), systemScheduler: () => request<SchedulerStatus>("/system/scheduler"), strategyGovernance: () => request<StrategyGovernance>("/system/strategy-governance"), researchWorker: () => request<ResearchWorkerStatus>("/research/worker"), researchJobs: () => request<ResearchJob[]>("/research/jobs"), cancelResearchJob: (id: string) => request<ResearchJob>(`/research/jobs/${id}/cancel`, { method: "POST" }), researchDatasets: () => request<ResearchDataset[]>("/research/datasets"), buildDataset: (body: NewDataset) => request<ResearchJob>("/research/datasets", { method: "POST", body: JSON.stringify(body) }), resumeDataset: (id: string) => request<ResearchJob>(`/research/datasets/${id}/resume`, { method: "POST" }), researchHypotheses: () => request<ResearchHypothesis[]>("/research/hypotheses"), createHypothesis: (body: { title: string; statement: string; rationale?: string }) => request<ResearchHypothesis>("/research/hypotheses", { method: "POST", body: JSON.stringify(body) }), researchStudies: () => request<ResearchStudy[]>("/research/studies"), researchForward: () => request<ForwardDesk[]>("/research/forward"), studyRuns: () => request<StudyRun[]>("/research/study-runs"), queueStudyRun: (study: string, phase: "selection" | "holdout") => request<ResearchJob>("/research/study-runs", { method: "POST", body: JSON.stringify({ study, phase }) }), runForwardGapFade: () => request<ResearchJob>("/research/forward/gap-fade/run", { method: "POST" }), researchExperiments: () => request<ResearchExperiment[]>("/research/experiments"), researchExperiment: (id: string) => request<ResearchExperimentDetail>(`/research/experiments/${id}`), createExperiment: (body: NewExperiment) => request<ResearchExperiment>("/research/experiments", { method: "POST", body: JSON.stringify(body) }), registerExperiment: (id: string) => request<ResearchExperiment>(`/research/experiments/${id}/register`, { method: "POST" }), scoreHoldout: (id: string) => request<ResearchExperiment>(`/research/experiments/${id}/holdout`, { method: "POST", body: JSON.stringify({ confirm_single_use: true }) }), marketSession: (at?: string) => request<MarketSession>(`/system/market-session${at ? `?at=${encodeURIComponent(at)}` : ""}`), scanner: () => request<ScannerStatus>("/scanner/status"), dataQuality: () => request<DataQuality[]>("/scanner/data-quality"), evaluations: (limit = 100) => request<ScannerEvaluation[]>(`/scanner/evaluations?limit=${limit}`), signals: () => request<PaperSignal[]>("/scanner/signals"), paperSummary: () => request<PaperExecutionSummary>("/paper/summary"), paperOrders: () => request<PaperOrder[]>("/paper/orders"), paperPositions: () => request<PaperPosition[]>("/paper/positions"), paperRiskSummary: () => request<PaperRiskSummary>("/risk/summary"), executionParity: () => request<ExecutionParityReport>("/shadow/execution-parity"), omsReconciliations: () => request<OmsReconciliation[]>("/oms/reconciliations"), backtests: () => request<BacktestRun[]>("/backtests"), runBacktest: (input: { start_date: string; end_date: string; instrument_tokens: string[]; strategy_ids: string[]; timeframe_seconds: number }) => request<BacktestRunDetail>("/backtests/run", { method: "POST", body: JSON.stringify(input) }), queueBacktest: (input: { start_date: string; end_date: string; instrument_tokens: string[]; strategy_ids: string[]; timeframe_seconds: number }) => request<QueuedResearch>("/backtests/run/queue", { method: "POST", body: JSON.stringify(input) }), queueSweep: (input: { strategy_id: string; start_date: string; end_date: string; instrument_tokens: string[]; validation_fraction: number; parameter_grid: Record<string, number[]> }) => request<QueuedResearch>("/backtests/sweeps/queue", { method: "POST", body: JSON.stringify(input) }), sweeps: () => request<BacktestSweep[]>("/backtests/sweeps"), createSweep: (input: { strategy_id: string; start_date: string; end_date: string; instrument_tokens: string[]; validation_fraction: number; parameter_grid: Record<string, number[]> }) => request<BacktestSweep>("/backtests/sweeps", { method: "POST", body: JSON.stringify(input) }), promoteSweepCombination: (id: string, index: number) => request<PaperStrategy[]>(`/backtests/sweeps/${id}/promote?combination_index=${index}`, { method: "POST" }), candles: (instrument: string, sessionDate: string) => request<MarketCandle[]>(`/market-data/candles/${encodeURIComponent(instrument)}?session_date=${encodeURIComponent(sessionDate)}`), strategies: () => request<PaperStrategy[]>("/settings/strategies"), strategyMetrics: () => request<StrategyMetric[]>("/settings/strategies/metrics"), strategyDefinitions: () => request<StrategyDefinition[]>("/settings/strategies/definitions"), strategyDetail: (id: string) => request<StrategyDetail>(`/settings/strategies/${encodeURIComponent(id)}/detail`), updateStrategies: (items: PaperStrategy[]) => request<PaperStrategy[]>("/settings/strategies", { method: "PUT", body: JSON.stringify(items) }), startScanner: () => request<ScannerStatus>("/scanner/start", { method: "POST" }), stopScanner: () => request<ScannerStatus>("/scanner/stop", { method: "POST" }), universe: (sessionDate?: string) => request<UniverseEntry[]>(`/universe${historyQuery({ session_date: sessionDate })}`), universeSummary: (sessionDate?: string) => request<UniverseSummary>(`/universe/summary${historyQuery({ session_date: sessionDate })}`), refreshUniverse: () => request<UniverseSummary>("/universe/refresh", { method: "POST" }), marketRegime: () => request<MarketRegime>("/market-data/regime"), dayType: () => request<DayType>("/market-data/day-type"), scoreAnalysis: () => request<ScoreAnalysis>("/journal/score-analysis"), controls: () => request<TradingControls>("/settings/trading"), updateControls: (controls: TradingControls) => request<TradingControls>("/settings/trading", { method: "PUT", body: JSON.stringify(controls) }), settingsCatalog: () => request<SettingsCatalog>("/settings/trading/catalog"), indicatorCatalog: () => request<IndicatorCatalog>("/settings/indicators/catalog"), updateIndicators: (indicators: IndicatorSettings) => request<IndicatorSettings>("/settings/indicators", { method: "PUT", body: JSON.stringify(indicators) }), brokerSnapshot: (options: { broker?: string; force?: boolean } = {}) => request<BrokerSnapshot>(`/broker-books/snapshot${brokerBookQuery(options)}`), brokerChoices: () => request<BrokerChoices>("/broker-books/brokers"), tradingStatus: () => request<TradingStatus>("/safety/trading-status"), notificationCatalog: () => request<NotificationCatalog>("/settings/notifications"), updateNotifications: (values: Record<string, boolean>) => request<Record<string, boolean>>("/settings/notifications", { method: "PUT", body: JSON.stringify(values) }), settingsHistory: () => request<SettingRevision[]>("/settings/trading/history"), riskPresets: () => request<RiskPreset[]>("/settings/trading/presets"), applyRiskPreset: (preset: string, confirmRiskIncrease: boolean) => request<TradingControls>(`/settings/trading/presets/${encodeURIComponent(preset)}`, { method: "POST", body: JSON.stringify({ preset, confirm_risk_increase: confirmRiskIncrease }) }),
 
   drawdownBreaker: () => request<DrawdownBreaker>("/safety/drawdown-breaker"),
   resetDrawdownBreaker: (reason: string) => request<DrawdownBreaker>("/safety/drawdown-breaker/reset", { method: "POST", body: JSON.stringify({ reason }) }),
@@ -727,6 +910,15 @@ export const api = {
   portfolioRuns: (book: string) => request<PortfolioRun[]>(`/portfolio/runs/${encodeURIComponent(book)}`),
   portfolioPreview: () => request<PortfolioPreview>("/portfolio/preview"),
   portfolioLive: () => request<PortfolioLive>("/portfolio/live"),
+  portfolioAnalytics: () => request<PortfolioAnalytics>("/portfolio/live/analytics"),
+  researchLake: () =>
+    request<{ available: boolean; source: string; parquet_root?: string; datasets?: { dataset_name?: string; timeframe?: string | null; row_count?: number | null; instrument_count?: number | null; min_date?: string | null; max_date?: string | null }[]; benchmarks?: unknown[] }>("/research/lake"),
+  portfolioSleeves: () => request<PortfolioSleevePlan>("/portfolio/sleeves"),
+  portfolioBacktests: () => request<PortfolioBacktests>("/portfolio/backtests"),
+  runPortfolioBacktest: (value: { variant: string; start_date: string; end_date: string; initial_capital: number; monthly_sip: number }) =>
+    request<PortfolioBacktests>("/portfolio/backtests", { method: "POST", body: JSON.stringify(value) }),
+  savePortfolioSleeves: (value: { sleeves: PortfolioSleeve[]; rebalance_day: number; reason: string }) =>
+    request<PortfolioSleevePlan>("/portfolio/sleeves", { method: "PUT", body: JSON.stringify(value) }),
   savePortfolioLiveSettings: (value: PortfolioLiveSettings & { reason: string }) =>
     request<PortfolioLiveSettings>("/portfolio/live/settings", { method: "PUT", body: JSON.stringify(value) }),
   approvePortfolioPlan: (planId: string) =>
@@ -750,6 +942,11 @@ export const api = {
     request<unknown>("/portfolio/live/manual/tds", { method: "POST", body: JSON.stringify({ day, amount }) }),
   manualRefund: (day: string, amount: number, note: string) =>
     request<unknown>("/portfolio/live/manual/refund", { method: "POST", body: JSON.stringify({ day, amount, note }) }),
+  portfolioLiveCash: (day: string, amount: number, note: string) =>
+    request<unknown>("/portfolio/live/cash", { method: "POST", body: JSON.stringify({ day, amount, note }) }),
+  nseCalendar: () => request<NseCalendar>("/portfolio/calendar"),
+  saveNseCalendar: (value: { confirmed_years: number[]; holidays: { day: string; label: string }[]; reason: string }) =>
+    request<unknown>("/portfolio/calendar", { method: "PUT", body: JSON.stringify(value) }),
   portfolioSettings: () => request<PortfolioSettings>("/portfolio/settings"),
   savePortfolioSettings: (value: PortfolioSettings & { reason: string | null }) =>
     request<PortfolioSettings>("/portfolio/settings", { method: "PUT", body: JSON.stringify(value) }),
@@ -839,11 +1036,19 @@ export const api = {
   historyExportUrl: (kind: "csv" | "xlsx", range: HistoryRange) => `/api/v1/history/export.${kind}${historyQuery(range)}`,
   fetchBrokerFigures: (sessionDate: string) =>
     request<BrokerFetchResult>(`/history/broker-figures/${encodeURIComponent(sessionDate)}`, { method: "POST" }),
-  safety: () => request<SafetyStatus>("/safety/status"), enablePaper: () => request<SafetyStatus>("/safety/paper/enable", { method: "POST" }), disablePaper: () => request<SafetyStatus>("/safety/paper/disable", { method: "POST" }), emergencyStop: (reason: string) => request<SafetyStatus>("/safety/emergency-stop", { method: "POST", body: JSON.stringify({ reason }) }), clearEmergencyStop: () => request<SafetyStatus>("/safety/emergency-stop/clear", { method: "POST" }), liveReadiness: () => request<LiveReadiness>("/live/readiness"), verifyLiveReadiness: () => request<LiveReadiness>("/live/readiness/verify", { method: "POST" }), liveReadinessHistory: () => request<LiveReadinessHistory[]>("/live/readiness/history"), liveActivation: () => request<LiveActivation>("/live-shadow/activation"), armLive: (reason: string) => request<LiveActivation>("/live-shadow/activation", { method: "POST", body: JSON.stringify({ reason }) }), disarmLive: () => request<LiveActivation>("/live-shadow/activation", { method: "DELETE" }), reconcileLive: () => request<LiveReconciliation>("/live-shadow/reconcile", { method: "POST" }), telegram: () => request<TelegramStatus>("/telegram/status"), testTelegram: () => request<TelegramStatus>("/telegram/test", { method: "POST" }), registerTelegramWebhook: () => request<TelegramStatus>("/telegram/webhook/register", { method: "POST" }), brokerControls: () => request<BrokerControls>("/market-data/brokers"), updateBrokerControls: (controls: BrokerControls) => request<BrokerControls>("/market-data/brokers", { method: "PUT", body: JSON.stringify(controls) }), startUpstoxOAuth: (account?: "1" | "2") => request<UpstoxOAuthStart>(`/market-data/upstox/authorize${account ? `?account=${account}` : ""}`, { method: "POST" }),
+  safety: () => request<SafetyStatus>("/safety/status"), enablePaper: () => request<SafetyStatus>("/safety/paper/enable", { method: "POST" }), disablePaper: () => request<SafetyStatus>("/safety/paper/disable", { method: "POST" }), emergencyStop: (reason: string) => request<SafetyStatus>("/safety/emergency-stop", { method: "POST", body: JSON.stringify({ reason }) }), closeAll: (reason: string, confirm: string) => request<CloseAllResult>("/safety/close-all", { method: "POST", body: JSON.stringify({ reason, confirm }) }), clearEmergencyStop: () => request<SafetyStatus>("/safety/emergency-stop/clear", { method: "POST" }), liveReadiness: () => request<LiveReadiness>("/live/readiness"), verifyLiveReadiness: () => request<LiveReadiness>("/live/readiness/verify", { method: "POST" }), liveReadinessHistory: () => request<LiveReadinessHistory[]>("/live/readiness/history"), liveActivation: () => request<LiveActivation>("/live-shadow/activation"), armLive: (reason: string) => request<LiveActivation>("/live-shadow/activation", { method: "POST", body: JSON.stringify({ reason }) }), disarmLive: () => request<LiveActivation>("/live-shadow/activation", { method: "DELETE" }), reconcileLive: () => request<LiveReconciliation>("/live-shadow/reconcile", { method: "POST" }), telegram: () => request<TelegramStatus>("/telegram/status"), testTelegram: () => request<TelegramStatus>("/telegram/test", { method: "POST" }), registerTelegramWebhook: () => request<TelegramStatus>("/telegram/webhook/register", { method: "POST" }), brokerControls: () => request<BrokerControls>("/market-data/brokers"), updateBrokerControls: (controls: BrokerControls) => request<BrokerControls>("/market-data/brokers", { method: "PUT", body: JSON.stringify(controls) }), startUpstoxOAuth: (account?: "1" | "2") => request<UpstoxOAuthStart>(`/market-data/upstox/authorize${account ? `?account=${account}` : ""}`, { method: "POST" }),
   completeUpstoxOAuth: (code: string, state: string) => request<{ status: string; expires_at: string }>(`/market-data/upstox/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`),
   autoAuthStatus: () => request<AutoAuthStatus>("/market-data/upstox/auto-auth/status"),
   triggerAutoAuth: (account?: "1" | "2") => request<AutoAuthTriggerResponse>(`/market-data/upstox/auto-auth/trigger${account ? `?account=${account}` : ""}`, { method: "POST" }),
   refreshUpstoxInstruments: () => request<InstrumentRefreshResponse>("/market-data/upstox/instruments/refresh", { method: "POST" }),
   firstockStatus: () => request<FirstockBrokerStatus>("/broker/firstock/status"),
   testFirstock: () => request<FirstockBrokerStatus>("/broker/firstock/test", { method: "POST" }),
+  unresolvedSubmissions: () => request<UnresolvedSubmission[]>("/live-shadow/submissions/unresolved"),
+  resolveSubmission: (clientOrderId: string) =>
+    request<UnresolvedSubmission>(`/live-shadow/submissions/${encodeURIComponent(clientOrderId)}/resolve`, { method: "POST" }),
+  clearSubmission: (clientOrderId: string, body: { confirmation: string; reason: string }) =>
+    request<UnresolvedSubmission>(`/live-shadow/submissions/${encodeURIComponent(clientOrderId)}/clear`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };

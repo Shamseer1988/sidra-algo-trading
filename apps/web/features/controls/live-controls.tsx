@@ -51,7 +51,11 @@ export function LiveExecutionControls({
     void api.controls().then((c) => setApprovalMode(c.execution_approval_mode ?? "")).catch(() => setApprovalMode(""));
   }, []);
 
-  useEffect(load, [load]);
+  useEffect(() => {
+    load();
+    window.addEventListener("sidra:controls-saved", load);
+    return () => window.removeEventListener("sidra:controls-saved", load);
+  }, [load]);
   // The reconcile window is the thing most likely to catch somebody out, so the
   // card counts it down rather than leaving them to check a timestamp.
   useEffect(() => {
@@ -71,6 +75,7 @@ export function LiveExecutionControls({
     setBusy(label);
     try {
       await action();
+      window.dispatchEvent(new Event("sidra:controls-saved"));
     } catch (error: unknown) {
       onMessage(error instanceof Error ? error.message : `${label} failed.`);
     } finally {

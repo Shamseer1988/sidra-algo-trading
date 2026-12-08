@@ -136,6 +136,9 @@ async def portfolio_live(session: DbSession, _: CurrentUser) -> dict:
         "tax": pm.tax_summary(book),
         "zerodha": {"token_valid_until": await zerodha_read.valid_until()},
         "order_text": pm.copy_text(plan) if plan and plan.get("lines") else "",
+        "variants": [
+            {"id": v.id, "name": v.name, "evidence": v.evidence, "note": v.note} for v in pd.VARIANTS.values()
+        ],
         "disclaimer": (
             "Real money. The mechanical output of the chosen rule, not investment advice. "
             + (
@@ -274,13 +277,13 @@ async def manual_replan(
 ) -> dict:
     """Make today's plan now: after a refusal, or without reading Zerodha's holdings."""
     from app.services import portfolio_manual as pm
-    from app.services.trading_calendar import TradingCalendar
+    from app.services.trading_calendar import load_trading_calendar
 
     try:
         return await pm.replan(
             session,
             settings,
-            TradingCalendar.from_settings(settings),
+            await load_trading_calendar(session, settings),
             _today(),
             skip_broker_check=request.skip_broker_check,
             user_id=user.id,
@@ -360,6 +363,106 @@ async def manual_tds(
         raise _conflict(exc) from exc
 
 
+class CashAdjustmentRequest(BaseModel):
+    day: date
+    amount: Decimal = Field(ge=-100_000_000, le=100_000_000)
+    note: str = Field(min_length=10, max_length=200)
+
+
+@router.post("/live/cash")
+async def live_cash_adjustment(
+    request: CashAdjustmentRequest, session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> dict:
+    """A deposit (+), withdrawal (-) or broker-cash reconciliation on the live desk's book. Audited."""
+    from app.services import portfolio_live as pl
+
+    try:
+        return await pl.adjust_cash(session, request.day, request.amount, request.note, user.id)
+    except ValueError as exc:
+        raise _conflict(exc) from exc
+
+
+# ---------------------------------------------------------------- NSE calendar (confirm a year from the official circular)
+
+
+class CalendarHoliday(BaseModel):
+    day: date
+    label: str = Field(default="NSE trading holiday", max_length=120)
+
+
+class CalendarOverridesRequest(BaseModel):
+    confirmed_years: list[int] = Field(default_factory=list)
+    holidays: list[CalendarHoliday] = Field(default_factory=list)
+    reason: str = Field(min_length=10, max_length=300)
+
+
+@router.get("/calendar")
+async def get_calendar(session: DbSession, settings: AppSettings, _: CurrentUser) -> dict:
+    """The operator-confirmed NSE calendar years and holidays, and today's coverage verdict."""
+    from app.services.trading_calendar import CALENDAR_OVERRIDES_KEY, load_trading_calendar
+
+    row = await session.get(ApplicationSetting, CALENDAR_OVERRIDES_KEY)
+    stored = row.value if row and isinstance(row.value, dict) else {"confirmed_years": [], "holidays": []}
+    calendar = await load_trading_calendar(session, settings)
+    today = _today()
+    coverage = calendar.coverage(today)
+    return {
+        "overrides": stored,
+        "env_confirmed_years": sorted(settings.calendar_confirmed_years),
+        "usable": {str(y): calendar.year_is_usable(y) for y in (today.year, today.year + 1)},
+        "coverage": {
+            "state": coverage.state.value,
+            "detail": coverage.detail,
+            "current_year": coverage.current_year,
+            "next_year": coverage.next_year,
+            "days_until_next_year": coverage.days_until_next_year,
+        },
+    }
+
+
+@router.put("/calendar")
+async def save_calendar(
+    request: CalendarOverridesRequest,
+    session: DbSession,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """Confirm a year from NSE's official holiday circular. A year with no holiday list stays unusable."""
+    from app.services.trading_calendar import CALENDAR_OVERRIDES_KEY
+
+    holidays_by_year: dict[int, int] = {}
+    for item in request.holidays:
+        holidays_by_year[item.day.year] = holidays_by_year.get(item.day.year, 0) + 1
+    bare = [y for y in request.confirmed_years if not holidays_by_year.get(y) and y > 2026]
+    if bare:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Add the official NSE holidays for {', '.join(map(str, bare))} before confirming the year.",
+        )
+    after = {
+        "confirmed_years": sorted(set(request.confirmed_years)),
+        "holidays": [
+            {"date": h.day.isoformat(), "label": h.label.strip() or "NSE trading holiday"}
+            for h in sorted(request.holidays, key=lambda h: h.day)
+        ],
+    }
+    row = await session.get(ApplicationSetting, CALENDAR_OVERRIDES_KEY)
+    before = row.value if row and isinstance(row.value, dict) else {}
+    if row is None:
+        session.add(ApplicationSetting(key=CALENDAR_OVERRIDES_KEY, value=after, updated_by_user_id=user.id))
+    else:
+        row.value, row.updated_by_user_id = after, user.id
+    await record_revision(session, CALENDAR_OVERRIDES_KEY, after, summarise(before, after), changed_by_user_id=user.id)
+    session.add(
+        AuditLog(
+            user_id=user.id,
+            event_type="settings.nse_calendar_changed",
+            metadata_json={"from": before, "to": after, "reason": request.reason},
+        )
+    )
+    await session.commit()
+    return after
+
+
 @router.post("/live/manual/refund")
 async def manual_refund(
     request: TaxEntry, session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))
@@ -371,3 +474,218 @@ async def manual_refund(
         return await pm.record_refund(session, request.day, request.amount, request.note, user.id)
     except ValueError as exc:
         raise _conflict(exc) from exc
+
+
+# ---------------------------------------------------------------- analytics and the sleeve planner (read-mostly)
+
+
+@router.get("/live/analytics")
+async def live_analytics(session: DbSession, _: CurrentUser) -> dict:
+    """Holdings with STCG/LTCG tags, sector allocation, and the rule's growth curve. Writes nothing."""
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from app.db.models import PortfolioRun
+    from app.services import portfolio_analytics as pa
+    from app.services import portfolio_live as pl
+    from app.services.swing_data import load_daily
+
+    today = _today()
+    cfg = await pl.live_settings(session)
+    book = await pl.book(session)
+    lots = list((book or {}).get("lots") or [])
+    closes: dict[str, float | None] = {}
+    as_of: str | None = None
+    for token in sorted({lot["token"] for lot in lots}):
+        last = (await load_daily(session, token, from_date=today - timedelta(days=15)))[-1:]
+        closes[token] = float(last[0].close) if last else None
+        if last and (as_of is None or last[0].session_date.isoformat() > as_of):
+            as_of = last[0].session_date.isoformat()
+    cash = float((book or {}).get("cash") or 0)
+    holdings = pa.live_holdings(lots, closes, today)
+    value = pa.with_weights(holdings, cash)
+    contributed = float((book or {}).get("contributed") or 0)
+    withdrawn = float((book or {}).get("withdrawn") or 0)
+
+    rows = (
+        await session.scalars(
+            select(PortfolioRun).where(PortfolioRun.book_id == cfg.variant).order_by(PortfolioRun.month)
+        )
+    ).all()
+    curve = pa.growth_curve(
+        [
+            pa.MonthPoint(r.month, float(r.contribution), float(r.value_after), float(r.benchmark_value_after))
+            for r in rows
+        ]
+    )
+    flows = [(r.fill_date, -float(r.contribution)) for r in rows]
+    last_run = rows[-1] if rows else None
+    xirr = pd.xirr([*flows, (last_run.fill_date, float(last_run.value_after))]) if last_run else None
+    bench_xirr = pd.xirr([*flows, (last_run.fill_date, float(last_run.benchmark_value_after))]) if last_run else None
+    tax = (book or {}).get("tax") or {}
+    return {
+        "today": today.isoformat(),
+        "variant": cfg.variant,
+        "enabled": cfg.enabled,
+        "mode": cfg.mode,
+        "book": None
+        if book is None
+        else {
+            "started_on": book.get("started_on"),
+            "contributed": contributed,
+            "withdrawn": withdrawn,
+            "cash": cash,
+            "value": round(value, 2),
+            "gain": round(value + withdrawn - contributed, 2),
+            "prices_as_of": as_of,
+            "months": book.get("months") or {},
+        },
+        "holdings": holdings,
+        "sectors": pa.sector_allocation(holdings, cash),
+        "ledger": sorted(
+            [{"kind": "CASH", **entry} for entry in (book or {}).get("cash_adjustments") or []]
+            + [{"kind": "TAX_REFUND", **entry} for entry in tax.get("refunds") or []],
+            key=lambda e: e["date"],
+            reverse=True,
+        ),
+        "rule_curve": {
+            "source": f"Paper book of {cfg.variant}: the same rule, filled monthly on paper.",
+            "points": curve,
+            "xirr": xirr,
+            "benchmark_xirr": bench_xirr,
+            "max_drawdown_pct": pa.max_drawdown_pct(curve),
+        },
+    }
+
+
+class SleevePlanRequest(BaseModel):
+    sleeves: list[dict]
+    rebalance_day: int = 1
+    reason: str = Field(min_length=10, max_length=300)
+
+
+@router.get("/sleeves")
+async def get_sleeves(session: DbSession, settings: AppSettings, _: CurrentUser) -> dict:
+    """The saved sleeve split, its presets, and the blended targets from the last stored close."""
+    from app.services import portfolio_analytics as pa
+    from app.services import portfolio_live as pl
+
+    row = await session.get(ApplicationSetting, pa.SLEEVES_KEY)
+    try:
+        plan = pa.SleevePlan.model_validate(row.value if row and isinstance(row.value, dict) else {})
+    except ValidationError:
+        plan = pa.SleevePlan()
+    preview = await pr.preview(session, settings.upstox_nifty_benchmark_key, nifty200(), _today())
+    picks = {v: [item["symbol"] for item in items] for v, items in (preview.get("variants") or {}).items()}
+    live = await pl.live_settings(session)
+    return {
+        **plan.model_dump(),
+        "preset": plan.preset(),
+        "presets": [
+            {"id": key, "label": pa.PRESET_LABELS[key], "sleeves": sleeves} for key, sleeves in pa.PRESETS.items()
+        ],
+        "targets": pa.blend_targets(plan, picks),
+        "as_of": preview.get("as_of"),
+        "live_variant": live.variant,
+        "applies_to_live": False,
+        "note": (
+            "Planner only. The live desk keeps running the single rule in Live settings "
+            f"({live.variant}) and rebalances on the first trading day of the month."
+        ),
+    }
+
+
+@router.put("/sleeves")
+async def save_sleeves(
+    request: SleevePlanRequest,
+    session: DbSession,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """Save the sleeve split. Revisioned and audited; it does not change the live desk's plan."""
+    from app.services import portfolio_analytics as pa
+
+    try:
+        plan = pa.SleevePlan(sleeves=request.sleeves, rebalance_day=request.rebalance_day)
+    except ValidationError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, exc.errors()[0]["msg"]) from exc
+    row = await session.get(ApplicationSetting, pa.SLEEVES_KEY)
+    before = row.value if row and isinstance(row.value, dict) else {}
+    after = plan.model_dump()
+    if row is None:
+        session.add(ApplicationSetting(key=pa.SLEEVES_KEY, value=after, updated_by_user_id=user.id))
+    else:
+        row.value, row.updated_by_user_id = after, user.id
+    await record_revision(session, pa.SLEEVES_KEY, after, summarise(before, after), changed_by_user_id=user.id)
+    session.add(
+        AuditLog(
+            user_id=user.id,
+            event_type="settings.portfolio_sleeves_changed",
+            metadata_json={"from": before, "to": after, "reason": request.reason},
+        )
+    )
+    await session.commit()
+    return {**after, "preset": plan.preset()}
+
+
+# --- Monthly portfolio > Backtest ------------------------------------------------------
+
+
+def _research_gate_open(settings) -> bool:  # noqa: ANN001
+    from datetime import UTC, datetime
+
+    from app.services import research_jobs
+    from app.services.trading_calendar import TradingCalendar
+
+    return research_jobs.research_allowed(datetime.now(UTC), TradingCalendar.from_settings(settings)).open
+
+
+async def _backtests_view(session, settings) -> dict:  # noqa: ANN001
+    from app.services import portfolio_backtest as pbt
+
+    gate_open = _research_gate_open(settings)
+    return {
+        "variants": [
+            {"id": key, "name": pd.VARIANTS[key].name, "study_name": study}
+            for key, study in pbt.STUDY_NAMES.items()
+            if key in pd.VARIANTS
+        ],
+        "earliest": pbt.EARLIEST.isoformat(),
+        "today": _today().isoformat(),
+        "research_window_open": gate_open,
+        "note": pbt.NOTE,
+        "runs": [pbt.view(job, gate_open) for job in await pbt.recent(session)],
+    }
+
+
+@router.get("/backtests")
+async def portfolio_backtests(session: DbSession, settings: AppSettings, _user: CurrentUser) -> dict:
+    """The rules that can be backtested and the last runs, newest first. Reads only."""
+    return await _backtests_view(session, settings)
+
+
+@router.post("/backtests")
+async def queue_portfolio_backtest(
+    request: dict,
+    session: DbSession,
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """Queue one backtest for the research VM. Research only: nothing reaches a broker or a setting."""
+    from app.services import portfolio_backtest as pbt
+
+    try:
+        parsed = pbt.BacktestRequest.model_validate({**request, "end_date": request.get("end_date") or _today()})
+    except ValidationError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, exc.errors()[0]["msg"]) from exc
+    if parsed.end_date > _today():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "The end date cannot be in the future.")
+    try:
+        await pbt.enqueue(session, user.id, parsed)
+    except pbt.PortfolioBacktestError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    session.add(
+        AuditLog(user_id=user.id, event_type="portfolio.backtest_queued", metadata_json=parsed.model_dump(mode="json"))
+    )
+    await session.commit()
+    return await _backtests_view(session, settings)

@@ -1,0 +1,1 @@
+30 11 * * * root /usr/local/sbin/sidra-backup-sync.sh >> /var/log/sidra-backup-sync.log 2>&1

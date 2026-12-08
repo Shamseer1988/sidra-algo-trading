@@ -16,6 +16,8 @@ from app.api.routes.settings import DEFAULT_TRADING_CONTROLS, TRADING_KEY, Tradi
 from app.db.models import (
     ApplicationSetting,
     AuditLog,
+    LiveOrderApproval,
+    PaperSignal,
     TelegramAlert,
     TelegramInboundEvent,
     TradeApprovalIntent,
@@ -23,8 +25,9 @@ from app.db.models import (
     UserRole,
 )
 from app.services.assisted_trading import decide_approval
+from app.services.desks import INTRADAY_DESK, normalise_desk
 from app.services.live_approval import APPROVE_ACTION, CALLBACK_PREFIX, REJECT_ACTION, decide_live_approval
-from app.services.live_execution_gateway import live_order_adapter
+from app.services.live_execution_gateway import live_order_adapter, selected_live_broker
 from app.services.safety import emergency_stop
 from app.services.telegram import TelegramError, TelegramNotificationService
 from app.services.telegram_config import configured_settings, save_telegram_config
@@ -39,6 +42,11 @@ class TelegramStatus(BaseModel):
     webhook_configured: bool
     inbound_enabled: bool
     detail: str
+    # Telegram's own answer, not our configuration: None when it was not asked
+    # (no bot) or could not be reached. On 9 Dec 2026 everything here read ready
+    # while Telegram had no webhook for the bot, so approvals could not arrive.
+    webhook_registered: bool | None = None
+    webhook_detail: str | None = None
 
 
 class TelegramConfigRequest(BaseModel):
@@ -77,7 +85,18 @@ async def _save_alert(
 
 @router.get("/status", response_model=TelegramStatus)
 async def telegram_status(settings: AppSettings, _: CurrentUser) -> TelegramStatus:
-    return get_telegram_status(await configured_settings(settings))
+    return await _status_with_webhook(settings)
+
+
+async def _status_with_webhook(settings: AppSettings) -> TelegramStatus:
+    """Our configuration, plus Telegram's own answer about where replies go."""
+    from app.services.telegram_webhook import webhook_check
+
+    current = get_telegram_status(await configured_settings(settings))
+    if not current.configured:
+        return current
+    check = await webhook_check(settings)
+    return current.model_copy(update={"webhook_registered": check.registered, "webhook_detail": check.detail})
 
 
 @router.put("/configuration", status_code=status.HTTP_204_NO_CONTENT)
@@ -102,7 +121,8 @@ async def test_telegram(
     try:
         identity = await service.test_connection()
         result = await service.send_message(
-            "✅ Intraday Sentinel Telegram connection test. PAPER mode is active; no order can be placed."
+            f"✅ Intraday Sentinel Telegram connection test. Runtime mode: {settings.application_mode} "
+            f"(live_trading_enabled={settings.live_trading_enabled})."
         )
         await _save_alert(
             session,
@@ -139,7 +159,11 @@ async def register_webhook(
             AuditLog(user_id=user.id, event_type="telegram.webhook_registered", metadata_json={"url_configured": True})
         )
         await audit_session.commit()
-    return get_telegram_status(settings)
+    # Asked again rather than assumed: the screen should show Telegram's answer.
+    from app.services.telegram_webhook import _forget
+
+    _forget()
+    return await _status_with_webhook(settings)
 
 
 def _callback_parts(payload: dict[str, Any]) -> tuple[str | None, str | None]:
@@ -165,6 +189,7 @@ class CallbackReply:
 
 
 SUBMITTED_KIND = "submitted"
+UNPROTECTED_KIND = "unprotected"
 REJECTED_KIND = "rejected"
 BLOCKED_KIND = "blocked"
 ERROR_KIND = "error"
@@ -175,6 +200,7 @@ STOPPED_KIND = "stopped"
 # possibly in a meeting, and needs the outcome in one word.
 _REPLY_HEADINGS = {
     SUBMITTED_KIND: "\u2705 <b>APPROVED — ORDER SENT</b>",
+    UNPROTECTED_KIND: "\U0001f6a8 <b>ORDER SENT — POSITION NOT PROTECTED</b>",
     REJECTED_KIND: "\u26d4 <b>REJECTED</b>",
     BLOCKED_KIND: "\U0001f6ab <b>NOT SENT</b>",
     ERROR_KIND: "\u26a0\ufe0f <b>ERROR</b>",
@@ -214,8 +240,16 @@ async def _handle_live_decision(
     trading = await session.get(ApplicationSetting, TRADING_KEY)
     controls = TradingControls.model_validate(trading.value if trading else DEFAULT_TRADING_CONTROLS)
 
+    desk = INTRADAY_DESK
+    approval = await session.scalar(select(LiveOrderApproval).where(LiveOrderApproval.reference_id == reference_id))
+    if approval is not None and approval.paper_signal_id is not None:
+        raw_desk = await session.scalar(select(PaperSignal.desk).where(PaperSignal.id == approval.paper_signal_id))
+        if raw_desk:
+            desk = normalise_desk(raw_desk)
+
     try:
-        adapter = await live_order_adapter(settings, session, controls.live_broker)
+        broker_name = await selected_live_broker(session, desk)
+        adapter = await live_order_adapter(settings, session, broker_name, desk=desk)
     except Exception as exc:  # no broker selected, unreachable, credentials missing
         return CallbackReply(ERROR_KIND, f"Could not reach the broker; nothing was sent. ({exc})")
 
@@ -236,6 +270,8 @@ async def _handle_live_decision(
         return CallbackReply(ERROR_KIND, "The decision could not be completed. Check the order book before retrying.")
     finally:
         await redis.aclose()
+    if result.status == "SUBMITTED" and "NOT PROTECTED:" in result.detail:
+        return CallbackReply(UNPROTECTED_KIND, result.detail)
     return CallbackReply(_LIVE_STATUS_KINDS.get(result.status, BLOCKED_KIND), result.detail)
 
 
@@ -282,10 +318,11 @@ async def inbound_webhook(
     settings: AppSettings,
     telegram_secret: str | None = Header(default=None, alias="X-Telegram-Bot-Api-Secret-Token"),
 ) -> dict[str, bool]:
+    effective = await configured_settings(settings)
     if (
-        not settings.telegram_webhook_secret
+        not effective.telegram_webhook_secret
         or not telegram_secret
-        or not hmac.compare_digest(settings.telegram_webhook_secret, telegram_secret)
+        or not hmac.compare_digest(effective.telegram_webhook_secret, telegram_secret)
     ):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid Telegram webhook secret")
     update_id = payload.get("update_id")
@@ -315,8 +352,8 @@ async def inbound_webhook(
     accepted = bool(
         sender_id
         and sender_id.isdigit()
-        and int(sender_id) in settings.telegram_allowed_users
-        and chat_id == settings.telegram_chat_id
+        and int(sender_id) in effective.telegram_allowed_users
+        and chat_id == effective.telegram_chat_id
     )
     event_type = "callback_query" if callback else "message" if message else "unsupported"
     session.add(
@@ -387,25 +424,25 @@ async def inbound_webhook(
                 + ". This is the paper journal; no live order is sent from this message.",
             )
         elif callback_data == "sentinel:emergency_stop":
-            redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+            redis = Redis.from_url(str(effective.redis_url), decode_responses=True)
             try:
-                await emergency_stop(redis, "Telegram emergency-stop callback", "telegram")
+                await emergency_stop(redis, "Telegram emergency-stop callback", "telegram", session=session)
             finally:
                 await redis.aclose()
             session.add(AuditLog(event_type="telegram.emergency_stop", metadata_json={"sender_id": sender_id}))
-            reply = CallbackReply(STOPPED_KIND, "Emergency stop engaged. The scanner has been stopped.")
+            reply = CallbackReply(STOPPED_KIND, "Emergency stop engaged. Live trading disarmed and scanner stopped.")
     elif (
         accepted
         and isinstance(message.get("text"), str)
         and message["text"].strip().lower() in {"/stop", "/emergency_stop"}
     ):
-        redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+        redis = Redis.from_url(str(effective.redis_url), decode_responses=True)
         try:
-            await emergency_stop(redis, "Telegram emergency-stop command", "telegram")
+            await emergency_stop(redis, "Telegram emergency-stop command", "telegram", session=session)
         finally:
             await redis.aclose()
         session.add(AuditLog(event_type="telegram.emergency_stop", metadata_json={"sender_id": sender_id}))
-        reply = CallbackReply(STOPPED_KIND, "Emergency stop engaged. The scanner has been stopped.")
+        reply = CallbackReply(STOPPED_KIND, "Emergency stop engaged. Live trading disarmed and scanner stopped.")
     await session.commit()
 
     # Two deliveries, deliberately. answerCallbackQuery clears the spinner on the
@@ -413,5 +450,5 @@ async def inbound_webhook(
     # away has no way to find out what their tap did. The chat message is the
     # durable record they can scroll back to, and it is what makes an approval
     # feel answered rather than swallowed.
-    await _deliver_reply(TelegramNotificationService(settings), callback_id, reply, announce=bool(accepted))
+    await _deliver_reply(TelegramNotificationService(effective), callback_id, reply, announce=bool(accepted))
     return {"ok": True}

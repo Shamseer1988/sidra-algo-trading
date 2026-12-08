@@ -44,10 +44,12 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, List, Optional  # noqa: UP035 - the NAS host runs Python 3.8
 
@@ -57,6 +59,20 @@ PYTHON_SERVICES = ("api", "scanner-worker", "swing-worker", "research-worker")
 # than the checkout is still a failure.
 OPTIONAL_SERVICES = ("research-worker",)
 WEB_SERVICE = "web"
+# Workers that run on a Proxmox VM rather than on the NAS (since 7 Dec 2026:
+# scanner and swing on VM 161 sidra-compute, research on VM 160). The NAS cannot
+# exec into them, so each is checked through the host snapshot it publishes to
+# the shared Redis every 30-60 s (app/services/infra_telemetry.py): the commit
+# its image was built from, and when it last reported. Its source is not hashed.
+REMOTE_SNAPSHOT_KEYS = {
+    "scanner-worker": "infra:host:compute-scanner",
+    "swing-worker": "infra:host:compute-swing",
+    "research-worker": "infra:host:research-vm",
+}
+REMOTE_STALE_AFTER_SECONDS = 300
+# The topology as deployed. SIDRA_REMOTE_WORKERS or --remote-workers overrides it;
+# "none" checks every worker on the NAS again.
+DEFAULT_REMOTE_WORKERS = "scanner-worker,swing-worker,research-worker"
 APPLICATION_SERVICES = (*PYTHON_SERVICES, WEB_SERVICE)
 
 PYTHON_PROBE = ["python", "-m", "app.services.build_info"]
@@ -148,16 +164,70 @@ def _parse(stdout: str | None) -> dict | None:
     return None
 
 
+def _age_seconds(observed_at: object, now: datetime) -> int | None:
+    try:
+        parsed = datetime.fromisoformat(str(observed_at))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)  # noqa: UP017 - the NAS host runs Python 3.8
+    return max(0, int((now - parsed).total_seconds()))
+
+
+def remote_check(service: str, snapshot: str | None, expected_commit: str, build_info, now: datetime) -> ServiceCheck:  # noqa: ANN001
+    """A worker on a remote VM, judged by the host snapshot it last published to Redis."""
+    reported = _parse(snapshot)
+    if reported is None:
+        return ServiceCheck(
+            service, FAIL, notes=["remote VM: no snapshot in Redis (worker down, or silent for 3 minutes)"]
+        )
+    check = ServiceCheck(service, OK, commit=_clean_commit(reported.get("commit"), build_info))
+    age = _age_seconds(reported.get("observed_at"), now)
+    if age is None or age > REMOTE_STALE_AFTER_SECONDS:
+        check.state = FAIL
+        check.notes.append("remote VM: last report is stale or undated")
+    else:
+        check.notes.append(f"remote VM, reported {age}s ago (commit only; source not hashed)")
+    if check.commit == build_info.UNKNOWN:
+        if check.state == OK:
+            check.state = WARN
+        check.notes.append("image carries no build commit")
+    elif expected_commit != build_info.UNKNOWN and check.commit != expected_commit:
+        check.state = FAIL
+        check.notes.append("built from a different commit than the checkout")
+    return check
+
+
 def evaluate(
     expected_commit: str,
     expected_source: str,
     runner: Runner,
     build_info,  # noqa: ANN001 - the module loaded by path
     services: tuple[str, ...] = APPLICATION_SERVICES,
+    optional_services: tuple[str, ...] = OPTIONAL_SERVICES,
+    remote_services: tuple[str, ...] = (),
+    remote_reader: Callable[[str], Optional[str]] | None = None,  # noqa: UP045 - Python 3.8 host
+    now: datetime | None = None,
 ) -> Verdict:
-    """Ask each service what it runs and compare it with the checkout. Pure apart from ``runner``."""
+    """Ask each service what it runs and compare it with the checkout. Pure apart from the two readers.
+
+    A service in ``remote_services`` runs on a VM: it is checked through its Redis
+    snapshot (``remote_reader(key)``), never by ``docker compose exec`` here.
+    """
     checks: list[ServiceCheck] = []
+    moment = now or datetime.now(timezone.utc)  # noqa: UP017 - Python 3.8 host
     for service in services:
+        if service in remote_services and service in REMOTE_SNAPSHOT_KEYS and remote_reader is not None:
+            check = remote_check(
+                service, remote_reader(REMOTE_SNAPSHOT_KEYS[service]), expected_commit, build_info, moment
+            )
+            # The same worker also up on the NAS means two scanners (or two swing
+            # desks) acting on one account. That is the failure this check exists for.
+            if _parse(runner(service, PYTHON_PROBE)) is not None:
+                check.state = FAIL
+                check.notes.append("ALSO running on the NAS: stop it there, it belongs on the VM")
+            checks.append(check)
+            continue
         if service == WEB_SERVICE:
             reported = _parse(runner(service, WEB_PROBE))
         else:
@@ -165,8 +235,8 @@ def evaluate(
             # the fallback computes the same fingerprint inline.
             reported = _parse(runner(service, PYTHON_PROBE)) or _parse(runner(service, PYTHON_FALLBACK_PROBE))
         if reported is None:
-            if service in OPTIONAL_SERVICES:
-                checks.append(ServiceCheck(service, OK, notes=["not running on this host (runs on the research VM)"]))
+            if service in optional_services:
+                checks.append(ServiceCheck(service, OK, notes=["not running on this host (runs on a remote VM)"]))
                 continue
             checks.append(ServiceCheck(service, FAIL, notes=["not running, or did not answer the version probe"]))
             continue
@@ -186,10 +256,10 @@ def evaluate(
         elif expected_commit != build_info.UNKNOWN and check.commit != expected_commit:
             check.state = FAIL
             check.notes.append("built from a different commit than the checkout")
-        if service in OPTIONAL_SERVICES:
+        if service in optional_services:
             if check.state == OK:
                 check.state = WARN
-            check.notes.append("running on the NAS; research is meant to run on the research VM")
+            check.notes.append("running on the NAS; expected to run on a remote VM")
         checks.append(check)
 
     # When the checkout could not be fingerprinted, every container "differs from
@@ -226,11 +296,19 @@ def render(verdict: Verdict) -> str:
     lines.append("")
     lines.append(f"  RESULT: {verdict.state}")
     if verdict.state == FAIL:
+        remote = [item.service for item in verdict.services if any(n.startswith("remote VM") for n in item.notes)]
+        local = [name for name in APPLICATION_SERVICES if name not in remote and name not in OPTIONAL_SERVICES]
         lines.append(
-            "  Rebuild every application service from this checkout, after the deploy checklist:\n"
-            "    SIDRA_BUILD_COMMIT=$(git rev-parse HEAD) /usr/local/bin/docker compose up -d --build "
-            + " ".join(APPLICATION_SERVICES)
+            "  Rebuild from this checkout, after the deploy checklist (CLAUDE.md, Deploying a code change):\n"
+            "    NAS: SIDRA_BUILD_COMMIT=$(git rev-parse HEAD) /usr/local/bin/docker compose up -d --build --no-deps "
+            + " ".join(local)
         )
+        if remote:
+            lines.append(
+                "    Remote VMs ("
+                + ", ".join(remote)
+                + "): git archive this commit into each VM's src/ and rebuild there."
+            )
     return "\n".join(lines)
 
 
@@ -254,6 +332,28 @@ def docker_runner(docker: str, cwd: Path) -> Runner:
     return run
 
 
+def redis_reader(docker: str, cwd: Path) -> Callable[[str], Optional[str]]:  # noqa: UP045 - Python 3.8 host
+    """GET one fixed infra:host:* key through the NAS redis container. Nothing else is read."""
+
+    def read(key: str) -> str | None:
+        if key not in REMOTE_SNAPSHOT_KEYS.values():
+            return None
+        try:
+            completed = subprocess.run(
+                [docker, "compose", "exec", "-T", "redis", "redis-cli", "--raw", "GET", key],
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return completed.stdout if completed.returncode == 0 else None
+
+    return read
+
+
 def _git_head(repo_root: Path) -> str:
     try:
         completed = subprocess.run(
@@ -269,7 +369,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[3], help="Repository root.")
     parser.add_argument("--docker", default=None, help="Docker binary (default: /usr/local/bin/docker, else docker).")
     parser.add_argument("--json", action="store_true", help="Print the verdict as JSON.")
+    parser.add_argument(
+        "--remote-workers",
+        default=os.environ.get("SIDRA_REMOTE_WORKERS", DEFAULT_REMOTE_WORKERS),
+        help=(
+            "Comma-separated workers that run on Proxmox VMs; each is checked through its Redis host snapshot "
+            f"(default: {DEFAULT_REMOTE_WORKERS}; 'none' checks them all on this host)."
+        ),
+    )
     args = parser.parse_args(argv)
+
+    raw_remote = "" if args.remote_workers.strip().lower() == "none" else args.remote_workers
+    remote = tuple(item.strip() for item in raw_remote.split(",") if item.strip())
 
     repo_root = args.repo.resolve()
     try:
@@ -286,7 +397,14 @@ def main(argv: list[str] | None = None) -> int:
         print("Docker was not found.", file=sys.stderr)
         return 2
 
-    verdict = evaluate(expected_commit, expected_source, docker_runner(docker, repo_root), build_info)
+    verdict = evaluate(
+        expected_commit,
+        expected_source,
+        docker_runner(docker, repo_root),
+        build_info,
+        remote_services=remote,
+        remote_reader=redis_reader(docker, repo_root),
+    )
     if args.json:
         print(json.dumps({"state": verdict.state, **asdict(verdict)}, indent=2))
     else:

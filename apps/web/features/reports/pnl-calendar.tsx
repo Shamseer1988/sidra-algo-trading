@@ -7,6 +7,7 @@ import { Paged } from "../../components/paged";
 import { api, type BrokerTrade, type HistoryDay, type HistoryTrade } from "../../components/api";
 import { BrokerSelect } from "../orders/source-controls";
 import type { OrderSource } from "../orders/use-order-source";
+import { istDate } from "../../lib/strategy-names";
 import { pnlTone, rupees, toNumber } from "../history/money";
 
 /**
@@ -93,9 +94,12 @@ export function PnlCalendar({
   const mode = source.source === "broker" ? ("LIVE" as const) : ("PAPER" as const);
   const broker = source.source === "broker" ? (source.broker ?? undefined) : undefined;
   const preferBroker = source.source === "broker";
-  const today = useMemo(() => new Date(), []);
-  const [year, setYear] = useState(today.getFullYear());
-  const [month, setMonth] = useState(today.getMonth());
+  const initial = useMemo(() => {
+    const [y, m] = istDate().split("-").map(Number);
+    return { year: y, month: m - 1 };
+  }, []);
+  const [year, setYear] = useState(initial.year);
+  const [month, setMonth] = useState(initial.month);
   const [days, setDays] = useState<HistoryDay[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState<string | null>(null);

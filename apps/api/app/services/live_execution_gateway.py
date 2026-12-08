@@ -259,5 +259,12 @@ async def live_report_adapters(settings: Settings, session: AsyncSession) -> lis
     # the active one, is read too, or its orders and positions go unchecked.
     accounts = await upstox_accounts_in_use(session)
     if len(accounts) > 1:
-        adapters.append(await _adapter(settings, session, BROKER_UPSTOX, submitting=False, desk=SWING_DESK))
+        # Each Upstox account is its own book: tag which desk's orders it holds, so
+        # reconciliation checks Account 1 and Account 2 only against their own submissions.
+        for adapter in adapters:
+            if adapter.name == BROKER_UPSTOX and getattr(adapter, "desk", None) is None:
+                adapter.desk = INTRADAY_DESK
+        swing = await _adapter(settings, session, BROKER_UPSTOX, submitting=False, desk=SWING_DESK)
+        swing.desk = SWING_DESK
+        adapters.append(swing)
     return adapters

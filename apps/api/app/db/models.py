@@ -17,6 +17,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -824,6 +825,14 @@ class LiveOrderSubmission(Base):
     __table_args__ = (
         UniqueConstraint("client_order_id", name="uq_live_order_submissions_client_order_id"),
         Index("ix_live_order_submissions_status_created", "status", "created_at"),
+        # Migration 0035 (F-08): one LIMIT entry per signal. Exits share the
+        # signal id but are never LIMIT.
+        Index(
+            "uq_live_order_submissions_signal_limit_entry",
+            "paper_signal_id",
+            unique=True,
+            postgresql_where=text("paper_signal_id IS NOT NULL AND price_type = 'LIMIT'"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -985,6 +994,13 @@ class LiveOrderApproval(Base):
     __table_args__ = (
         UniqueConstraint("reference_id", name="uq_live_order_approvals_reference"),
         Index("ix_live_order_approvals_status_created", "status", "created_at"),
+        # Migration 0035 (F-08): one approval per signal.
+        Index(
+            "uq_live_order_approvals_signal",
+            "paper_signal_id",
+            unique=True,
+            postgresql_where=text("paper_signal_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)

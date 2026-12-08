@@ -46,31 +46,55 @@ from app.services.upstox_market_data import configured_subscriptions
 router = APIRouter(prefix="/strategy-builder", tags=["Strategy builder"])
 Admin = Depends(require_roles(UserRole.ADMIN))
 
-# One paragraph per tested strategy type, in the words an operator would use.
+# One paragraph per strategy type, in plain operator terms.
 ABOUT: dict[str, str] = {
-    "orb-retest-v1": (
-        "Waits for the first 15 minutes' range to break, then for price to come back and hold the broken level "
-        "(the retest) with volume, VWAP and EMA agreeing."
-    ),
-    "vwap-pullback-v1": (
-        "In a trending stock, buys a pullback to VWAP (or sells a rally to it) when the EMAs and volume confirm the trend."
-    ),
-    "ema-momentum-v1": "Follows a strong move when the fast EMA is clearly above (or below) the slow one and volume expands.",
-    "rs-pullback-v1": (
-        "Picks shares stronger (or weaker) than NIFTY and enters on a pullback that holds, in the direction of that "
-        "relative strength. This is the type the live strategy uses."
-    ),
-    "cpr-breakout-v1": (
-        "Uses the previous day's central pivot range and the first hour's range; enters when price breaks out of both."
-    ),
-    "sip-momentum-v1": (
-        "At 10:10 AM, picks shares that have traded far more than usual this morning and moved at least 1% from "
-        "yesterday's close, on the same side of VWAP; holds to 3 PM with a stop half a daily ATR away. Paper only."
+    "gap-fade-vwap-v1": (
+        "Fades overextended morning gap-ups (+2% to +9.5%, 15m RVOL >= 1.5) on the first 1-minute close below "
+        "VWAP (09:30-11:00), stop at day high floored at 1.5% (max 5%), target 1.5R, flat at 3 PM. Paper only."
     ),
     "results-orb-v1": (
         "Only on shares whose quarterly results came out overnight: enters on the first 5-minute close beyond the "
         "9:15-9:30 range, stop at its other side (0.8% to 4%), held to 3 PM. Paper only."
     ),
+    "orb-retest-v1": (
+        "Archived research template (failed OOS backtests). Waits for the first 15 minutes' range to break, "
+        "then enters on a retest with volume, VWAP and EMA agreeing."
+    ),
+    "vwap-pullback-v1": (
+        "Archived research template (failed OOS backtests). In a trending stock, buys a pullback to VWAP "
+        "(or sells a rally to it) when EMAs and volume confirm."
+    ),
+    "ema-momentum-v1": (
+        "Archived research template (failed OOS backtests). Follows a move when the fast EMA crosses the slow "
+        "EMA with expanding volume."
+    ),
+    "rs-pullback-v1": (
+        "Archived research template (failed OOS backtests after charges). Picks shares stronger or weaker "
+        "than NIFTY and enters on a pullback."
+    ),
+    "cpr-breakout-v1": (
+        "Archived research template (failed OOS backtests; tight 0.5% stop pushes cost drag above 0.25R). "
+        "Enters on a breakout above prior CPR and first-hour range."
+    ),
+    "sip-momentum-v1": (
+        "Unproven research template. At 10:10 AM, picks high-relative-volume movers >= 1% from yesterday's "
+        "close on the same side of VWAP; holds to 3 PM. Paper only."
+    ),
+}
+
+# Paper-vetted intraday templates shown prominently in the Builder; older backtest-FAIL
+# templates remain accessible under an archived disclosure for historical reference.
+VETTED_TEMPLATE_TYPES: tuple[str, ...] = ("gap-fade-vwap-v1", "results-orb-v1")
+
+TEMPLATE_VERDICT: dict[str, str] = {
+    "gap-fade-vwap-v1": "CONSISTENT · PAPER ONLY",
+    "results-orb-v1": "CONSISTENT · PAPER ONLY",
+    "sip-momentum-v1": "UNPROVEN · RESEARCH ONLY",
+    "orb-retest-v1": "FAILED BACKTEST · RETIRED",
+    "vwap-pullback-v1": "FAILED BACKTEST · RETIRED",
+    "ema-momentum-v1": "FAILED BACKTEST · RETIRED",
+    "rs-pullback-v1": "FAILED BACKTEST · RETIRED",
+    "cpr-breakout-v1": "FAILED BACKTEST · RETIRED",
 }
 
 # Starting values that differ from the generic defaults, per type. The SIP
@@ -104,6 +128,22 @@ TEMPLATE_OVERRIDES: dict[str, dict] = {
             "stop_atr_multiple": 0.1,
         },
     },
+    # V1_GAP_FADE_VWAP as backtested: short-only, 1.5% stop floor to keep
+    # round-trip cost <= ~0.09R, 1.5R target, 0.1x 1m ATR so the structural
+    # day-high or 1.5% floor governs, max 3 trades/day.
+    "gap-fade-vwap-v1": {
+        "allowed_sides": ["SHORT"],
+        "max_trades_per_day": 3,
+        "minimum_score": 0,
+        "minimum_rr": 1.5,
+        "min_share_price": 50.0,
+        "exit_rules": {
+            "target_rr": 1.5,
+            "square_off_time": "15:00",
+            "min_stop_distance_percent": 1.5,
+            "stop_atr_multiple": 0.1,
+        },
+    },
 }
 
 
@@ -113,6 +153,8 @@ class TemplateView(BaseModel):
     about: str
     prerequisites: list[str]
     defaults: StrategyConfiguration
+    status: str = "VETTED"
+    verdict: str = ""
 
 
 class ExistingView(BaseModel):
@@ -177,6 +219,14 @@ def _check_name(draft: StrategyConfiguration, existing: dict[str, StrategyConfig
 
 @router.get("/catalog", response_model=BuilderCatalog)
 async def catalog(session: DbSession, _: CurrentUser) -> BuilderCatalog:
+    ordered_meta = sorted(
+        StrategyRegistry.metadata(),
+        key=lambda m: (
+            0 if m.identifier in VETTED_TEMPLATE_TYPES else 1,
+            VETTED_TEMPLATE_TYPES.index(m.identifier) if m.identifier in VETTED_TEMPLATE_TYPES else 99,
+            m.name,
+        ),
+    )
     templates = [
         TemplateView(
             strategy_type=meta.identifier,
@@ -191,8 +241,10 @@ async def catalog(session: DbSession, _: CurrentUser) -> BuilderCatalog:
                 live_orders=False,
                 **TEMPLATE_OVERRIDES.get(meta.identifier, {}),
             ),
+            status="VETTED" if meta.identifier in VETTED_TEMPLATE_TYPES else "ARCHIVED",
+            verdict=TEMPLATE_VERDICT.get(meta.identifier, ""),
         )
-        for meta in StrategyRegistry.metadata()
+        for meta in ordered_meta
     ]
     stored = await _stored_strategies(session)
     return BuilderCatalog(

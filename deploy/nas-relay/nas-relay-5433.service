@@ -1,0 +1,11 @@
+[Unit]
+Description=Relay 127.0.0.1:5433 to the NAS Postgres over SSH forced command
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=sidra
+ExecStart=/usr/bin/socat TCP-LISTEN:5433,bind=127.0.0.1,reuseaddr,fork EXEC:"ssh -q nas-relay 5433"
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

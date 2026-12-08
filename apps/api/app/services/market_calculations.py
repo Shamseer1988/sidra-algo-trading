@@ -38,6 +38,7 @@ class CompletedCandle:
     close: Decimal
     volume: int
     tick_count: int
+    is_synthetic: bool = False
 
     @property
     def session_date(self) -> date:
@@ -48,7 +49,12 @@ def _decimal(value: Decimal) -> float:
     return float(value.quantize(Decimal("0.0001")))
 
 
-def session_candles(candles: list[CompletedCandle], session: date | None = None) -> list[CompletedCandle]:
+def session_candles(
+    candles: list[CompletedCandle],
+    session: date | None = None,
+    *,
+    calendar: TradingCalendar | None = None,
+) -> list[CompletedCandle]:
     """Return one ordered India-market session; incomplete candles cannot enter."""
     if not candles:
         return []
@@ -58,7 +64,7 @@ def session_candles(candles: list[CompletedCandle], session: date | None = None)
             candle
             for candle in candles
             if candle.session_date == resolved_session
-            and is_regular_market_timestamp(candle.opened_at)
+            and is_regular_market_timestamp(candle.opened_at, calendar)
             and candle.closed_at.astimezone(MARKET_TIMEZONE).time() <= MARKET_CLOSE
         ),
         key=lambda candle: candle.opened_at,
@@ -214,6 +220,26 @@ def session_relative_volume(
     if expected <= 0:
         return None
     return round(traded / expected, 4)
+
+
+def opening_15m_relative_volume(
+    active: list[CompletedCandle],
+    baseline: dict[str, float] | None,
+) -> float | None:
+    """Volume traded in 09:15-09:29 IST over the baseline for those same minutes.
+
+    Returns None until the 15-minute opening window has completed (09:30 IST)
+    so partial bars inside the first 15 minutes never trigger an early check.
+    """
+    if not active or not baseline:
+        return None
+    if not opening_range(active, 15).get("complete"):
+        return None
+    session = active[-1].session_date
+    start = datetime.combine(session, MARKET_OPEN, tzinfo=MARKET_TIMEZONE)
+    end = start + timedelta(minutes=15)
+    window = [candle for candle in active if start <= candle.opened_at.astimezone(MARKET_TIMEZONE) < end]
+    return session_relative_volume(window, baseline)
 
 
 def opening_range(candles: list[CompletedCandle], minutes: int) -> dict[str, float | bool | None]:
@@ -567,6 +593,10 @@ def indicator_snapshot(
         "first_hour": opening_range(active, FIRST_HOUR_MINUTES),
         # For the results-day breakout: the 9:15-9:30 range, independent of opening_range_minutes.
         "opening_range_15": opening_range(active, 15),
+        # For gap-fade-vwap-v1: running session high up to the latest candle and
+        # opening 15-minute relative volume once 09:30 has completed.
+        "session_high": _decimal(max(candle.high for candle in active)) if active else None,
+        "opening_15m_rvol": opening_15m_relative_volume(active, time_of_day_volume_baseline),
     }
     values["relative_strength"] = (
         {

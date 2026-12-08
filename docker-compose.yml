@@ -1,9 +1,11 @@
-name: intraday-sentinel
+name: sidra-algo-trading
 
 services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    mem_limit: 1536m
+    shm_size: 256m
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -22,7 +24,8 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    mem_limit: 512m
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "384mb", "--maxmemory-policy", "noeviction"]
     volumes:
       - redis_data:/data
     ports:
@@ -34,9 +37,11 @@ services:
       retries: 10
     networks: [internal]
 
-  # The application services below are one deployment: rebuild them
-  # together, from one commit, every time --
-  #   SIDRA_BUILD_COMMIT=$(git rev-parse HEAD) docker compose up -d --build api scanner-worker swing-worker research-worker web
+  # The application services are one deployment, on three hosts since 7 Dec
+  # 2026: api + web here on the NAS; scanner-worker + swing-worker on VM 161
+  # (/opt/sidra-compute); research-worker on VM 160 (/opt/sidra). On the NAS:
+  # rebuild from one commit, every time --
+  #   SIDRA_BUILD_COMMIT=$(git rev-parse HEAD) docker compose up -d --build api web
   # and check the result with scripts/verify-deployment.sh.
   api:
     build:
@@ -56,6 +61,7 @@ services:
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     pids_limit: 256
+    mem_limit: 768m
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=3)"]
       interval: 15s
@@ -64,58 +70,11 @@ services:
       start_period: 20s
     networks: [internal, edge]
 
-  scanner-worker:
-    build:
-      context: .
-      dockerfile: infra/docker/api.Dockerfile
-      args:
-        SIDRA_BUILD_COMMIT: ${SIDRA_BUILD_COMMIT:-unknown}
-    restart: unless-stopped
-    init: true
-    stop_grace_period: 30s
-    command: ["python", "-m", "app.worker"]
-    env_file: .env
-    depends_on:
-      postgres: { condition: service_healthy }
-      redis: { condition: service_healthy }
-    volumes:
-      - app_logs:/app/logs
-    security_opt: [no-new-privileges:true]
-    cap_drop: [ALL]
-    pids_limit: 256
-    networks: [internal, edge]
+  # scanner-worker and swing-worker run on Proxmox VM 161 (sidra-compute,
+  # /opt/sidra-compute, its own compose.yml) since 7 Dec 2026, against this
+  # Postgres and Redis. They are deliberately not defined here: a second
+  # scanner on the NAS would act on every signal twice. Removed 8 Dec 2026.
 
-  # The swing desk's paper worker. Its own service so nothing it does can slow
-  # or stop the intraday scanner. Idle while the swing desk is switched off
-  # (the default) and while the market is open. Paper only: it builds no order.
-  swing-worker:
-    build:
-      context: .
-      dockerfile: infra/docker/api.Dockerfile
-      args:
-        SIDRA_BUILD_COMMIT: ${SIDRA_BUILD_COMMIT:-unknown}
-    restart: unless-stopped
-    init: true
-    stop_grace_period: 30s
-    command: ["python", "-m", "app.swing_worker"]
-    env_file: .env
-    depends_on:
-      postgres: { condition: service_healthy }
-      redis: { condition: service_healthy }
-    volumes:
-      - app_logs:/app/logs
-    security_opt: [no-new-privileges:true]
-    cap_drop: [ALL]
-    pids_limit: 128
-    networks: [internal, edge]
-
-  # Research Lab: runs backtests and sweeps, which used to run inside the api
-  # process beside the live exit sweep. Its own container so research can never
-  # take the CPU or memory the trading services need, with hard limits on both.
-  # It cannot trade: every broker and Telegram credential is blanked below, which
-  # also leaves it unable to decrypt the stored Upstox token, and the worker
-  # refuses to start if any of them is set. It runs heavy work only outside
-  # 9:00 AM - 3:40 PM IST on trading days.
   research-worker:
     # Research runs on the research VM (Z2, 192.168.150.60) from 28 Nov 2026,
     # with its own compose file, reaching this Postgres and Redis through a
@@ -198,6 +157,7 @@ services:
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     pids_limit: 256
+    mem_limit: 384m
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 15s

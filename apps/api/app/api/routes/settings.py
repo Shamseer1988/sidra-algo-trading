@@ -98,6 +98,9 @@ DEFAULT_TRADING_CONTROLS = {
     "minimum_ema_spread_percent": 0.05,
     "stop_atr_multiple": 1.1,
     "min_stop_distance_percent": 0.35,
+    "max_cost_to_risk_percent": 0.0,
+    "max_entry_spread_bps": 0.0,
+    "min_orderbook_depth_multiple": 0.0,
     "trade_start_time": "09:24",
     "trade_cutoff_time": "14:45",
     "session_square_off_time": "15:00",
@@ -176,6 +179,13 @@ class TradingControls(BaseModel):
     # ATR, and percent distances is used as the stop.
     stop_atr_multiple: float = Field(default=1.1, ge=0, le=10)
     min_stop_distance_percent: float = Field(default=0.35, ge=0, le=5)
+    # Cost-aware minimum risk-to-cost gate: rejects paper entries whose estimated
+    # round-trip statutory charges + modeled slippage exceed this % of planned
+    # 1R risk. Zero disables the gate (default for backwards compatibility).
+    max_cost_to_risk_percent: float = Field(default=0.0, ge=0, le=50)
+    # Live order-book microstructure ceilings (Part 6.2). 0 disables either check.
+    max_entry_spread_bps: float = Field(default=0.0, ge=0, le=200)
+    min_orderbook_depth_multiple: float = Field(default=0.0, ge=0, le=50)
     trade_start_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     trade_cutoff_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     # The account's own deadline for being flat, and a ceiling over every

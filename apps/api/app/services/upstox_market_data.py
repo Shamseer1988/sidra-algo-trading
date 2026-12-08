@@ -18,6 +18,7 @@ from redis.asyncio import Redis
 from app.core.config import Settings
 from app.services.candle_aggregation import MarketTick, normalize_market_timestamp
 from app.services.firstock.market_data import CONNECTION_STATE_KEY, LAST_TICK_KEY
+from app.services.orderbook_liquidity import DEPTH_TTL_SECONDS, MARKET_DEPTH_PREFIX, extract_orderbook
 
 
 def configured_subscriptions(settings: Settings) -> list[str]:
@@ -95,6 +96,8 @@ class UpstoxMarketDataService:
         self._logger = structlog.get_logger("upstox.market_data")
         self._loop: asyncio.AbstractEventLoop | None = None
         self._streamer: Any | None = None
+        self._queue: asyncio.Queue[dict[str, Any]] | None = None
+        self._dropped_messages: int = 0
 
     async def _state(self, status: str, detail: str) -> None:
         await self._redis.hset(
@@ -123,6 +126,9 @@ class UpstoxMarketDataService:
                 continue
             volume = _volume(full_feed)
             exchange_timestamp = normalize_market_timestamp(ltpc.get("ltt") or payload.get("currentTs"), received_at)
+            depth = extract_orderbook(instrument_key, full_feed, price, received_at)
+            if depth is not None:
+                pipe.set(f"{MARKET_DEPTH_PREFIX}{instrument_key}", json.dumps(depth.as_dict()), ex=DEPTH_TTL_SECONDS)
             pipe.set(
                 f"market:tick:{instrument_key}",
                 json.dumps(
@@ -153,9 +159,36 @@ class UpstoxMarketDataService:
             for tick in normalized_ticks:
                 await self._on_tick(tick)
 
+    def _enqueue(self, payload: dict[str, Any]) -> None:
+        if self._queue is None:
+            return
+        try:
+            self._queue.put_nowait(payload)
+        except asyncio.QueueFull:
+            self._dropped_messages += 1
+            if self._dropped_messages == 1 or self._dropped_messages % 100 == 0:
+                self._logger.warning("upstox.message_queue_full", dropped=self._dropped_messages)
+
     def _on_message(self, payload: dict[str, Any]) -> None:
         if self._loop and not self._loop.is_closed():
-            asyncio.run_coroutine_threadsafe(self._handle_message(payload), self._loop)
+            if self._queue is not None:
+                self._loop.call_soon_threadsafe(self._enqueue, payload)
+            else:
+                asyncio.run_coroutine_threadsafe(self._handle_message(payload), self._loop)
+
+    async def _drain_messages(self, stop_event: asyncio.Event) -> None:
+        assert self._queue is not None
+        while not stop_event.is_set() or not self._queue.empty():
+            try:
+                payload = await asyncio.wait_for(self._queue.get(), timeout=0.5)
+            except TimeoutError:
+                continue
+            try:
+                await self._handle_message(payload)
+            except Exception:  # noqa: BLE001 - keep feed consumer alive on malformed payload
+                self._logger.exception("upstox.handle_message_failed")
+            finally:
+                self._queue.task_done()
 
     def _on_open(self) -> None:
         if self._loop and not self._loop.is_closed():
@@ -174,7 +207,10 @@ class UpstoxMarketDataService:
             await self._state("DEGRADED", "Upstox SDK is unavailable in this build")
             return
         self._loop = asyncio.get_running_loop()
+        self._queue = asyncio.Queue(maxsize=2048)
+        self._dropped_messages = 0
         stop_event = asyncio.Event()
+        consumer = asyncio.create_task(self._drain_messages(stop_event), name="upstox-tick-consumer")
 
         def _on_close(*args: Any) -> None:
             if self._loop and not self._loop.is_closed():
@@ -205,7 +241,12 @@ class UpstoxMarketDataService:
             self._logger.warning("upstox.connection_ended")
             await self._state("DEGRADED", "Upstox market-data connection ended")
         finally:
+            stop_event.set()
+            consumer.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await consumer
             if self._streamer:
                 with contextlib.suppress(Exception):
                     self._streamer.disconnect()
             self._streamer = None
+            self._queue = None

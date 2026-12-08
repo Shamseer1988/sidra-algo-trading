@@ -43,6 +43,7 @@ from app.services.swing_data import (
 logger = structlog.get_logger("portfolio")
 
 PORTFOLIO_KEY = "portfolio_desk"
+DEFAULT_VARIANTS: tuple[str, ...] = ("V1_MOM20", "V2_MOMLV20")
 HISTORY_DAYS = 420  # calendar days: 253 sessions of scores plus a margin
 MIN_MEMBERS_ON_FILL_DAY = 180  # of the NIFTY 200: fewer means the day's candles are not all in yet
 MIN_SCORED = 150  # shares with a full year of history on the signal day; fewer means history is missing
@@ -53,7 +54,7 @@ class PortfolioSettings(BaseModel):
 
     enabled: bool = False
     monthly_contribution: float = Field(default=100_000, ge=1_000, le=10_000_000)
-    variants: list[str] = Field(default_factory=lambda: list(pd.VARIANTS))
+    variants: list[str] = Field(default_factory=lambda: list(DEFAULT_VARIANTS))
 
     @field_validator("variants")
     @classmethod
@@ -246,11 +247,24 @@ async def run_month(
 
     lots = await open_lots(session, book.id)
     held = holdings_now(lots, market, fill)
+    variant = pd.VARIANTS[book.id]
     ranking = pd.rank(book.id, market.scores(signal))
-    tokens = set(held) | {s.token for s in ranking[: pd.N_KEEP]}
+    buy_candidates, _keep_tokens = pd.select_targets(book.id, ranking)
+    tokens = set(held) | {s.token for s in ranking[: variant.n_keep]} | {s.token for s in buy_candidates}
     opens = {t: px for t in tokens if (px := market.open_on(t, fill)) is not None}
     closes = {t: c[0] for t in tokens if (c := market.close_on_or_before(t, signal)) is not None}
-    plan = pd.plan_rebalance(ranking, held, opens, closes, market.symbols, Decimal(book.cash), costs)
+    plan = pd.plan_rebalance(
+        ranking,
+        held,
+        opens,
+        closes,
+        market.symbols,
+        Decimal(book.cash),
+        costs,
+        n_hold=variant.n_hold,
+        n_keep=variant.n_keep,
+        buy_candidates=buy_candidates,
+    )
 
     by_token: dict[str, list[PortfolioLot]] = {}
     for lot in lots:
@@ -331,7 +345,7 @@ async def run_month(
             "trades": [trade_row(t) for t in plan.sells + plan.buys],
             "ranking": [
                 {"rank": i + 1, "symbol": s.symbol, "mom_pct": round(s.mom * 100, 2), "vol_pct": round(s.vol * 100, 3)}
-                for i, s in enumerate(ranking[: pd.N_KEEP])
+                for i, s in enumerate(ranking[: variant.n_keep])
             ],
             "universe": len(ranking),
             "target_value": float(plan.target_value),
@@ -357,6 +371,30 @@ async def run_due(session_factory, index_token: str, members, final_day: date, c
         }
     earliest = min(starts.values())
     since = earliest - timedelta(days=HISTORY_DAYS)
+    # Gap 3: automatically sync any recent high-confidence >=1.5x split/bonus from stored
+    # daily candles into public.corporate_events before loading adjusted market series.
+    try:
+        from app.services.corporate_actions_sync import sync_corporate_actions_from_db_candles
+
+        async with session_factory() as session:
+            ca_report = await sync_corporate_actions_from_db_candles(
+                session,
+                members,
+                from_date=final_day - timedelta(days=45),
+                to_date=final_day,
+                dry_run=False,
+            )
+            if ca_report.inserted > 0 or ca_report.updated > 0:
+                await session.commit()
+                logger.info(
+                    "corporate_events.auto_synced",
+                    inserted=ca_report.inserted,
+                    updated=ca_report.updated,
+                    skipped_gap_dates=ca_report.skipped_market_gap_dates,
+                )
+    except Exception:
+        logger.exception("corporate_events.auto_sync_failed")
+
     async with session_factory() as session:
         market = await load_market(session, index_token, members, since, final_day)
     months = [(s, f) for s, f in pd.first_sessions(market.index_days) if f <= final_day]
@@ -512,7 +550,7 @@ async def preview(session: AsyncSession, index_token: str, members, today: date)
         "variants": {
             v: [
                 {"rank": i + 1, "symbol": s.symbol, "mom_pct": round(s.mom * 100, 2), "vol_pct": round(s.vol * 100, 3)}
-                for i, s in enumerate(pd.rank(v, scores)[: pd.N_HOLD])
+                for i, s in enumerate(pd.select_targets(v, pd.rank(v, scores))[0])
             ]
             for v in pd.VARIANTS
         },

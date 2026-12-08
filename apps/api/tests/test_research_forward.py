@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import types
-from datetime import date, timezone, timedelta
+from datetime import date, timedelta, timezone
 
 import pytest
 from sqlalchemy import delete

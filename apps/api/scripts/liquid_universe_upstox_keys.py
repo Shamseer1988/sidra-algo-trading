@@ -5,7 +5,12 @@ Run on the research VM (public instrument list, no credentials):
 A split or bonus changes a share's ISIN; Upstox answers only to the current one (by symbol, or by the
 issuer code when the symbol changed too), which carries the whole adjusted history.
 """
-import csv, gzip, json, sys, urllib.request
+import csv
+import gzip
+import json
+import sys
+import urllib.request
+
 req = urllib.request.Request("https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz", headers={"User-Agent": "research-client"})
 data = json.loads(gzip.decompress(urllib.request.urlopen(req, timeout=60).read()))
 eq = {r["isin"]: r.get("trading_symbol") for r in data if r.get("segment") == "NSE_EQ" and r.get("isin")}
@@ -23,14 +28,17 @@ merged, gone = {}, []
 for r in rows:
     cur = r["isin"] if r["isin"] in eq else (bysym.get(r["symbol"]) or issuer_match(r["isin"]))
     if cur is None:
-        gone.append(r); continue
+        gone.append(r)
+        continue
     m = merged.get(cur)
     if m is None:
         merged[cur] = {"isin": cur, "symbol": eq[cur], "first_month": r["first_month"], "last_month": r["last_month"],
                        "months_in": int(r["months_in"]), "peak_median_value_cr": float(r["peak_median_value_cr"]), "listed_isins": [r["isin"]]}
     else:
-        m["first_month"] = min(m["first_month"], r["first_month"]); m["last_month"] = max(m["last_month"], r["last_month"])
-        m["months_in"] += int(r["months_in"]); m["peak_median_value_cr"] = max(m["peak_median_value_cr"], float(r["peak_median_value_cr"]))
+        m["first_month"] = min(m["first_month"], r["first_month"])
+        m["last_month"] = max(m["last_month"], r["last_month"])
+        m["months_in"] += int(r["months_in"])
+        m["peak_median_value_cr"] = max(m["peak_median_value_cr"], float(r["peak_median_value_cr"]))
         m["listed_isins"].append(r["isin"])
 out = csv.writer(open(sys.argv[2], "w", newline=""), lineterminator="\n")
 out.writerow(["isin", "symbol", "first_month", "last_month", "months_in", "peak_median_value_cr", "listed_isins"])
