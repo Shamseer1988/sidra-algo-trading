@@ -1018,6 +1018,11 @@ async def a_live_signal(*, side="LONG", instrument="NSE_EQ|INE002A01018", quanti
         return signal.id
 
 
+# The first fill written for a signal is its entry (LIMIT); every later one is
+# an exit (MARKET). Migration 0035 allows one LIMIT row per signal, as live does.
+_ENTERED: set = set()
+
+
 async def a_fill(signal_id, leg, quantity, price):
     """One submission the broker answered: ``quantity`` 0 is an order that filled nothing."""
     async with SessionLocal() as session:
@@ -1029,7 +1034,7 @@ async def a_fill(signal_id, leg, quantity, price):
                 exchange="NSE",
                 trading_symbol="RELIANCE",
                 product="I",
-                price_type="LIMIT",
+                price_type="MARKET" if signal_id in _ENTERED else "LIMIT",
                 transaction_type=leg,
                 quantity=max(quantity, 1),
                 status="ACCEPTED",
@@ -1040,6 +1045,7 @@ async def a_fill(signal_id, leg, quantity, price):
             )
         )
         await session.commit()
+    _ENTERED.add(signal_id)
 
 
 async def test_a_live_trade_with_no_position_is_still_in_the_record():
@@ -1084,7 +1090,9 @@ async def test_a_live_only_trade_counts_in_its_days_comparison_with_the_broker()
 async def test_a_live_entry_that_never_filled_is_not_a_live_trade():
     _, _ = await a_trade(gross="185.68", charges="12.03")
     async with SessionLocal() as session:
-        signal_id = (await session.scalars(select(PaperSignal.id).where(PaperSignal.session_date == SESSION_DATE))).one()
+        signal_id = (
+            await session.scalars(select(PaperSignal.id).where(PaperSignal.session_date == SESSION_DATE))
+        ).one()
     await a_fill(signal_id, "BUY", 0, None)
 
     records, days, _ = await load()

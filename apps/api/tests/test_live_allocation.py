@@ -79,6 +79,7 @@ async def submission(
     status: str = "ACCEPTED",
     when: datetime | None = None,
     planned_risk: str | None = "86.08",
+    price_type: str = "LIMIT",
 ) -> None:
     async with SessionLocal() as session:
         session.add(
@@ -88,7 +89,7 @@ async def submission(
                 exchange="NSE_EQ",
                 trading_symbol=TOKEN,
                 product="I",
-                price_type="LIMIT",
+                price_type=price_type,
                 transaction_type="BUY",
                 quantity=10,
                 price=Decimal("100"),
@@ -130,8 +131,9 @@ async def test_one_trades_three_orders_allocate_its_risk_once() -> None:
     risk at all; this proves the dedupe holds even if one of them ever did.
     """
     only = await signal("86.08")
-    for _ in range(3):
-        await submission(signal_id=only.id, planned_risk="86.08")
+    # The entry, then the stop and the exit, which are never LIMIT orders.
+    for price_type in ("LIMIT", "SL-M", "MARKET"):
+        await submission(signal_id=only.id, planned_risk="86.08", price_type=price_type)
     assert await allocated() == (Decimal("86.08"), 1)
 
 
@@ -143,8 +145,8 @@ async def test_a_protective_stop_adds_nothing_to_the_day() -> None:
     """
     only = await signal("86.08")
     await submission(signal_id=only.id, planned_risk="86.08")
-    await submission(signal_id=only.id, planned_risk=None)
-    await submission(signal_id=only.id, planned_risk=None)
+    await submission(signal_id=only.id, planned_risk=None, price_type="SL-M")
+    await submission(signal_id=only.id, planned_risk=None, price_type="SL-M")
     assert await allocated() == (Decimal("86.08"), 1)
 
 
