@@ -40,9 +40,11 @@ function tone(value: number | null): string {
 export function PnlSummary({
   onMessage,
   source,
+  embedded = false,
 }: {
   onMessage: (message: string) => void;
   source: OrderSource;
+  embedded?: boolean;
 }) {
   const mode = source.source === "broker" ? ("LIVE" as const) : ("PAPER" as const);
   const broker = source.source === "broker" ? (source.broker ?? undefined) : undefined;
@@ -78,21 +80,23 @@ export function PnlSummary({
 
   return (
     <section>
-      <div className="page-toolbar">
+      <div className={embedded ? "flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4" : "page-toolbar"}>
         <div>
           <p className="eyebrow">Realised and unrealised</p>
-          <h2 className="page-title">P&amp;L</h2>
-          <p className="page-copy">
-            What the broker says about today, and what the period came to.{" "}
-            {source.source === "broker"
-              ? "The period below counts only trades that reached a broker."
-              : "The period below counts only simulated trades, which never reached one."}{" "}
-            Gross, charges and net are three figures, not one — a day that made ₹900 before costs and ₹340 after is a
-            ₹340 day.
-          </p>
+          <h2 className={embedded ? "text-xl font-semibold text-white" : "page-title"}>P&amp;L</h2>
+          {!embedded && (
+            <p className="page-copy">
+              What the broker says about today, and what the period came to.{" "}
+              {source.source === "broker"
+                ? "The period below counts only trades that reached a broker."
+                : "The period below counts only simulated trades, which never reached one."}{" "}
+              Gross, charges and net are three figures, not one — a day that made ₹900 before costs and ₹340 after is a
+              ₹340 day.
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {source.source === "broker" && (
+          {!embedded && source.source === "broker" && (
             <BrokerSelect broker={source.broker} choices={source.choices} setBroker={source.setBroker} />
           )}
           <select

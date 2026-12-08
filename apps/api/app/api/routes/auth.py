@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field
 from redis.asyncio import Redis
-from sqlalchemy import desc, select
+from sqlalchemy import desc, or_, select
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
 from app.db.models import AuditLog, LoginHistory, User, UserRole, UserSession
@@ -224,10 +224,26 @@ async def revoke_session(session_id: UUID, session: DbSession, user: CurrentUser
 
 @router.get("/audit-logs", response_model=list[AuditLogResponse])
 async def list_audit_logs(
-    session: DbSession, _: User = Depends(require_roles(UserRole.ADMIN)), limit: int = 100
+    session: DbSession,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    limit: int = 100,
+    search: str | None = None,
+    event_type: str | None = None,
 ) -> list[AuditLogResponse]:
     safe_limit = min(max(limit, 1), 250)
-    rows = (await session.scalars(select(AuditLog).order_by(desc(AuditLog.created_at)).limit(safe_limit))).all()
+    stmt = select(AuditLog)
+    if event_type and event_type.strip():
+        stmt = stmt.where(AuditLog.event_type.ilike(f"{event_type.strip()}%"))
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        stmt = stmt.where(
+            or_(
+                AuditLog.event_type.ilike(term),
+                AuditLog.message.ilike(term),
+                AuditLog.ip_address.ilike(term),
+            )
+        )
+    rows = (await session.scalars(stmt.order_by(desc(AuditLog.created_at)).limit(safe_limit))).all()
     return [
         AuditLogResponse(
             id=row.id,

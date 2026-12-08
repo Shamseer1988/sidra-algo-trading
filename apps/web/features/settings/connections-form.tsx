@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeftRight, CheckCircle2, KeyRound, LogIn, Save, ShieldCheck, XCircle } from "lucide-react";
+import { ArrowLeftRight, CheckCircle2, KeyRound, LogIn, RefreshCw, Save, ShieldCheck, TimerReset, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { api, type BrokerAccount, type ConnectionCheck, type ConnectionsView, type CredentialField } from "../../components/api";
@@ -330,6 +330,35 @@ function UpstoxCard({
     }
   }
 
+  async function triggerAutoLogin() {
+    setBusy(true);
+    try {
+      const result = await api.triggerAutoAuth(named);
+      if (result.error) {
+        onMessage(`Auto-login failed: ${result.error}`);
+      } else {
+        onMessage(`Upstox auto-login succeeded${result.expires_at ? ` (valid until ${formatIstTimestamp(result.expires_at)})` : ""}.`);
+        onSaved(await api.connections());
+      }
+    } catch (error) {
+      onMessage(error instanceof Error ? error.message : "Upstox auto-login failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function refreshInstruments() {
+    setBusy(true);
+    try {
+      const res = await api.refreshUpstoxInstruments();
+      onMessage(`Scrip master refreshed: ${res.instrument_count.toLocaleString("en-IN")} instruments loaded.`);
+    } catch (error) {
+      onMessage(error instanceof Error ? error.message : "Scrip master refresh failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div data-testid="connection-upstox">
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-4" role="tablist" aria-label="Upstox accounts">
@@ -436,6 +465,24 @@ function UpstoxCard({
             >
               <LogIn className="h-4 w-4" />
               Log in to Upstox
+            </button>
+            <button
+              className="secondary-button"
+              disabled={busy || !upstox.auto_login_ready || !inUse}
+              title="Run unattended TOTP + PIN renewal right now"
+              onClick={() => void triggerAutoLogin()}
+            >
+              <TimerReset className="h-4 w-4" />
+              Run auto-login
+            </button>
+            <button
+              className="secondary-button"
+              disabled={busy}
+              title="Reload Upstox NSE equity & index scrip master into database"
+              onClick={() => void refreshInstruments()}
+            >
+              <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />
+              Refresh scrip master
             </button>
             <button className="primary-button" disabled={busy || disabled || !dirty} onClick={() => void save()}>
               <Save className="h-4 w-4" />
