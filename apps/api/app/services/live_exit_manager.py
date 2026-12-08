@@ -494,9 +494,30 @@ async def _market_exit(
     return outcome.status, outcome.detail
 
 
+CLOSE_ALL_KEY = "live:close_all:running"
+
+
+async def _close_all_running(settings: Settings) -> bool:
+    """Unreadable Redis answers False: the sweep is the safety net and runs."""
+    from redis.asyncio import Redis
+
+    try:
+        redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+        try:
+            return bool(await redis.exists(CLOSE_ALL_KEY))
+        finally:
+            await redis.aclose()
+    except Exception:  # noqa: BLE001
+        return False
+
+
 async def sweep_live_exits(settings: Settings, calendar: TradingCalendar) -> ExitSweepOutcome:
     """Close what should be closed. Never raises."""
     try:
+        if await _close_all_running(settings):
+            # Close all is cancelling stops and flattening right now; a sweep
+            # that repaired a "missing" stop in between would reverse a position.
+            return ExitSweepOutcome(False, "close_all", "Close all is running; this sweep stood aside.")
         return await _sweep(settings, calendar)
     except Exception as exc:  # noqa: BLE001 - a scheduled job must survive one bad run
         logger.exception("live_exit_manager.sweep_failed")
