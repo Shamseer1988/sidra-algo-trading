@@ -1,9 +1,24 @@
 "use client";
 
 import { ChevronDown, ChevronRight, Scale, ShieldAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { api, type GovernanceLedger, type GovernanceStrategyRow, type StrategyGovernance } from "../../components/api";
+
+type DeskFilter = "all" | "portfolio" | "intraday" | "swing";
+
+const PORTFOLIO_PRIORITY: Record<string, number> = {
+  V3_SHARPE_MOM20: 0,
+  V2_MOMLV20: 1,
+  V4_COMPACT_MOMLV12: 2,
+  V1_MOM20: 3,
+};
+
+const DESK_PRIORITY: Record<string, number> = {
+  portfolio: 0,
+  intraday: 1,
+  swing: 2,
+};
 
 function governanceTone(status: GovernanceStrategyRow["governance_status"]): string {
   switch (status) {
@@ -28,15 +43,15 @@ function fmtInr(value: number, signed = false): string {
 
 function LedgerCell({ ledger, target, desk }: { ledger: GovernanceLedger; target?: number; desk?: string }) {
   if (ledger.trades === 0 && ledger.voided_trades === 0) {
-    return <span className="text-xs text-slate-500">0 trades</span>;
+    return <span className="badge-pill text-xs text-slate-500">0 trades</span>;
   }
   const unit = desk === "portfolio" ? "mo" : "tr";
   return (
-    <div className="space-y-0.5 text-xs">
+    <div className="min-w-[10rem] max-w-[14rem] whitespace-normal break-words space-y-1 text-xs leading-5">
       <div className="font-mono text-slate-200">
         {ledger.closed_trades}
         {target ? `/${target} ${unit}` : ` ${unit}`}
-        {ledger.open_trades > 0 && <span className="text-slate-400"> ({ledger.open_trades} open)</span>}
+        {ledger.open_trades > 0 && <span className="badge-pill ml-1 text-slate-400">({ledger.open_trades} open)</span>}
       </div>
       {ledger.closed_trades > 0 && (
         <>
@@ -44,14 +59,14 @@ function LedgerCell({ ledger, target, desk }: { ledger: GovernanceLedger; target
             Net {fmtInr(ledger.net_pnl, true)}
             {ledger.average_r !== null && ` (${ledger.average_r >= 0 ? "+" : ""}${ledger.average_r.toFixed(2)}R)`}
           </div>
-          <div className="font-mono text-[11px] text-slate-400">
+          <div className="font-mono text-[11px] leading-4 text-slate-400">
             Gross {fmtInr(ledger.gross_pnl, true)} · Fees {fmtInr(ledger.charges)}
             {ledger.win_rate_percent !== null && ` · ${ledger.win_rate_percent.toFixed(1)}% W`}
           </div>
         </>
       )}
       {ledger.voided_trades > 0 && (
-        <div className="text-[11px] text-amber-300/90">
+        <div className="text-[11px] leading-4 text-amber-300">
           {ledger.voided_trades} voided split artifact excluded
         </div>
       )}
@@ -62,10 +77,28 @@ function LedgerCell({ ledger, target, desk }: { ledger: GovernanceLedger; target
 export function GovernanceMatrix({ refreshKey }: { refreshKey?: unknown }) {
   const [data, setData] = useState<StrategyGovernance | null>(null);
   const [showScaling, setShowScaling] = useState(false);
+  const [deskFilter, setDeskFilter] = useState<DeskFilter>("all");
 
   useEffect(() => {
     void api.strategyGovernance().then(setData).catch(() => setData(null));
   }, [refreshKey]);
+
+  const rows = useMemo(() => {
+    if (!data) return [];
+    const filtered = deskFilter === "all" ? data.strategies : data.strategies.filter((r) => r.desk === deskFilter);
+    return [...filtered].sort((a, b) => {
+      const activeA = a.runtime_mode === "OFF" ? 1 : 0;
+      const activeB = b.runtime_mode === "OFF" ? 1 : 0;
+      if (activeA !== activeB) return activeA - activeB;
+      const da = DESK_PRIORITY[a.desk] ?? 9;
+      const db = DESK_PRIORITY[b.desk] ?? 9;
+      if (da !== db) return da - db;
+      if (a.desk === "portfolio" && b.desk === "portfolio") {
+        return (PORTFOLIO_PRIORITY[a.id] ?? 99) - (PORTFOLIO_PRIORITY[b.id] ?? 99);
+      }
+      return a.name.localeCompare(b.name);
+    });
+  }, [data, deskFilter]);
 
   if (!data) return null;
 
@@ -73,7 +106,7 @@ export function GovernanceMatrix({ refreshKey }: { refreshKey?: unknown }) {
     <section className="mt-6 space-y-4" data-testid="strategy-governance-matrix">
       {/* Honesty & Live-Lock Banner */}
       <article className="panel overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-5 py-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800 px-5 py-4">
           <div className="flex items-start gap-3">
             <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
             <div>
@@ -95,6 +128,31 @@ export function GovernanceMatrix({ refreshKey }: { refreshKey?: unknown }) {
           </div>
         </div>
 
+        {/* Desk Filter Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-5 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter governance by desk">
+            {(["all", "portfolio", "intraday", "swing"] as DeskFilter[]).map((key) => {
+              const count = key === "all" ? data.strategies.length : data.strategies.filter((s) => s.desk === key).length;
+              const active = deskFilter === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setDeskFilter(key)}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium capitalize transition ${
+                    active
+                      ? "border-emerald-500/60 bg-emerald-950/20 text-emerald-300"
+                      : "border-slate-700 text-slate-400 hover:border-slate-500 hover:text-white"
+                  }`}
+                >
+                  {key} ({count})
+                </button>
+              );
+            })}
+          </div>
+          <span className="text-slate-500">Active paper strategies are listed first</span>
+        </div>
+
         <div className="table-scroll">
           <table className="terminal-table w-full text-left text-xs">
             <thead>
@@ -107,50 +165,58 @@ export function GovernanceMatrix({ refreshKey }: { refreshKey?: unknown }) {
               </tr>
             </thead>
             <tbody>
-              {data.strategies.map((row) => (
+              {rows.map((row) => (
                 <tr key={`${row.desk}-${row.id}`}>
-                  <td className="py-3.5 pl-5 pr-4 align-top">
-                    <strong className="block text-slate-100">{row.name}</strong>
-                    <span className="block font-mono text-[11px] text-slate-500">
-                      {row.desk.toUpperCase()} · {row.family} · {row.runtime_mode}
-                    </span>
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      <span className={`status-pill ${governanceTone(row.governance_status)}`}>
-                        {row.governance_status}
-                      </span>
-                      <span className="status-pill status-muted">{row.live_status}</span>
-                      {row.validation_required && row.governance_status !== "VALIDATION REQUIRED" && (
-                        <span className="status-pill status-watch">VALIDATION REQUIRED</span>
-                      )}
+                  <td className="!whitespace-normal py-4 pl-5 pr-4 align-top">
+                    <div className="min-w-[14rem] max-w-[18rem] whitespace-normal break-words space-y-1">
+                      <strong className="block text-sm text-slate-100">{row.name}</strong>
+                      <div className="font-mono text-[11px] text-slate-500">
+                        {row.desk.toUpperCase()} · {row.family} · {row.runtime_mode}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        <span className={`status-pill ${governanceTone(row.governance_status)}`}>
+                          {row.governance_status}
+                        </span>
+                        <span className="status-pill status-muted">{row.live_status}</span>
+                        {row.validation_required && row.governance_status !== "VALIDATION REQUIRED" && (
+                          <span className="status-pill status-watch">VALIDATION REQUIRED</span>
+                        )}
+                      </div>
                     </div>
                   </td>
-                  <td className="max-w-[260px] py-3.5 px-4 align-top">
-                    {row.study_verdict && (
-                      <span
-                        className={`mb-1 inline-block rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                          row.study_verdict === "PASS" || row.study_verdict === "CONSISTENT"
-                            ? "bg-emerald-500/15 text-emerald-300"
-                            : row.study_verdict === "FAIL"
-                            ? "bg-rose-500/15 text-rose-300"
-                            : "bg-amber-500/15 text-amber-300"
-                        }`}
-                      >
-                        {row.study_verdict}
-                      </span>
-                    )}
-                    <p className="leading-5 text-slate-300">{row.selection_summary}</p>
+                  <td className="!whitespace-normal py-4 px-4 align-top">
+                    <div className="min-w-[15rem] max-w-[20rem] whitespace-normal break-words space-y-1.5">
+                      {row.study_verdict && (
+                        <div>
+                          <span
+                            className={`status-pill ${
+                              row.study_verdict === "PASS" || row.study_verdict === "CONSISTENT"
+                                ? "status-good"
+                                : row.study_verdict === "FAIL"
+                                ? "status-bad"
+                                : "status-watch"
+                            }`}
+                          >
+                            {row.study_verdict}
+                          </span>
+                        </div>
+                      )}
+                      <p className="text-xs leading-5 text-slate-300">{row.selection_summary}</p>
+                    </div>
                   </td>
-                  <td className="max-w-[240px] py-3.5 px-4 align-top">
-                    <span className="mb-1 inline-block font-mono text-[10px] uppercase tracking-wider text-slate-500">
-                      holdout: {row.holdout_status}
-                    </span>
-                    <p className="leading-5 text-slate-300">{row.holdout_summary}</p>
-                    <p className="mt-1 text-[11px] text-slate-500">{row.rationale}</p>
+                  <td className="!whitespace-normal py-4 px-4 align-top">
+                    <div className="min-w-[15rem] max-w-[21rem] whitespace-normal break-words space-y-1.5">
+                      <div>
+                        <span className="status-pill status-muted">Holdout: {row.holdout_status}</span>
+                      </div>
+                      <p className="text-xs leading-5 text-slate-300">{row.holdout_summary}</p>
+                      <p className="text-[11px] leading-4 text-slate-500">{row.rationale}</p>
+                    </div>
                   </td>
-                  <td className="py-3.5 px-4 align-top">
+                  <td className="!whitespace-normal py-4 px-4 align-top">
                     <LedgerCell ledger={row.forward_paper} target={row.forward_target_trades} desk={row.desk} />
                   </td>
-                  <td className="py-3.5 pl-4 pr-5 align-top">
+                  <td className="!whitespace-normal py-4 pl-4 pr-5 align-top">
                     <LedgerCell ledger={row.actual_live} />
                   </td>
                 </tr>
@@ -178,8 +244,8 @@ export function GovernanceMatrix({ refreshKey }: { refreshKey?: unknown }) {
           )}
         </button>
         {showScaling && (
-          <div className="border-t border-slate-800 p-5 space-y-4">
-            <p className="text-xs text-slate-400">
+          <div className="space-y-4 border-t border-slate-800 p-5">
+            <p className="text-xs leading-5 text-slate-400">
               Intraday rate card: {data.capital_scaling.intraday_rate_card.brokerage_percent}% capped at ₹
               {data.capital_scaling.intraday_rate_card.brokerage_cap_inr}/order +{" "}
               {data.capital_scaling.intraday_rate_card.slippage_bps_per_side} bps slippage per side. Below ₹66,667

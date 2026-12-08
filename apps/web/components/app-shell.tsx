@@ -200,7 +200,7 @@ export function AppShell() {
       content = <Dashboard services={services} scanner={scanner} safety={safety} signals={signals} canOperate={Boolean(canOperate)} onStart={() => void scannerAction("start")} onStop={() => void scannerAction("stop")} onRefresh={() => { setGlanceRevision((value) => value + 1); refreshAll(); }} onOpenOrders={() => { orderSource.setSource("paper"); selectWorkspace("orders"); setTab("positions"); }} onOpenHistory={() => selectWorkspace("history")} onOpenReports={() => { selectWorkspace("reports"); setTab("strategies"); }} revision={glanceRevision} controls={controls} intraday={desks.intraday} />;
       break;
     case "strategies":
-      content = showing === "subscriptions" ? <SubscriptionsPanel isAdmin={Boolean(isAdmin)} onMessage={setMessage} /> : showing === "builder" ? <StrategyBuilder isAdmin={Boolean(isAdmin)} onMessage={setMessage} onOpenControlCenter={() => setTab("control")} /> : <StrategiesPanel isAdmin={Boolean(isAdmin)} onMessage={setMessage} onOpenBuilder={() => setTab("builder")} />;
+      content = showing === "subscriptions" ? <SubscriptionsPanel isAdmin={Boolean(isAdmin)} onMessage={setMessage} /> : showing === "builder" ? <StrategyBuilder isAdmin={Boolean(isAdmin)} onMessage={setMessage} onOpenControlCenter={() => setTab("control")} onOpenPortfolio={() => selectWorkspace("portfolio")} /> : <StrategiesPanel isAdmin={Boolean(isAdmin)} onMessage={setMessage} onOpenBuilder={() => setTab("builder")} onOpenPortfolio={() => selectWorkspace("portfolio")} />;
       break;
     case "scanner":
       content =

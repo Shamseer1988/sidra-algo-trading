@@ -9,15 +9,7 @@ import { GovernanceMatrix } from "./governance-matrix";
 import { StrategyDetailView } from "./strategy-detail";
 
 
-/** One strategy's acceptance over the sessions behind it.
- *
- * The count the percentage is taken over is shown beside it, because an
- * accepted signal is rare on purpose -- a handful a day against thousands of
- * evaluations -- so the rate is a fraction of a percent even when everything
- * is working. Read alone, "0%" looks like a fault; read as "0 of 11,482
- * accepted across 5 sessions" it is the scanner refusing setups, which is
- * its job.
- */
+/** One strategy's acceptance over the sessions behind it. */
 function StrategyMetricCard({ metric }: { metric: StrategyMetric }) {
   const covered = metric.sessions === 1
     ? metric.last_session ?? "one session"
@@ -41,15 +33,18 @@ export function StrategiesPanel({
   isAdmin,
   onMessage,
   onOpenBuilder,
+  onOpenPortfolio,
 }: {
   isAdmin: boolean;
   onMessage: (message: string) => void;
   onOpenBuilder?: () => void;
+  onOpenPortfolio?: () => void;
 }) {
   const [items, setItems] = useState<PaperStrategy[]>([]);
   const [metrics, setMetrics] = useState<StrategyMetric[]>([]);
   const [loading, setLoading] = useState(true);
   const [opened, setOpened] = useState<string | null>(null);
+  const [govRevision, setGovRevision] = useState(0);
 
   useEffect(() => {
     void api.strategies()
@@ -68,16 +63,35 @@ export function StrategiesPanel({
     <section>
       <div className="page-toolbar">
         <div>
-          <p className="eyebrow">Intraday and swing</p>
+          <p className="eyebrow">Portfolio, intraday and swing</p>
           <h2 className="page-title">Strategies</h2>
-          <p className="page-copy">Every strategy in one table. Set what each one does (off, on paper, or live with real money), and use Edit to change its rules in a popup. Each change is confirmed first and recorded in the history; saving rules never changes a strategy&apos;s mode.</p>
+          <p className="page-copy">
+            Every strategy across your monthly portfolio, intraday, and swing desks in one place. Switch strategies between Off and Paper (with confirmation and audit history), review research evidence below, and edit intraday rules in a popup.
+          </p>
         </div>
         {isAdmin && onOpenBuilder && <div className="flex gap-2"><button className="primary-button" onClick={onOpenBuilder}><Plus className="h-4 w-4" />New strategy</button></div>}
       </div>
 
-      {loading ? <StrategySkeleton /> : <div className="mt-5"><StrategyControlCenter strategies={items} isAdmin={isAdmin} onIntradayChanged={setItems} onMessage={onMessage} onDetails={setOpened} /></div>}
+      {loading ? (
+        <StrategySkeleton />
+      ) : (
+        <div className="mt-5">
+          <StrategyControlCenter
+            strategies={items}
+            isAdmin={isAdmin}
+            onIntradayChanged={(next) => {
+              setItems(next);
+              setGovRevision((r) => r + 1);
+            }}
+            onModeChanged={() => setGovRevision((r) => r + 1)}
+            onMessage={onMessage}
+            onDetails={setOpened}
+            onOpenPortfolio={onOpenPortfolio}
+          />
+        </div>
+      )}
 
-      <GovernanceMatrix refreshKey={items} />
+      <GovernanceMatrix refreshKey={govRevision} />
 
       {metrics.length > 0 && <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{metrics.map((metric) => <StrategyMetricCard key={`${metric.strategy_id}-${metric.strategy_version}`} metric={metric} />)}</div>}
 
