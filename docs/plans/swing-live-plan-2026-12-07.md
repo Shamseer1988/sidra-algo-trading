@@ -189,3 +189,88 @@ should.
   run reports any holding that went unprotected.
 - **One Upstox account for two desks.** Reconciliation and the
   no-shared-shares rule are what keep the books apart.
+
+## As built (7 Dec 2026)
+
+### P1, deployed 7 Dec 2026 2:20 AM (a4e1bd5, PR #77)
+
+Amendment B1 was narrowed to one setting, `swing_upstox_account` (SAME / 1 / 2).
+SAME is the default and is today's behaviour. The intraday desk always uses the
+active account, which also carries market data.
+
+- Naming the intraday desk's own account for swing is refused.
+- Changing the swing account is a routing change, under the broker-change
+  window.
+- Reconciliation reads both accounts and fails closed if either cannot be read.
+  This is stricter than "stops only that desk", which would have needed a
+  risk-gate change.
+
+### P1b to P5, built on `claude/swing-live-p1b`, not deployed
+
+The code is in `app/services/swing_live.py` and is off by default (`enabled: false`).
+
+**Where things live**
+- Settings, book and plan are stored in `application_settings` under
+  `swing_live`, `swing_live_book` and `swing_live_plan`. No migration.
+- API: `/swing/live` (state), `/swing/live/settings`,
+  `/swing/live/plan/{id}/approve` and `/swing/live/plan/{id}/reject`.
+- Screen: Swing › Live desk.
+
+**Strategies.** A swing strategy can now be set to Live (Strategies screen).
+Live also keeps running on paper, as the comparison. The live desk plans only
+Live strategies, and only while it is switched on.
+
+**Evening (swing worker, after the paper desk's evening)**
+- Holdings take the day's candle, then the trail, time and results exits are
+  marked for the open.
+- The next session's plan is built from the live book and the live limits,
+  then announced on Telegram.
+- A plan is made only when all of these hold:
+  - the desk is on;
+  - the book is not halted;
+  - the drawdown is below the stop;
+  - NIFTY is above its average;
+  - the next session is still to come.
+
+**Minute job (API scheduler, every 2 minutes, 9:01 AM to 3:59 PM)**
+- **9:05 AM:** overnight holdings are reconciled against broker holdings. A
+  shortfall halts the desk. A halted desk places no entries, and its stops are
+  sized to what the broker actually holds.
+- **9:15 AM:** exits due at the open go out as a LIMIT sell, the exit band below
+  the last price, repriced every 10 minutes. Any working stop is cancelled first.
+- **Protective stops:** an SL sell for the full remaining quantity, with its
+  limit the stop band below the trigger.
+  - If the price is already below the stop, the shares are sold instead.
+  - If a stop is refused 3 times, the shares are sold.
+- **2R:** cancel the stop, confirm the cancel on the next run, sell half with a
+  LIMIT, then a stop at entry for the rest. If the half is not filled in 10
+  minutes, it is cancelled and the stop goes back on.
+- **Entries:** an approved line goes out as an SL BUY at the trigger. If the
+  price is already above the trigger but within the gap rule, it goes out as a
+  LIMIT BUY. Above the gap rule, it is skipped.
+- **9:25 AM:** a plan not approved expires.
+- **3:00 PM:** unfilled entries are cancelled.
+
+**Risk gate**
+- A SWING-desk order is admitted as a line of the approved portfolio plan or of
+  the approved swing plan, and only while that line is SENDING.
+- Intraday entries are refused in any share the live swing desk holds or has on
+  its plan (`desk_overlap`).
+
+**Stops and exits do not pass through the entry gates**, by the same rule as
+`live_protection`. They use the same write-ahead record.
+
+**Reporting.** `check_settings` has a new section 7 and `daily_review` has a new
+section E. Section E flags any holding with no stop at the broker that day.
+
+**Price source.** Upstox `/v2/market-quote/ltp` (read-only), added for the gap
+rule and the 2R target.
+
+### P6: not done; needs Shamseer's go
+
+1. Deploy outside hours.
+2. Switch the desk on with one Live strategy and the smallest capital.
+3. Approve a 1-share plan.
+4. Watch the stop placed at 9:15 AM and the next morning's reconcile.
+
+The evidence bar in "Before live mode is switched on" still stands.

@@ -34,6 +34,7 @@ from app.api.routes import (
     shadow,
     strategy_builder,
     swing,
+    swing_live,
     swing_settings,
     swing_tools,
     system,
@@ -182,6 +183,7 @@ app.include_router(broker_books.router, prefix="/api/v1")
 app.include_router(live.router, prefix="/api/v1")
 app.include_router(live_shadow.router, prefix="/api/v1")
 app.include_router(universe.router, prefix="/api/v1")
+app.include_router(swing_live.router, prefix="/api/v1")
 app.include_router(swing.router, prefix="/api/v1")
 app.include_router(portfolio.router, prefix="/api/v1")
 app.include_router(charges.router, prefix="/api/v1")

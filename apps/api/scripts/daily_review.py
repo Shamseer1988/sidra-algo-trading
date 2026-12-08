@@ -405,6 +405,35 @@ async def the_config(session, day: date) -> int:
     return len(moved)
 
 
+async def the_swing_desk(session, day: date) -> int:  # noqa: ANN001
+    """E. The live swing desk: what it holds, what it did today, and whether every holding had a stop."""
+    from app.services import swing_live
+
+    live_book = await swing_live.book(session)
+    if not live_book:
+        return 0
+    heading("E. THE LIVE SWING DESK — holdings, today's orders, protection")
+    alarms = 0
+    held = swing_live.open_positions(live_book)
+    print(f"  {len(held)} holding(s); closed P&L {money(Decimal(live_book['realised']))} after charges.")
+    if live_book.get("halted"):
+        alarms += 1
+        print(f"  !! Desk stopped: {live_book['halted']}")
+    for p in held:
+        stop_today = p.get("protected_on") == day.isoformat()
+        flag = "  " if stop_today or p["entry_date"] > day.isoformat() else "!!"
+        if flag == "!!":
+            alarms += 1
+        orders = [o["kind"].lower() for o in p.get("orders", []) if o["day"] == day.isoformat()]
+        print(
+            f"  {flag} {p['symbol']:<12} {p['remaining']:>5} @ {p['entry_price']} stop {p['stop']}"
+            f"  stop at broker today: {'yes' if stop_today else 'NO'}  orders: {', '.join(orders) or 'none'}"
+        )
+    for p in [c for c in live_book.get("closed", []) if c.get("exit_date") == day.isoformat()]:
+        print(f"     closed {p['symbol']}: {p['exit_reason']}, net {money(Decimal(p['net_pnl']))}")
+    return alarms
+
+
 async def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--date", type=parse_day, help="Session date (YYYY-MM-DD). Default: today in IST.")
@@ -426,6 +455,7 @@ async def main() -> int:
         the_day(records, square_off)
         await the_record(session, day)
         changes = await the_config(session, day)
+        alarms += await the_swing_desk(session, day)
 
     heading("WHAT THIS NEEDS")
     if alarms:

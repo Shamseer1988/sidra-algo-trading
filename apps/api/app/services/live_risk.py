@@ -525,6 +525,24 @@ async def live_risk_allocated_today(
     return sum(per_trade.values(), start=Decimal("0")), len(per_trade)
 
 
+async def swing_desk_tokens(session: AsyncSession) -> set[str]:
+    """Shares the live swing desk holds, or has on its current plan. Empty when it was never used.
+
+    Read on every intraday entry, so it must not raise: an unreadable book
+    refuses nothing here (the swing desk's own reconcile stops that desk).
+    """
+    from app.services import swing_live
+
+    try:
+        tokens = swing_live.held_tokens(await swing_live.book(session))
+        plan = await swing_live.current_plan(session)
+    except Exception:  # noqa: BLE001
+        return set()
+    if plan and plan.get("status") in (swing_live.PROPOSED, swing_live.APPROVED):
+        tokens |= {line["token"] for line in plan.get("lines", [])}
+    return tokens
+
+
 async def other_desk_tokens(session: AsyncSession, session_date: date, desk: str = INTRADAY_DESK) -> set[str]:
     """Instruments entered today by another desk and not by this one.
 
@@ -870,12 +888,24 @@ async def authorize_live_order(
     if desk == SWING_DESK:
         # The swing desk's only live orders are the portfolio desk's, and only
         # a line of today's approved plan, at the moment it is being sent.
+        # From 7 Dec 2026 the live swing desk's entries too: a line of today's
+        # approved swing plan, at the moment it is being sent (``swing_live``).
+        from app.services import swing_live
         from app.services.portfolio_live import plan_line_check
 
         try:
             admitted, why = await plan_line_check(session, order)
         except Exception as exc:  # noqa: BLE001 - this engine refuses, it does not raise
             admitted, why = False, f"The portfolio plan could not be read: {exc}"
+        if not admitted:
+            try:
+                swing_admitted, swing_why = await swing_live.plan_line_check(session, order)
+            except Exception as exc:  # noqa: BLE001
+                swing_admitted, swing_why = False, f"The swing plan could not be read: {exc}"
+            if swing_admitted:
+                admitted, why = True, swing_why
+            else:
+                why = f"{why} {swing_why}"
         checks.append(LiveRiskCheck("portfolio_plan", admitted, why))
 
     readiness = await inspect_live_readiness(session, settings)
@@ -950,6 +980,17 @@ async def authorize_live_order(
                         "desk_overlap",
                         False,
                         "The portfolio desk traded this share today; no intraday entry in it until tomorrow.",
+                    )
+                )
+            # Nor in a share the live swing desk holds or plans to buy today: on
+            # the same Upstox account the broker nets them, and an intraday
+            # square-off could sell the swing desk's delivery shares.
+            if order.instrument_token in await swing_desk_tokens(session):
+                checks.append(
+                    LiveRiskCheck(
+                        "desk_overlap",
+                        False,
+                        "The live swing desk holds or plans this share; no intraday trade in it.",
                     )
                 )
 

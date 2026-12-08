@@ -220,8 +220,8 @@ class SwingStrategyView(BaseModel):
     id: str
     name: str
     mode: str
-    live_available: bool = False
-    live_blocked_reason: str = "Swing live trading is not available yet: the swing desk has no live risk limits."
+    live_available: bool = True
+    live_blocked_reason: str = ""
     evidence: str
 
 
@@ -246,13 +246,12 @@ async def set_swing_strategy_mode(
     session: DbSession,
     user: User = Depends(require_roles(UserRole.ADMIN)),
 ) -> list[SwingStrategyView]:
-    """Switch one swing strategy Off or to Paper. Live is refused, with the reason."""
+    """Switch one swing strategy Off, to Paper, or Live.
+
+    Live also runs on paper, and reaches a broker only through the live swing
+    desk: switched on in Settings > Swing trading > Live, and each plan approved.
+    """
     mode = (request.mode or "").strip().upper()
-    if mode == "LIVE":
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "Swing live trading is not available yet: the swing desk has no live risk limits.",
-        )
     if mode not in SWING_MODES:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Mode must be one of {', '.join(SWING_MODES)}.")
     before = await swing_modes(session)

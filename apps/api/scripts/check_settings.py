@@ -646,6 +646,55 @@ async def main() -> int:
         for text in cap_lines(usage):
             print(f"    {text}" if text else "")
 
+    # The live swing desk (Settings > Swing trading > Live, from 7 Dec 2026).
+    # Read-only: its settings, holdings and plan, and whether its capital and
+    # the intraday desk's together ask for more than the intraday capital alone.
+    async with SessionLocal() as session:
+        from app.services import swing_live
+        from app.services.swing_paper import swing_modes
+
+        heading("7. Live swing desk")
+        cfg = await swing_live.live_settings(session)
+        live_book = await swing_live.book(session)
+        live_plan = await swing_live.current_plan(session)
+        live_names = [name for name, mode in (await swing_modes(session)).items() if mode == "LIVE"]
+        print(f"  live swing desk            : {'ON' if cfg.enabled else 'OFF'} (approval: manual, always)")
+        print(f"  live strategies            : {', '.join(live_names) or 'none'}")
+        print(
+            f"  capital / risk a trade     : Rs {cfg.capital:,.0f} / {cfg.risk_per_trade_percent}%"
+            f" (Rs {cfg.capital * cfg.risk_per_trade_percent / 100:,.0f})"
+        )
+        print(
+            f"  positions / sector / heat  : {cfg.max_open_positions} / {cfg.max_per_sector} / {cfg.heat_cap_percent}%"
+        )
+        print(f"  drawdown alert / stop      : {cfg.alert_drawdown_percent}% / {cfg.halt_drawdown_percent}% below peak")
+        print(
+            f"  bands entry / stop / exit  : {cfg.entry_band_percent}% / {cfg.stop_band_percent}%"
+            f" / {cfg.exit_band_percent}%"
+        )
+        if cfg.enabled and not live_names:
+            warnings += 1
+            line(WARN, "The live desk is on but no swing strategy is set to Live, so it plans nothing.")
+        if cfg.enabled:
+            line(
+                "      ",
+                f"Intraday capital Rs {capital:,.0f} + swing live Rs {cfg.capital:,.0f}"
+                f" = Rs {capital + Decimal(str(cfg.capital)):,.0f}: check the Upstox funds cover both.",
+            )
+        if live_book:
+            held = swing_live.open_positions(live_book)
+            print(f"  holdings                   : {len(held)}; closed P&L Rs {Decimal(live_book['realised']):,.0f}")
+            for p in held:
+                print(f"    {p['symbol']:<12} {p['remaining']:>5} @ {p['entry_price']} stop {p['stop']}")
+            if live_book.get("halted"):
+                problems += 1
+                line(BAD, f"Desk stopped: {live_book['halted']}")
+        if live_plan:
+            print(
+                f"  plan                       : {live_plan['status']} for {live_plan['for_session']},"
+                f" {len(live_plan['lines'])} line(s)"
+            )
+
     heading("SUMMARY")
     if problems:
         print(f"  {problems} setting(s) contradict each other or are missing.")

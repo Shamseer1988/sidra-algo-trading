@@ -2888,6 +2888,43 @@ test.describe("Swing desk (paper)", () => {
     await expect(history).toContainText("Not bought: Opened too far above the buy level");
     await shot(page, "swing-history");
   });
+
+  test("the live desk shows its real-money plan and approves only that plan", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: true, swing: true });
+    await mockSwing(page);
+    const settings = {
+      enabled: true, capital: 50000, risk_per_trade_percent: 0.5, max_open_positions: 3, max_per_sector: 1,
+      heat_cap_percent: 2, max_position_percent: 35, alert_drawdown_percent: 10, halt_drawdown_percent: 15,
+      entry_band_percent: 1, stop_band_percent: 3, exit_band_percent: 2,
+    };
+    const plan = {
+      id: "plan-live-1", created_on: "2027-01-04", for_session: "2027-01-05", status: "PROPOSED", warnings: [], refused: [],
+      lines: [{ n: 1, token: "NSE_EQ|BEL", symbol: "BEL", sector: "Defence", strategy: "swing-trend-pullback-v1", trigger: "412.4",
+        initial_stop: "398", target: "441.2", quantity: 17, risk: "244.8", status: "PENDING", filled: 0, average_price: null, detail: "" }],
+    };
+    const view = {
+      settings, defaults: settings, live_strategies: ["swing-trend-pullback-v1"], today: "2027-01-05", plan,
+      book: { started_on: "2027-01-01", capital: "50000", realised: "0", peak_equity: "50000", positions: [], closed: [],
+        halted: null, reconciled_on: null, warnings: [] },
+    };
+    const approved: string[] = [];
+    await page.route("**/api/v1/swing/live", async (route: Route) => route.fulfill({ json: view }));
+    await page.route("**/api/v1/swing/live/plan/*/approve", async (route: Route) => {
+      approved.push(route.request().url());
+      await route.fulfill({ json: { ...view, plan: { ...plan, status: "APPROVED" } } });
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Swing desk", exact: true }).click();
+    await page.getByRole("tab", { name: "Live desk", exact: true }).click();
+    await expect(page.getByTestId("swing-live-status")).toContainText("Live: real money on Upstox.");
+    await expect(page.getByTestId("swing-live-line-1")).toContainText("BEL");
+    await shot(page, "swing-live-desk");
+    await page.getByTestId("swing-live-approve").click();
+    expect(approved).toHaveLength(1);
+    expect(approved[0]).toContain("/swing/live/plan/plan-live-1/approve");
+    await expect(page.getByTestId("swing-live-plan")).toContainText("APPROVED");
+  });
 });
 
 // --- Strategy control center (U1) ---------------------------------------------------
@@ -2963,7 +3000,7 @@ test.describe("Strategy control center", () => {
     await expect(row.getByRole("button", { name: "Live", exact: true })).toHaveAttribute("aria-pressed", "true");
   });
 
-  test("swing live is not offered, and paper or off is one confirmed change", async ({ page }) => {
+  test("a swing strategy whose live is blocked shows Live disabled; paper or off is one confirmed change", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     const calls = await mockModes(page);
     await page.goto("/");
