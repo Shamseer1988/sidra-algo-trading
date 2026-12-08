@@ -4,6 +4,7 @@ import {
   Activity,
   BatteryCharging,
   BellRing,
+  CalendarClock,
   CalendarDays,
   Cpu,
   Database,
@@ -20,13 +21,16 @@ import { useCallback, useEffect, useState } from "react";
 
 import {
   api,
+  type ExecutionParityReport,
   type OmsReconciliation,
   type Overview,
   type ResearchWorkerStatus,
   type ScannerStatus,
+  type SchedulerStatus,
   type SystemInfrastructure,
 } from "../../components/api";
-import { statusTone, titleCase } from "../../lib/formatting";
+import { formatIstTimestamp, statusTone, titleCase } from "../../lib/formatting";
+import { DiagnosticsPanel } from "../reports/diagnostics-panel";
 
 const serviceIcons = {
   api: Wifi,
@@ -64,16 +68,28 @@ function formatDuration(seconds: number | null | undefined): string {
   return `${mins}m ${secs}s`;
 }
 
-export function SystemHealthPanel({ overview, scanner }: { overview: Overview; scanner: ScannerStatus }) {
+export function SystemHealthPanel({
+  overview,
+  scanner,
+  onMessage,
+}: {
+  overview: Overview;
+  scanner: ScannerStatus;
+  onMessage?: (message: string) => void;
+}) {
   const [reconciliation, setReconciliation] = useState<OmsReconciliation | null>(null);
   const [reconciliationLoading, setReconciliationLoading] = useState(true);
   const [research, setResearch] = useState<ResearchWorkerStatus | null>(null);
   const [infra, setInfra] = useState<SystemInfrastructure | null>(null);
+  const [scheduler, setScheduler] = useState<SchedulerStatus | null>(null);
+  const [parity, setParity] = useState<ExecutionParityReport | null>(null);
 
   const loadChecks = useCallback(() => {
     setReconciliationLoading(true);
     void api.researchWorker().then(setResearch).catch(() => setResearch(null));
     void api.infrastructure().then(setInfra).catch(() => setInfra(null));
+    void api.systemScheduler().then(setScheduler).catch(() => setScheduler(null));
+    void api.executionParity().then(setParity).catch(() => setParity(null));
     void api
       .omsReconciliations()
       .then((checks) => setReconciliation(checks[0] ?? null))
@@ -89,7 +105,9 @@ export function SystemHealthPanel({ overview, scanner }: { overview: Overview; s
     ["Redis", overview.redis, "redis"],
     ["Scanner worker", { status: scanner.status, detail: scanner.detail }, "scanner"],
     ["Market data", overview.market_data, "market"],
-    ["Firstock", overview.firstock, "firstock"],
+    ...(overview.firstock && overview.firstock.status !== "not_configured"
+      ? ([["Firstock", overview.firstock, "firstock"]] as const)
+      : []),
     ["Telegram", overview.telegram, "telegram"],
     [
       "Startup reconciliation",
@@ -350,6 +368,76 @@ export function SystemHealthPanel({ overview, scanner }: { overview: Overview; s
           </article>
         </>
       )}
+
+      {parity && (
+        <article className="panel p-5" data-testid="portfolio-streamer-card">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-2 text-sm font-semibold text-white">
+              <Radio className="h-4 w-4 text-emerald-400" />
+              Upstox Portfolio Streamer
+            </span>
+            <span className={`status-pill ${statusTone(parity.portfolio_streamer.status)}`}>
+              {titleCase(parity.portfolio_streamer.status)}
+            </span>
+          </div>
+          <p className="mt-2 text-xs text-slate-400">{parity.portfolio_streamer.detail}</p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3 text-xs">
+            <StatBox label="Persisted events" value={String(parity.portfolio_streamer.metrics.persisted ?? 0)} />
+            <StatBox label="Duplicates dropped" value={String(parity.portfolio_streamer.metrics.duplicates_dropped ?? 0)} />
+            <StatBox label="Out-of-order dropped" value={String(parity.portfolio_streamer.metrics.out_of_order_dropped ?? 0)} />
+          </div>
+        </article>
+      )}
+
+      <article className="panel overflow-hidden" data-testid="scheduler-jobs-table">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-5 py-4">
+          <div className="flex items-center gap-2">
+            <CalendarClock className="h-4 w-4 text-emerald-400" />
+            <div>
+              <p className="eyebrow">Live APScheduler runtime ({scheduler?.timezone ?? "Asia/Kolkata"})</p>
+              <h3 className="text-sm font-semibold text-white">Scheduled background jobs</h3>
+            </div>
+          </div>
+          <span className={`status-pill ${scheduler?.running ? "status-good" : "status-watch"}`}>
+            {scheduler?.running ? `${scheduler.jobs.length} active` : "Scheduler idle"}
+          </span>
+        </div>
+        {scheduler?.jobs.length ? (
+          <div className="table-scroll">
+            <table className="terminal-table w-full text-left text-xs">
+              <thead>
+                <tr>
+                  <th className="py-3 pl-5 pr-4">Job</th>
+                  <th className="py-3 px-4">Schedule trigger</th>
+                  <th className="py-3 px-4">Next run (IST)</th>
+                  <th className="py-3 pl-4 pr-5 text-right">Misfire grace</th>
+                </tr>
+              </thead>
+              <tbody>
+                {scheduler.jobs.map((job) => (
+                  <tr key={job.id}>
+                    <td className="py-3 pl-5 pr-4">
+                      <strong className="block text-slate-100">{job.name}</strong>
+                      <span className="font-mono text-[11px] text-slate-500">{job.id}</span>
+                    </td>
+                    <td className="py-3 px-4 font-mono text-slate-300">{job.trigger}</td>
+                    <td className="py-3 px-4 font-mono text-slate-300">
+                      {job.next_run_at ? formatIstTimestamp(job.next_run_at) : "Paused / external"}
+                    </td>
+                    <td className="py-3 pl-4 pr-5 text-right font-mono text-slate-400">
+                      {job.misfire_grace_time !== null ? `${job.misfire_grace_time}s` : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="p-5 text-xs text-slate-500">No active APScheduler jobs reported by this API process.</p>
+        )}
+      </article>
+
+      <DiagnosticsPanel onMessage={onMessage ?? (() => {})} />
     </section>
   );
 }

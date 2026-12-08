@@ -15,6 +15,7 @@ from app.services import build_info as build
 from app.services.credential_store import effective_settings
 from app.services.firstock.market_data import CONNECTION_STATE_KEY
 from app.services.infra_telemetry import read_infrastructure_snapshot
+from app.services.scheduler import active_scheduler
 from app.services.strategy_governance import build_strategy_governance
 from app.services.trading_calendar import MARKET_TIMEZONE, CalendarCoverageState, TradingCalendar, load_trading_calendar
 
@@ -88,6 +89,42 @@ class MarketSessionStatus(BaseModel):
     regular_open: str | None
     regular_close: str | None
     is_special_session: bool
+
+
+class ScheduledJobInfo(BaseModel):
+    id: str
+    name: str
+    trigger: str
+    next_run_at: datetime | None
+    misfire_grace_time: int | None
+
+
+class SchedulerStatusResponse(BaseModel):
+    running: bool
+    timezone: str
+    jobs: list[ScheduledJobInfo]
+
+
+@router.get("/scheduler", response_model=SchedulerStatusResponse)
+async def scheduler_status(_: CurrentUser) -> SchedulerStatusResponse:
+    scheduler = active_scheduler()
+    if scheduler is None:
+        return SchedulerStatusResponse(running=False, timezone="Asia/Kolkata", jobs=[])
+    jobs = sorted(scheduler.get_jobs(), key=lambda job: (job.next_run_time is None, job.next_run_time or datetime.max.replace(tzinfo=UTC), job.id))
+    return SchedulerStatusResponse(
+        running=bool(getattr(scheduler, "running", False)),
+        timezone="Asia/Kolkata",
+        jobs=[
+            ScheduledJobInfo(
+                id=str(job.id),
+                name=str(job.name or job.id),
+                trigger=str(job.trigger),
+                next_run_at=getattr(job, "next_run_time", None),
+                misfire_grace_time=getattr(job, "misfire_grace_time", None),
+            )
+            for job in jobs
+        ],
+    )
 
 
 @router.get("/version", response_model=VersionResponse)
