@@ -139,5 +139,5 @@ in Settings › Connections are stored encrypted and layered over `.env`.
 See `CLAUDE.md`: `scripts/run-tests.sh` (never `pytest` against the trading
 database), then `docker compose up -d --build`, then
 `scripts/verify-deployment.sh`. GitHub Actions runs the same suite on PRs.
-Deploys come from `claude/epic-knuth-g8brv1`, never during 8:15 AM - 3:40 PM on
+Deploys come from `main` (since 9 Dec 2026), never during 8:15 AM - 3:40 PM on
 a trading day, and take the shared lock in `~/sidra-deploy`.

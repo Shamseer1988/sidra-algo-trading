@@ -126,7 +126,7 @@ Single quotes on the NAS `ssh` line, so `$(git rev-parse HEAD)` runs on the NAS.
 
 Deploys are coordinated between sessions through `~/sidra-deploy/LOCK` and
 `~/sidra-deploy/log.txt` on the NAS (protocol in `~/sidra-deploy/README.txt`):
-deploy only from the shared line `claude/epic-knuth-g8brv1`, never between
+deploy only from `main` (the shared line since 9 Dec 2026), never between
 8:15 AM and 3:40 PM IST on a trading day, never while a job runs in `api`, and
 only with Shamseer's approval.
 
@@ -221,7 +221,7 @@ Python 3.8, so it keeps `typing.List`/`Optional` and `timezone.utc` with
   ("antigravity", branches `antigravity/*`). It is merged through this repo's
   PRs and CI like any other code: Release Gates CI (ruff, alembic, pytest,
   lint, typecheck, build, Playwright) must pass before a merge into
-  `claude/epic-knuth-g8brv1`. It added:
+  the deploy line (`main` since 9 Dec 2026). It added:
   - the cost-aware risk gate (#82)
   - the Upstox portfolio streamer, live spread/depth checks and execution parity (#83)
   - the Parquet/DuckDB research lake with CPCV/PBO (#84)

@@ -62,7 +62,7 @@ if "$DC" compose exec -T api sh -c 'ps aux 2>/dev/null || ps' 2>/dev/null | grep
 fi
 
 mkdir -p "$LOCKDIR"
-echo "$SESSION claude/epic-knuth-g8brv1 $(TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M') IST rotating $WHAT" >"$LOCKDIR/LOCK"
+echo "$SESSION main $(TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M') IST rotating $WHAT" >"$LOCKDIR/LOCK"
 trap 'rm -f "$LOCKDIR/LOCK"' EXIT
 
 # ---------------------------------------------------------------- 2. keep the old .env
