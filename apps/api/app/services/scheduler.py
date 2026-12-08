@@ -786,6 +786,24 @@ def _make_scanner_watchdog_job(settings: Settings, calendar: TradingCalendar):
     return _job
 
 
+def _make_evaluation_prune_job():
+    """Old rejected evaluations out, every weekday evening. Never raises."""
+
+    async def _job() -> None:
+        from app.services.evaluation_retention import KEEP_DAYS, prune_old_evaluations
+
+        try:
+            deleted = await prune_old_evaluations()
+        except Exception as exc:  # noqa: BLE001 - housekeeping must not take the scheduler down
+            logger.warning("scheduler.evaluation_prune_failed", error=f"{type(exc).__name__}: {exc}")
+            return
+        logger.info("scheduler.evaluation_prune", deleted=deleted, keep_days=KEEP_DAYS)
+        if deleted:
+            await _persist_audit("scheduler.evaluation_prune", {"deleted": deleted, "keep_days": KEEP_DAYS})
+
+    return _job
+
+
 def _make_reconciliation_refresh_job(settings: Settings, calendar: TradingCalendar):
     """Keep the reconciliation gate inside its fifteen-minute window all session.
 
@@ -1193,6 +1211,18 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         name="Order-book depth check (every 5 min, session)",
         replace_existing=True,
         misfire_grace_time=120,
+        max_instances=1,
+    )
+
+    # F-14: evaluations older than 30 days, never ACCEPTED ones. Evening, well
+    # clear of the session and before the 4:30 AM backup window.
+    scheduler.add_job(
+        _make_evaluation_prune_job(),
+        trigger=CronTrigger(day_of_week="mon-fri", hour=18, minute=15, timezone="Asia/Kolkata"),
+        id="evaluation_prune",
+        name="Prune old scanner evaluations (18:15 IST)",
+        replace_existing=True,
+        misfire_grace_time=3600,
         max_instances=1,
     )
 
