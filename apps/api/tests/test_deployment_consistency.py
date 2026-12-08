@@ -10,6 +10,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -236,8 +237,102 @@ def test_main_against_a_fake_docker_prints_no_secret(monkeypatch, capsys, flag):
     answers = {name: _python(commit="unknown", source=repo_source) for name in verify.PYTHON_SERVICES}
     answers["web"] = {"commit": "unknown"}
     monkeypatch.setattr(verify, "docker_runner", lambda _docker, _cwd: _runner(answers))
-    code = verify.main(["--repo", str(REPO), "--docker", "docker", *flag])
+    code = verify.main(["--repo", str(REPO), "--docker", "docker", "--remote-workers", "none", *flag])
     out = capsys.readouterr()
     assert code == 0  # same code everywhere, commits unknown: a warning, not a failure
     assert SECRET not in out.out and SECRET not in out.err
     assert "swing-worker" in out.out
+
+
+# --- workers on the Proxmox VMs (since 7 Dec 2026) -----------------------------
+
+NOW = datetime(2026, 12, 8, 16, 40, tzinfo=UTC)
+REMOTE = ("scanner-worker", "swing-worker", "research-worker")
+
+
+def _snapshot(commit: str = COMMIT, seconds_ago: int = 20, **extra) -> str:
+    observed = NOW - timedelta(seconds=seconds_ago)
+    return json.dumps({"role": "x", "commit": commit, "observed_at": observed.isoformat(), **extra})
+
+
+def _nas_only() -> dict[str, dict | None]:
+    return {"api": _python(), "web": {"commit": COMMIT}}
+
+
+def _remote_verdict(snapshots: dict[str, str | None], answers: dict | None = None):
+    by_key = {verify.REMOTE_SNAPSHOT_KEYS[name]: value for name, value in snapshots.items()}
+    return verify.evaluate(
+        COMMIT,
+        SOURCE,
+        _runner(answers if answers is not None else _nas_only()),
+        build_info,
+        remote_services=REMOTE,
+        remote_reader=by_key.get,
+        now=NOW,
+    )
+
+
+def test_workers_on_the_vms_pass_through_their_redis_snapshots():
+    verdict = _remote_verdict({name: _snapshot() for name in REMOTE})
+    assert verdict.state == verify.OK
+    assert all("remote VM" in " ".join(item.notes) for item in verdict.services if item.service in REMOTE)
+
+
+def test_a_vm_worker_built_from_another_commit_fails():
+    snapshots = {name: _snapshot() for name in REMOTE}
+    snapshots["swing-worker"] = _snapshot(commit=OTHER_COMMIT)
+    verdict = _remote_verdict(snapshots)
+    assert verdict.state == verify.FAIL and _states(verdict)["swing-worker"] == verify.FAIL
+    assert _states(verdict)["scanner-worker"] == verify.OK
+
+
+def test_a_silent_or_stale_vm_worker_fails():
+    snapshots = {name: _snapshot() for name in REMOTE}
+    snapshots["scanner-worker"] = None
+    snapshots["research-worker"] = _snapshot(seconds_ago=verify.REMOTE_STALE_AFTER_SECONDS + 60)
+    verdict = _remote_verdict(snapshots)
+    assert _states(verdict)["scanner-worker"] == verify.FAIL
+    assert _states(verdict)["research-worker"] == verify.FAIL
+
+
+def test_a_worker_on_both_the_vm_and_the_nas_fails():
+    answers = {**_nas_only(), "scanner-worker": _python()}
+    verdict = _remote_verdict({name: _snapshot() for name in REMOTE}, answers)
+    assert _states(verdict)["scanner-worker"] == verify.FAIL
+    assert "ALSO running on the NAS" in " ".join(
+        next(i for i in verdict.services if i.service == "scanner-worker").notes
+    )
+
+
+def test_the_rebuild_hint_never_tells_the_nas_to_start_a_vm_worker():
+    snapshots = {name: _snapshot() for name in REMOTE}
+    snapshots["swing-worker"] = _snapshot(commit=OTHER_COMMIT)
+    text = verify.render(_remote_verdict(snapshots))
+    nas_line = next(line for line in text.splitlines() if "NAS:" in line)
+    assert "api" in nas_line and "web" in nas_line
+    assert "scanner-worker" not in nas_line and "swing-worker" not in nas_line
+    assert "Remote VMs" in text
+
+
+def test_snapshot_fields_other_than_commit_and_time_never_reach_the_output():
+    snapshots = {name: _snapshot(token=SECRET) for name in REMOTE}
+    text = verify.render(_remote_verdict(snapshots))
+    assert SECRET not in text
+
+
+def test_the_redis_reader_asks_only_for_the_known_keys():
+    assert verify.redis_reader("docker", Path("."))("some:other:key") is None
+
+
+@pytest.mark.skipif(REPO is None, reason=NO_CHECKOUT)
+def test_main_checks_vm_workers_by_default(monkeypatch, capsys):
+    monkeypatch.delenv("SIDRA_REMOTE_WORKERS", raising=False)
+    repo_source = build_info.source_fingerprint(REPO / "apps" / "api" / "app")
+    answers = {"api": _python(commit="unknown", source=repo_source), "web": {"commit": "unknown"}}
+    fresh = json.dumps({"commit": "unknown", "observed_at": datetime.now(UTC).isoformat()})
+    monkeypatch.setattr(verify, "docker_runner", lambda _docker, _cwd: _runner(answers))
+    monkeypatch.setattr(verify, "redis_reader", lambda _docker, _cwd: lambda _key: fresh)
+    code = verify.main(["--repo", str(REPO), "--docker", "docker"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert out.count("remote VM") == 3

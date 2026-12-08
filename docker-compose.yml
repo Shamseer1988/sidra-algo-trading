@@ -69,6 +69,12 @@ services:
     networks: [internal, edge]
 
   scanner-worker:
+    # Runs on Proxmox VM 161 (sidra-compute, /opt/sidra-compute) since 7 Dec
+    # 2026, with its own compose file. Behind a profile here so a plain
+    # `docker compose up -d` on the NAS never starts a second scanner acting on
+    # the same account. To run it on the NAS again (stop the VM one first):
+    #   docker compose --profile nas-workers up -d scanner-worker
+    profiles: [nas-workers]
     build:
       context: .
       dockerfile: infra/docker/api.Dockerfile
@@ -94,6 +100,12 @@ services:
   # or stop the intraday scanner. Idle while the swing desk is switched off
   # (the default) and while the market is open. Paper only: it builds no order.
   swing-worker:
+    # Runs on Proxmox VM 161 (sidra-compute, /opt/sidra-compute) since 7 Dec
+    # 2026, with its own compose file. Behind a profile here so a plain
+    # `docker compose up -d` on the NAS never starts a second swing desk acting on
+    # the same account. To run it on the NAS again (stop the VM one first):
+    #   docker compose --profile nas-workers up -d swing-worker
+    profiles: [nas-workers]
     build:
       context: .
       dockerfile: infra/docker/api.Dockerfile
