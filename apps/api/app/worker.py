@@ -14,7 +14,7 @@ from redis.asyncio import Redis
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.session import SessionLocal
-from app.services import watchlist_store
+from app.services import exit_sweep_watch, watchlist_store
 from app.services.broker_controls import load_broker_controls
 from app.services.build_info import build_commit
 from app.services.candle_aggregation import (
@@ -150,6 +150,9 @@ async def run() -> None:
                     await publish_host_snapshot(
                         redis, "compute-scanner", "Proxmox VM 161 · Scanner", commit=build_commit()
                     )
+                    # From this host, because the exit sweep runs on the NAS: if
+                    # that process dies, nothing there can report it. Never raises.
+                    await exit_sweep_watch.watch(redis, base_settings, calendar)
                     last_heartbeat = now
 
                 requested_state = await redis.get("scanner:control_state") or "STOPPED"

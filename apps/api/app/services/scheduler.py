@@ -817,6 +817,21 @@ async def _send_reconciliation_alert(settings: Settings, result) -> None:
         logger.warning("scheduler.reconciliation_alert_failed", error=str(exc))
 
 
+async def _beat_exit_sweep(settings: Settings) -> None:
+    """Never raises: a heartbeat that cannot be written must not stop an exit."""
+    from redis.asyncio import Redis
+
+    from app.services.exit_sweep_watch import beat
+
+    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    try:
+        await beat(redis)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("scheduler.exit_sweep_heartbeat_failed", error=str(exc))
+    finally:
+        await redis.aclose()
+
+
 def _make_exit_sweep_job(settings: Settings, calendar: TradingCalendar):
     """Close positions that have reached their target or their square-off time.
 
@@ -830,6 +845,9 @@ def _make_exit_sweep_job(settings: Settings, calendar: TradingCalendar):
     async def _job() -> None:
         from app.services.live_exit_manager import sweep_live_exits
 
+        # Proof of life for the watcher on VM 161 (exit_sweep_watch): written
+        # before the sweep, so a sweep that hangs stops the heartbeat too.
+        await _beat_exit_sweep(settings)
         result = await sweep_live_exits(settings, await _effective_calendar(settings, calendar))
         if not result.ran:
             logger.debug("scheduler.exit_sweep_skipped", step=result.step, detail=result.detail)
