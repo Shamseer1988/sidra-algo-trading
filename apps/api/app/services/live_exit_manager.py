@@ -974,7 +974,7 @@ def _orphan_due(position, now: datetime, deadline: str | None) -> bool:  # noqa:
     or stop to manage, but an intraday product has to be flat by the deadline
     whoever opened it. Delivery and unknown products are left alone, as before.
     """
-    if position.product != INTRADAY or not deadline:
+    if not position.is_intraday or not deadline:
         return False
     rules = under_account_deadline(exit_rules_from({}), deadline)
     left = minutes_until_square_off(rules, now)
