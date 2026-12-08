@@ -1,10 +1,8 @@
 name: Release Gates CI
 
 on:
-  # The live NAS deploys from claude/epic-knuth-g8brv1, not main, so a gate on
-  # main alone guarded nothing: CI last ran on 15 Sep 2026 while about forty PRs
-  # were merged and deployed. Both branches are gated until the deploy line
-  # moves to main.
+  # The live NAS deploys from main since 9 Dec 2026 (it was claude/epic-knuth-g8brv1
+  # before). The old line stays gated while any branch still targets it.
   push:
     branches: [ main, claude/epic-knuth-g8brv1 ]
   pull_request:
