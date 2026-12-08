@@ -65,6 +65,11 @@ _STATUS_MAP: dict[str, str] = {
     "open pending": "OPEN",
     "modify pending": "OPEN",
     "modify validation pending": "OPEN",
+    "modified": "OPEN",
+    "not modified": "OPEN",
+    "cancel pending": "OPEN",
+    "not cancelled": "OPEN",
+    "not canceled": "OPEN",
     "after market order req received": "OPEN",
     "partially filled": "PARTIALLY_FILLED",
     "partial": "PARTIALLY_FILLED",
@@ -254,7 +259,7 @@ def normalize_portfolio_message(
             unrealised = _decimal_str(item.get("unrealised"))
             product = str(item.get("product") or "").strip().upper() or None
             exch_ts = str(item.get("exchange_timestamp") or "").strip() or None
-            event_key = _compute_event_key(("position", token, product, qty, avg_px, realised, unrealised))
+            event_key = _compute_event_key(("position", token, product, qty, avg_px, realised, unrealised, exch_ts))
             events.append(
                 PortfolioStreamEvent(
                     event_key=event_key,
@@ -438,11 +443,12 @@ class UpstoxPortfolioStreamerService:
         ingestor: PortfolioStreamIngestor,
         token: str,
         upstox_client: Any,
-    ) -> None:
+    ) -> bool:
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=1024)
         session_stop = asyncio.Event()
         hb_task = asyncio.create_task(self._heartbeat_loop(redis, session_stop))
+        was_connected = False
 
         def _enqueue(msg: Any) -> None:
             try:
@@ -455,6 +461,8 @@ class UpstoxPortfolioStreamerService:
                 loop.call_soon_threadsafe(_enqueue, msg)
 
         def _on_open() -> None:
+            nonlocal was_connected
+            was_connected = True
             if not loop.is_closed():
                 asyncio.run_coroutine_threadsafe(
                     self._set_state(redis, "CONNECTED", "Connected to Upstox /v2/feed/portfolio-stream-feed"),
@@ -518,6 +526,7 @@ class UpstoxPortfolioStreamerService:
                 t.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await t
+        return was_connected
 
     async def _supervise(self) -> None:
         redis = Redis.from_url(str(self._settings.redis_url), decode_responses=True)
@@ -541,8 +550,8 @@ class UpstoxPortfolioStreamerService:
                     await self._set_state(redis, "UNAVAILABLE", "upstox_client SDK unavailable")
                     return
 
-                await self._run_session(redis, ingestor, token, upstox_client)
-                backoff = 5 if self._stop.is_set() else backoff
+                connected = await self._run_session(redis, ingestor, token, upstox_client)
+                backoff = 5 if (self._stop.is_set() or connected) else backoff
 
                 if not self._stop.is_set():
                     await self._set_state(redis, "RECONNECTING", f"Reconnecting in {backoff}s")

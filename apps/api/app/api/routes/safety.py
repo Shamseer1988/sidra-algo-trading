@@ -193,7 +193,8 @@ async def engage_emergency_stop(
 ) -> SafetyStatus:
     redis = await _redis(settings)
     try:
-        await emergency_stop(redis, payload.reason, "web")
+        await emergency_stop(redis, payload.reason, "web", session=session)
+        await session.commit()
     finally:
         await redis.aclose()
     await _audit(user, "safety.emergency_stop_engaged", {"reason": payload.reason})

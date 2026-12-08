@@ -201,6 +201,17 @@ class BrokerOrderRecord:
     raw: dict[str, Any] = field(default_factory=dict)
 
 
+def _normalise_position_product(raw: Any) -> str | None:
+    text = str(raw or "").strip().upper()
+    if not text:
+        return None
+    if text in {"I", "INTRADAY", "MIS"}:
+        return INTRADAY
+    if text in {"D", "DELIVERY", "C", "CNC"}:
+        return DELIVERY
+    return text
+
+
 @dataclass(frozen=True)
 class BrokerPositionRecord:
     """One position-book row.
@@ -240,6 +251,7 @@ class BrokerPositionRecord:
     average_price: Decimal | None = None
     last_price: Decimal | None = None
     instrument_token: str | None = None
+    product: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)
 
     def identifies(self, token: str | None, symbol: str | None) -> bool:
@@ -476,6 +488,7 @@ class UpstoxAdapter:
         from app.services.upstox_orders import (
             UpstoxApiError,
             UpstoxAuthError,
+            UpstoxRateLimitError,
             UpstoxTransportUnknown,
         )
 
@@ -496,6 +509,9 @@ class UpstoxAdapter:
             )
         except UpstoxTransportUnknown as exc:
             return BrokerSubmission(status=UNKNOWN, detail=str(exc))
+        except UpstoxRateLimitError as exc:
+            # HTTP 429 stopped the request before placement: never escalate to UNKNOWN.
+            return BrokerSubmission(status=REJECTED, detail=str(exc), failure_name="RATE_LIMIT")
         except UpstoxAuthError as exc:
             # Answered before an order exists, so nothing was placed.
             return BrokerSubmission(status=REJECTED, detail=str(exc), failure_name="UNAUTHORISED")
@@ -623,6 +639,7 @@ class UpstoxAdapter:
                     # The field orders are actually placed against, and so the
                     # only one an order can be matched back to.
                     instrument_token=_text_or_none(raw.get("instrument_token")),
+                    product=_normalise_position_product(raw.get("product")),
                     raw=raw,
                 )
             )
@@ -696,6 +713,7 @@ class FirstockAdapter:
         from app.services.firstock.orders import (
             FirstockApiError,
             FirstockAuthError,
+            FirstockRateLimitError,
             FirstockTransportUnknown,
         )
         from app.services.live_orders import _order_numbers
@@ -718,6 +736,8 @@ class FirstockAdapter:
             )
         except FirstockTransportUnknown as exc:
             return BrokerSubmission(status=UNKNOWN, detail=str(exc))
+        except FirstockRateLimitError as exc:
+            return BrokerSubmission(status=REJECTED, detail=str(exc), failure_name="RATE_LIMIT")
         except FirstockAuthError as exc:
             return BrokerSubmission(status=REJECTED, detail=str(exc), failure_name="INVALID_JKEY")
         except FirstockApiError as exc:
@@ -839,6 +859,7 @@ class FirstockAdapter:
                         total_keys=("totalPNL",),
                         parts=("RealizedPNL", "unrealizedMTOM", "totalMTM"),
                     ),
+                    product=_normalise_position_product(raw.get("product") or raw.get("prd")),
                     raw=raw,
                 )
             )
@@ -1081,6 +1102,7 @@ class FyersAdapter:
                     # Fyers has no Upstox token on a position; matching falls
                     # back to the symbol, which describe() wrote in Fyers' form.
                     instrument_token=None,
+                    product=_normalise_position_product(raw.get("productType")),
                     raw=raw,
                 )
             )

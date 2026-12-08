@@ -26,6 +26,7 @@ renamed field is the class of bug that reaches production.
 
 import asyncio
 import time
+import weakref
 from dataclasses import dataclass
 from typing import Any
 
@@ -110,6 +111,25 @@ class RateLimiter:
                 await asyncio.sleep((1 - self._tokens) / self.rate_per_second)
 
 
+_SHARED_LIMITERS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[float, RateLimiter]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def shared_rate_limiter(rate_per_second: float) -> RateLimiter:
+    """One RateLimiter per event loop & rate so short-lived Firstock clients share one cap."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return RateLimiter(rate_per_second=rate_per_second)
+    by_rate = _SHARED_LIMITERS.setdefault(loop, {})
+    limiter = by_rate.get(rate_per_second)
+    if limiter is None:
+        limiter = RateLimiter(rate_per_second=rate_per_second)
+        by_rate[rate_per_second] = limiter
+    return limiter
+
+
 class FirstockReportClient:
     """Read-only Firstock report endpoints.
 
@@ -127,8 +147,9 @@ class FirstockReportClient:
     ) -> None:
         self._session = session
         # A caller may pass a shared limiter so that several clients respect one
-        # budget; otherwise each gets its own at the configured rate.
-        self._limiter = rate_limiter or RateLimiter(rate_per_second=settings.firstock_rate_limit_per_second)
+        # budget; otherwise use the loop-wide shared limiter at the configured rate.
+        rate = float(getattr(settings, "firstock_rate_limit_per_second", DEFAULT_REQUESTS_PER_SECOND))
+        self._limiter = rate_limiter or shared_rate_limiter(rate)
 
     def _auth_payload(self) -> dict[str, str]:
         return {"userId": self._session.user_id, "jKey": self._session.session_token}
@@ -150,6 +171,9 @@ class FirstockReportClient:
             raise FirstockTransportUnknown(f"{endpoint} timed out") from exc
         except httpx.HTTPError as exc:
             raise FirstockTransportUnknown(f"{endpoint} transport failure") from exc
+
+        if response.status_code >= 500:
+            raise FirstockTransportUnknown(f"{endpoint} returned HTTP {response.status_code}")
 
         try:
             body: dict[str, Any] = response.json()

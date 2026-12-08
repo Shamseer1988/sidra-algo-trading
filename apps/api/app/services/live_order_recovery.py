@@ -44,6 +44,7 @@ from app.services.broker_adapter import BrokerAdapter, BrokerOrderRecord
 logger = logging.getLogger(__name__)
 
 RESOLVED_PLACED = "RESOLVED_PLACED"
+RESOLVED_NOT_PLACED = "RESOLVED_NOT_PLACED"
 NEEDS_REVIEW = "NEEDS_REVIEW"
 UNKNOWN = "UNKNOWN"
 PREPARED = "PREPARED"
@@ -207,3 +208,46 @@ async def pending_resolution(session: AsyncSession, *, before: datetime) -> list
         .order_by(LiveOrderSubmission.created_at.asc())
     )
     return list(rows.all())
+
+
+MANUAL_CLEARABLE_STATUSES = frozenset({NEEDS_REVIEW, UNKNOWN, PREPARED})
+CONFIRM_NOT_AT_BROKER = "NOT_AT_BROKER"
+
+
+async def clear_submission(
+    adapter: BrokerAdapter,
+    submission: LiveOrderSubmission,
+    *,
+    confirmation: str,
+    reason: str,
+) -> RecoveryResult:
+    """Resolve a NEEDS_REVIEW submission after an operator checks the broker app.
+
+    Queries the broker's read-only order book first: if the client_order_id IS present
+    at the broker, resolves it to RESOLVED_PLACED regardless of what the operator typed.
+    Only when the order is absent from the order book AND the operator explicitly confirms
+    ``NOT_AT_BROKER`` with a reason (>= 10 chars) does it transition to RESOLVED_NOT_PLACED.
+    """
+    if submission.status not in MANUAL_CLEARABLE_STATUSES:
+        raise ValueError(f"Submission is already {submission.status}; nothing to clear.")
+    clean_reason = (reason or "").strip()
+    if len(clean_reason) < 10:
+        raise ValueError("Give a reason of at least 10 characters.")
+    if (confirmation or "").strip().upper() != CONFIRM_NOT_AT_BROKER:
+        raise ValueError(f"Type {CONFIRM_NOT_AT_BROKER} to confirm the order does not exist at the broker.")
+
+    book = await adapter.normalised_orders()
+    match = match_submission(book, submission.client_order_id)
+    now = datetime.now(UTC)
+    if match.status == RESOLVED_PLACED:
+        submission.status = RESOLVED_PLACED
+        submission.broker_order_numbers = match.broker_order_numbers
+        submission.resolved_at = now
+        submission.resolution_detail = f"Found at broker during manual clear: {match.detail}"[:500]
+        return match
+
+    detail = f"Operator confirmed {CONFIRM_NOT_AT_BROKER}: {clean_reason}"[:500]
+    submission.status = RESOLVED_NOT_PLACED
+    submission.resolved_at = now
+    submission.resolution_detail = detail
+    return RecoveryResult(RESOLVED_NOT_PLACED, detail, [])

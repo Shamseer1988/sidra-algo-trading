@@ -55,8 +55,11 @@ from app.core.config import Settings
 from app.db.models import ApplicationSetting, ExecutionReconciliation, LiveOrderSubmission
 from app.services import daily_limits
 from app.services.broker_adapter import BrokerAdapter, BrokerOrder, BrokerOrderDescription
+from app.services.charges import intraday_charges
+from app.services.cost_gate import evaluate_cost_gate
 from app.services.desks import INTRADAY_DESK, SWING_DESK, desk_enabled, normalise_desk
 from app.services.live_readiness import inspect_live_readiness
+from app.services.orderbook_liquidity import evaluate_liquidity, load_orderbook
 from app.services.trade_counter import (
     LIVE_COMMITTED_STATUSES,
     current_session_date,
@@ -298,6 +301,27 @@ def open_positions(positions: Iterable[Any]) -> list[Any]:
 IN_FLIGHT_WINDOW_SECONDS = 120
 
 
+async def _live_entry_rows(
+    session: AsyncSession, session_date: date, *, now: datetime | None = None, desk: str | None = INTRADAY_DESK
+) -> list[Any]:
+    start, end = session_bounds_utc(session_date)
+    moment = now or datetime.now(UTC)
+    since = max(start, moment - timedelta(seconds=IN_FLIGHT_WINDOW_SECONDS))
+    rows = await session.scalars(
+        select(LiveOrderSubmission).where(
+            LiveOrderSubmission.created_at >= since,
+            LiveOrderSubmission.created_at < end,
+            LiveOrderSubmission.status.in_(LIVE_COMMITTED_STATUSES),
+            LiveOrderSubmission.planned_risk.is_not(None),
+            LiveOrderSubmission.fill_seen_at.is_(None),
+            # One desk's entries; the intraday desk by default, so the intraday
+            # position limit is not filled by swing entries. None reads both.
+            *(() if desk is None else (LiveOrderSubmission.desk == desk,)),
+        )
+    )
+    return list(rows.all())
+
+
 async def live_entries_in_flight(
     session: AsyncSession, session_date: date, *, now: datetime | None = None, desk: str | None = INTRADAY_DESK
 ) -> tuple[str, ...]:
@@ -329,27 +353,122 @@ async def live_entries_in_flight(
     carries none is skipped rather than guessed at -- it cannot be matched
     against a position book either way.
     """
-    start, end = session_bounds_utc(session_date)
-    moment = now or datetime.now(UTC)
-    since = max(start, moment - timedelta(seconds=IN_FLIGHT_WINDOW_SECONDS))
-    rows = await session.scalars(
-        select(LiveOrderSubmission).where(
-            LiveOrderSubmission.created_at >= since,
-            LiveOrderSubmission.created_at < end,
-            LiveOrderSubmission.status.in_(LIVE_COMMITTED_STATUSES),
-            LiveOrderSubmission.planned_risk.is_not(None),
-            LiveOrderSubmission.fill_seen_at.is_(None),
-            # One desk's entries; the intraday desk by default, so the intraday
-            # position limit is not filled by swing entries. None reads both.
-            *(() if desk is None else (LiveOrderSubmission.desk == desk,)),
-        )
-    )
+    rows = await _live_entry_rows(session, session_date, now=now, desk=desk)
     tokens: list[str] = []
-    for row in rows.all():
+    for row in rows:
         token = row.instrument_token
         if token and token not in tokens:
             tokens.append(token)
     return tuple(tokens)
+
+
+def _notional_of(price: object, quantity: object) -> Decimal:
+    try:
+        qty = max(int(str(quantity or 0).strip()), 0)
+        px = Decimal(str(price or 0))
+    except (TypeError, ValueError, ArithmeticError):
+        return Decimal("0")
+    if qty <= 0 or px <= 0:
+        return Decimal("0")
+    return px * qty
+
+
+async def _cost_and_liquidity_checks(
+    session: AsyncSession,
+    settings: Settings,
+    controls: Any,
+    order: BrokerOrder,
+    parsed_quantity: int,
+    candidate_risk: Decimal | None,
+) -> list[LiveRiskCheck]:
+    max_cost_pct = float(getattr(controls, "max_cost_to_risk_percent", 0.0) or 0.0)
+    max_spread_bps = float(getattr(controls, "max_entry_spread_bps", 0.0) or 0.0)
+    min_depth_multiple = float(getattr(controls, "min_orderbook_depth_multiple", 0.0) or 0.0)
+    if max_cost_pct <= 0 and max_spread_bps <= 0 and min_depth_multiple <= 0:
+        return []
+
+    checks: list[LiveRiskCheck] = []
+    try:
+        order_price = Decimal(str(getattr(order, "price", 0) or 0))
+    except (TypeError, ValueError, ArithmeticError):
+        order_price = Decimal("0")
+
+    need_depth = (max_spread_bps > 0 or min_depth_multiple > 0) or (
+        max_cost_pct > 0 and order_price <= 0 and parsed_quantity > 0 and candidate_risk is not None and candidate_risk > 0
+    )
+    depth_snapshot = None
+    redis_url = getattr(settings, "redis_url", None)
+    token = getattr(order, "instrument_token", None)
+    if need_depth and redis_url and token:
+        from redis.asyncio import Redis
+
+        try:
+            redis = Redis.from_url(str(redis_url), decode_responses=True)
+            try:
+                depth_snapshot = await load_orderbook(redis, token)
+            finally:
+                await redis.aclose()
+        except Exception:  # noqa: BLE001 - risk engine refuses, never raises
+            depth_snapshot = None
+
+    effective_price = order_price if order_price > 0 else (
+        Decimal(str(depth_snapshot.ltp)) if depth_snapshot is not None and depth_snapshot.ltp > 0 else Decimal("0")
+    )
+    if max_cost_pct > 0 and parsed_quantity > 0 and candidate_risk is not None and candidate_risk > 0 and effective_price > 0:
+        try:
+            execution_controls = await intraday_charges(session)
+            cost_verdict = evaluate_cost_gate(
+                effective_price,
+                parsed_quantity,
+                candidate_risk,
+                execution_controls,
+                max_cost_pct,
+            )
+            checks.append(
+                LiveRiskCheck(
+                    "cost_to_risk",
+                    cost_verdict.allowed,
+                    cost_verdict.reason
+                    or f"Estimated cost {cost_verdict.cost_to_risk_percent}% of risk is within {cost_verdict.max_allowed_percent}%.",
+                    cost_verdict.to_dict(),
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - refuse rather than raise
+            checks.append(LiveRiskCheck("cost_to_risk", False, f"Cost-to-risk check failed: {exc}"))
+
+    if max_spread_bps > 0 or min_depth_multiple > 0:
+        if effective_price <= 0:
+            checks.append(
+                LiveRiskCheck(
+                    "orderbook_liquidity",
+                    False,
+                    "Order-book liquidity gate: live depth snapshot or reference price unavailable.",
+                )
+            )
+        else:
+            liq = evaluate_liquidity(
+                depth_snapshot,
+                side=str(getattr(order, "side", "") or ""),
+                quantity=max(parsed_quantity, 0),
+                entry_price=effective_price,
+                max_spread_bps=max_spread_bps,
+                min_depth_multiple=min_depth_multiple,
+            )
+            checks.append(
+                LiveRiskCheck(
+                    "orderbook_liquidity",
+                    liq.allowed,
+                    liq.reason or "Live order-book spread and depth are within limits.",
+                    {
+                        "spread_bps": liq.spread_bps,
+                        "available_depth_value": liq.available_depth_value,
+                        "required_value": liq.required_value,
+                        "depth_coverage_ratio": liq.depth_coverage_ratio,
+                    },
+                )
+            )
+
+    return checks
 
 
 async def live_risk_allocated_today(
@@ -613,11 +732,14 @@ async def _live_position_check(
     # that have since reached it. Matched on the token through the position
     # row's own identifies(), which is the one comparison that knows how each
     # broker names an instrument.
-    in_flight = tuple(
-        held_token
-        for held_token in await live_entries_in_flight(session, current_session_date())
-        if not any(item.identifies(held_token, None) for item in open_rows)
-    )
+    raw_in_flight = await _live_entry_rows(session, current_session_date())
+    in_flight_rows = [
+        row
+        for row in raw_in_flight
+        if getattr(row, "instrument_token", None)
+        and not any(item.identifies(row.instrument_token, None) for item in open_rows)
+    ]
+    in_flight = tuple(dict.fromkeys(row.instrument_token for row in in_flight_rows))
     # The canonical token from the order, and the broker-facing name from the
     # description -- which is where it lives: a BrokerOrder has no symbol and a
     # BrokerOrderDescription has no token, so taking both from one of them
@@ -645,15 +767,24 @@ async def _live_position_check(
     )
 
     held = len(open_rows) + len(in_flight)
-    # Exposure stays the book's own figure. It is money, and an order whose
-    # fill price is not known yet has no honest amount to add -- the position
-    # count is a count, which is why that one can include what is in flight.
+    # Exposure is the book's own figure, plus any priced in-flight or candidate
+    # exposure so an oversized order cannot slip past the exposure ceiling on
+    # an empty or partially full book.
     exposure = live_exposure(open_rows)
+    in_flight_notional = sum(
+        (_notional_of(getattr(row, "price", 0), getattr(row, "quantity", 0)) for row in in_flight_rows),
+        Decimal("0"),
+    )
+    candidate_notional = _notional_of(getattr(order, "price", 0), getattr(order, "quantity", 0))
+    projected_exposure = exposure + in_flight_notional + candidate_notional
     numbers = {
         "open_positions": held,
         "limit": limit,
         "exposure": str(exposure),
         "in_flight": len(in_flight),
+        "in_flight_notional": str(in_flight_notional),
+        "candidate_notional": str(candidate_notional),
+        "projected_exposure": str(projected_exposure),
     }
 
     if limit > 0 and not already_held and held >= limit:
@@ -671,13 +802,23 @@ async def _live_position_check(
     if exposure_percent > 0:
         ceiling = exposure_ceiling(controls)
         numbers["exposure_ceiling"] = str(ceiling)
-        if ceiling > 0 and exposure > ceiling and not reduces:
-            return LiveRiskCheck(
-                "live_positions",
-                False,
-                f"Live exposure {exposure} already exceeds the ceiling of {ceiling}.",
-                numbers,
-            )
+        if ceiling > 0 and not reduces:
+            if exposure > ceiling:
+                return LiveRiskCheck(
+                    "live_positions",
+                    False,
+                    f"Live exposure {exposure} already exceeds the ceiling of {ceiling}.",
+                    numbers,
+                )
+            if projected_exposure > ceiling:
+                return LiveRiskCheck(
+                    "live_positions",
+                    False,
+                    f"Projected live exposure {projected_exposure} (existing {exposure} + "
+                    f"in-flight {in_flight_notional} + candidate {candidate_notional}) "
+                    f"would exceed the ceiling of {ceiling}.",
+                    numbers,
+                )
 
     return LiveRiskCheck(
         "live_positions",
@@ -797,6 +938,9 @@ async def authorize_live_order(
             checks.append(await _drawdown_breaker_check(session, controls))
             checks.append(await _live_allocation_check(session, controls, candidate_risk))
             checks.append(await _live_position_check(session, adapter, controls, order, description))
+            checks.extend(
+                await _cost_and_liquidity_checks(session, settings, controls, order, parsed_quantity, candidate_risk)
+            )
             # Never one broker position for two desks: the broker nets them, and
             # neither desk's exits could then close its own part safely.
             if order.instrument_token in await other_desk_tokens(session, current_session_date()):
