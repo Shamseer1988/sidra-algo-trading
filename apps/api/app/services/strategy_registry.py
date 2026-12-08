@@ -345,6 +345,30 @@ class StrategyRegistry:
         return [item for item in strategies if item.enabled and item.strategy_type in cls._definitions]
 
     @classmethod
+    async def withdrawn_from_live(cls, session: AsyncSession, configuration_id: str | None) -> str | None:
+        """Why this configuration may no longer send a live order, or None.
+
+        Read when an operator approves, not when the question was asked: a
+        strategy switched to paper or off in the minutes between must not reach
+        the broker through an answer already in flight. Only positive evidence
+        refuses -- a configuration this store does not hold (a swing desk line,
+        a signal with no snapshot) is left to the gates that do own it.
+        """
+        if not configuration_id:
+            return None
+        setting = await session.get(ApplicationSetting, STRATEGIES_KEY)
+        for item in setting.value if setting else DEFAULT_STRATEGIES:
+            configuration = StrategyConfiguration.model_validate(item)
+            if configuration.id != configuration_id:
+                continue
+            if not configuration.enabled:
+                return f"Strategy {configuration.name} has been disabled since this approval was asked."
+            if not configuration.live_orders:
+                return f"Strategy {configuration.name} has been switched to paper since this approval was asked."
+            return None
+        return None
+
+    @classmethod
     async def paper_only_types(cls, session: AsyncSession) -> tuple[str, ...]:
         """Strategy types stored with live_orders=false, enabled or not.
 

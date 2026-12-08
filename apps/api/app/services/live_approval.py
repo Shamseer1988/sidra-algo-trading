@@ -227,6 +227,16 @@ async def _maybe_entry_gate(redis: Redis):  # noqa: ANN202
         yield type("_Gate", (), {"held": True, "block_reason": None})()
 
 
+async def _strategy_refusal(session: AsyncSession, paper_signal_id) -> str | None:  # noqa: ANN001
+    """Why the signal's strategy may no longer trade live, or None if it still may."""
+    from app.services.strategy_registry import StrategyRegistry
+
+    snapshot = await session.scalar(select(PaperSignal.strategy_snapshot).where(PaperSignal.id == paper_signal_id))
+    configuration = (snapshot or {}).get("configuration") if isinstance(snapshot, dict) else None
+    configuration_id = configuration.get("id") if isinstance(configuration, dict) else None
+    return await StrategyRegistry.withdrawn_from_live(session, configuration_id)
+
+
 async def decide_live_approval(
     session: AsyncSession,
     settings: Settings,
@@ -285,6 +295,16 @@ async def decide_live_approval(
         )
         await session.commit()
         return ApprovalDecisionResult(BLOCKED, approval.block_reason)
+
+    # Likewise the strategy: switched to paper or off between the question and
+    # the tap, it must not reach the broker through an answer already in flight.
+    if approval.paper_signal_id is not None:
+        refusal = await _strategy_refusal(session, approval.paper_signal_id)
+        if refusal is not None:
+            approval.status = BLOCKED
+            approval.block_reason = refusal[:500]
+            await session.commit()
+            return ApprovalDecisionResult(BLOCKED, f"{refusal} Nothing was sent.")
 
     approval.decision = "APPROVE"
     # Mark it used before submitting. If the submission raises, the approval is
