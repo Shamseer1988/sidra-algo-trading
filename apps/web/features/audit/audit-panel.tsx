@@ -26,7 +26,13 @@ export function AuditPanel({
 }) {
   const [rows, setRows] = useState<AuditLog[]>([]);
   const [loading, setLoading] = useState(true);
+  const [typed, setTyped] = useState("");
+  // What is searched for: the box's text once typing pauses, so a word is one request.
   const [search, setSearch] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(typed), 300);
+    return () => window.clearTimeout(timer);
+  }, [typed]);
   const [eventType, setEventType] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
@@ -102,8 +108,8 @@ export function AuditPanel({
             type="search"
             aria-label="Search audit events"
             placeholder="Search event, message or IP…"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
             className="field-input pl-9 py-2 text-xs"
           />
         </label>

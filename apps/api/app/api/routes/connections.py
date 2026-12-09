@@ -267,8 +267,10 @@ async def _zerodha_view(settings) -> ZerodhaView:  # noqa: ANN001
 async def _roles(upstox_label: str) -> list[BrokerRole]:
     from app.services.desks import SWING_DESK
     from app.services.live_execution_gateway import selected_live_broker, upstox_account_for
+    from app.services.swing_live import live_settings
 
     async with SessionLocal() as session:
+        swing_live = (await live_settings(session)).enabled
         live = (await selected_live_broker(session) or "NONE").upper()
         portfolio = (await selected_live_broker(session, SWING_DESK) or "NONE").upper()
         try:
@@ -298,7 +300,15 @@ async def _roles(upstox_label: str) -> list[BrokerRole]:
                 "Settings > General: Swing & portfolio desk broker (SAME follows Live broker) and Swing Upstox account."
             ),
         ),
-        BrokerRole(job="Swing desk", broker="Paper only", note="No swing order reaches any broker."),
+        BrokerRole(
+            job="Swing desk",
+            broker=label(portfolio, swing_label) if swing_live else "Paper only",
+            note=(
+                "Swing desk > Live desk is on: an order you approve is sent to this broker."
+                if swing_live
+                else "No swing order reaches any broker: Swing desk > Live desk is off."
+            ),
+        ),
         BrokerRole(
             job="Monthly SIP desk (manual mode)",
             broker="Zerodha, read-only",

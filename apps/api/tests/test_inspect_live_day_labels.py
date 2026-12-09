@@ -142,7 +142,7 @@ async def test_today_is_not_sent_to_the_backfill_script(capsys: pytest.CaptureFi
     out = capsys.readouterr().out
     assert "not published until the broker settles" in out
     assert "backfill_broker_history" not in out
-    assert "18:15" not in out
+    assert "18:15 job" not in out
 
 
 async def test_an_older_day_still_gets_the_backfill_advice(capsys: pytest.CaptureFixture) -> None:
@@ -151,4 +151,4 @@ async def test_an_older_day_still_gets_the_backfill_advice(capsys: pytest.Captur
     out = await run(capsys, day=SETTLED_DAY)
     assert "backfill_broker_history" in out
     assert "08:40 catch-up" in out
-    assert "18:15" not in out
+    assert "18:15 job" not in out

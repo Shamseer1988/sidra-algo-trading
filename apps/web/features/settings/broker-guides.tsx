@@ -24,7 +24,7 @@ export const BROKER_GUIDES: Record<"upstox" | "fyers" | "firstock" | "zerodha", 
     title: "Upstox: connect the API",
     steps: [
       "Log in to the Upstox Developer Console (account.upstox.com/developer/apps) as the account owner and create a new app.",
-      "Redirect URL: https://192.168.150.50:8443/upstox/callback, exactly as entered here.",
+      "Redirect URL: {redirect}, exactly as entered here.",
       "Static IP: enter the NAS's static public IP in the app's IP field and save.",
       "Copy the API key and API secret into this window.",
       "For the 8:30 AM auto-login: in the Upstox app, Profile > Security > enable TOTP. Copy the text key shown under the QR code before scanning it; that key is the TOTP secret. Add the login mobile and 6-digit PIN, and tick Morning auto-login.",
@@ -41,7 +41,7 @@ export const BROKER_GUIDES: Record<"upstox" | "fyers" | "firstock" | "zerodha", 
     title: "Fyers: connect the API",
     steps: [
       "Log in to the Fyers API dashboard (fyers.in > API dashboard > User apps) and create an app.",
-      "Redirect URL: https://192.168.150.50:8443/fyers/callback, exactly as entered here.",
+      "Redirect URL: {redirect}, exactly as entered here.",
       "Static IP: update the static IP in the API dashboard, then activate the trading app. Fyers issues new app credentials after the IP is updated, so copy the App ID and Secret ID after this step.",
       "Enter the App ID (e.g. XB12345-100), Secret ID, your Fyers client ID and your 4-digit PIN here. Tick Morning token refresh.",
       "Save, press Log in to Fyers and finish the Fyers login (with its TOTP) in the browser. You come back here with a token.",
@@ -78,7 +78,7 @@ export const BROKER_GUIDES: Record<"upstox" | "fyers" | "firstock" | "zerodha", 
     title: "Zerodha: connect Kite Connect (read-only, for the monthly SIP desk)",
     steps: [
       "Log in to developers.kite.trade with the NRI (Non-PIS) Zerodha account and create an app on the Personal plan (free). The paid Connect plan is not needed: market data comes from Upstox.",
-      "Redirect URL: https://192.168.150.50:8443/zerodha/callback, exactly as entered here.",
+      "Redirect URL: {redirect}, exactly as entered here.",
       "Copy the API key and API secret into this window and Save.",
       "Press Log in to Zerodha and sign in on Kite (password and TOTP). You come back here with a token for the day.",
       "Press Check connection: it confirms the client ID's last three characters and how many holdings it sees.",
@@ -97,8 +97,10 @@ export const BROKER_GUIDES: Record<"upstox" | "fyers" | "firstock" | "zerodha", 
   },
 };
 
-export function BrokerGuide({ broker }: { broker: keyof typeof BROKER_GUIDES }) {
+/** `redirect` is the saved redirect URL; with none saved, the address this page was opened at is the one to use. */
+export function BrokerGuide({ broker, redirect }: { broker: keyof typeof BROKER_GUIDES; redirect?: string | null }) {
   const guide = BROKER_GUIDES[broker];
+  const callback = redirect || `${window.location.origin}/${broker}/callback`;
   return (
     <details className="mt-5 rounded-md border border-slate-800 bg-slate-950/40 p-4 text-sm" data-testid={`guide-${broker}`}>
       <summary className="flex cursor-pointer items-center gap-2 font-semibold text-white">
@@ -107,7 +109,7 @@ export function BrokerGuide({ broker }: { broker: keyof typeof BROKER_GUIDES }) 
       </summary>
       <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-xs leading-5 text-slate-300">
         {guide.steps.map((step) => (
-          <li key={step}>{step}</li>
+          <li key={step}>{step.replace("{redirect}", callback)}</li>
         ))}
       </ol>
       <ul className="mt-3 list-disc space-y-1 pl-5 text-xs leading-5 text-slate-400">

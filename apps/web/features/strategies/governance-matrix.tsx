@@ -110,7 +110,7 @@ export function GovernanceMatrix({ refreshKey }: { refreshKey?: unknown }) {
           <div className="flex items-start gap-3">
             <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
             <div>
-              <p className="eyebrow">Strategy Audit &amp; Lifecycle Governance (Part 4 / 13)</p>
+              <p className="eyebrow">Strategy Audit &amp; Lifecycle Governance</p>
               <h3 className="font-semibold text-white">Backtest vs. Holdout vs. Forward Paper vs. Actual Live</h3>
               <p className="mt-1 text-xs text-slate-400">
                 Historical backtests, sealed holdouts, forward paper runs, and actual live executions are strictly

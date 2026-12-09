@@ -238,9 +238,13 @@ export function PortfolioLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; o
   );
 }
 
+/** The year in India, which on New Year's Eve is not always the browser's. */
+const istYear = () => Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Kolkata", year: "numeric" }).format(new Date()));
+
 export function NseCalendarPanel({ isAdmin, onMessage }: { isAdmin: boolean; onMessage: (m: string) => void }) {
   const [cal, setCal] = useState<NseCalendar | null>(null);
-  const [year, setYear] = useState(String(new Date().getFullYear() + 1));
+  const next = String(istYear() + 1);
+  const [year, setYear] = useState(next);
   const [text, setText] = useState("");
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
@@ -257,7 +261,6 @@ export function NseCalendarPanel({ isAdmin, onMessage }: { isAdmin: boolean; onM
     void load();
   }, [load]);
   if (!cal) return null;
-  const next = String(new Date().getFullYear() + 1);
   const parsed = text
     .split("\n")
     .map((row) => row.trim())

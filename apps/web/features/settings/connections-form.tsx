@@ -402,7 +402,7 @@ function UpstoxCard({
         <li>Save. Make the account active, then press <strong>Log in to Upstox</strong> once, and <strong>Check connection</strong>.</li>
         {selected === "2" && <li>Account 2 never uses the server file&apos;s values (except the redirect URL): a field left empty here is empty.</li>}
       </ol>
-      <BrokerGuide broker="upstox" />
+      <BrokerGuide broker="upstox" redirect={upstox.fields.find((field) => field.name === "redirect_uri")?.shown} />
 
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
         {upstox.fields.map((field) => (
@@ -644,7 +644,7 @@ function SingleBrokerCard({
         </span>
       </div>
 
-      <BrokerGuide broker={broker} />
+      <BrokerGuide broker={broker} redirect={fields.find((field) => field.name === "redirect_uri")?.shown} />
 
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
         {fields.map((field) => (

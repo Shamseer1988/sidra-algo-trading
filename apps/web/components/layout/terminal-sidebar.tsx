@@ -43,7 +43,8 @@ export function TerminalSidebar({
           // it, so arriving there from the header or a cross-link never leaves
           // the menu contradicting the page.
           const holdsActive = section.items.some((item) => item.id === active);
-          const open = !section.collapsible || adminOpen || holdsActive;
+          // Collapsed to icons, its heading and arrow are hidden, so nothing could open it.
+          const open = !section.collapsible || adminOpen || holdsActive || collapsed;
           return (
             <div key={section.label} className="mb-5">
               {section.collapsible ? (

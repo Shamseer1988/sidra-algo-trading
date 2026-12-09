@@ -242,6 +242,19 @@ async def test_the_view_lists_who_does_what():
     assert jobs["Market data (scanner feed)"].startswith("Upstox")
 
 
+async def test_the_view_says_when_the_swing_desk_is_live(monkeypatch):
+    from app.services import swing_live
+
+    async def on(_session):
+        return swing_live.SwingLiveSettings(enabled=True)
+
+    monkeypatch.setattr(swing_live, "live_settings", on)
+    view = await routes.connections(env(), SimpleNamespace(id=None))
+    role = next(role for role in view.roles if role.job == "Swing desk")
+    assert role.broker != "Paper only"
+    assert "approve" in role.note
+
+
 def test_login_code_cannot_place_and_upstox_orders_ignore_other_brokers():
     # Phase 3 lets the live gateway read Fyers/Firstock screen credentials on
     # purpose. What must stay true: the login module cannot place, and the

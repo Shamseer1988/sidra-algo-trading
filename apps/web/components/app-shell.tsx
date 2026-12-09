@@ -274,7 +274,7 @@ export function AppShell() {
   const canOperate = user?.role === "ADMIN" || user?.role === "TRADER";
   const isAdmin = user?.role === "ADMIN";
   const services = useMemo(() => overview && scanner ? [
-    ["Application API", overview.api, Wifi], ["PostgreSQL", overview.database, Database], ["Redis", overview.redis, Activity], ["Scanner", { status: scanner.status, detail: scanner.detail }, Radio], ["Market data", overview.market_data, Radio], ["Firstock", overview.firstock, Radio], ["Telegram", overview.telegram, BellRing],
+    ["Application API", overview.api, Wifi], ["PostgreSQL", overview.database, Database], ["Redis", overview.redis, Activity], ["Scanner", { status: scanner.status, detail: scanner.detail }, Radio], ["Market data", overview.market_data, Radio], ...(overview.firstock.status === "not_configured" ? [] : [["Firstock", overview.firstock, Radio] as const]), ["Telegram", overview.telegram, BellRing],
   ] as const : [], [overview, scanner]);
 
   const selectWorkspace = (workspace: WorkspaceId) => {
@@ -332,7 +332,7 @@ export function AppShell() {
       content = <RiskCenter safety={safety} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
       break;
     case "settings":
-      content = <SettingsPanel tab={showing ?? "setup"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} onNavigate={selectWorkspace} telegram={telegram} onTelegram={() => void telegramAction()} onRegisterWebhook={() => void registerTelegramWebhook()} desks={desks} onOpen={(workspace, next) => { selectWorkspace(workspace as WorkspaceId); if (next) setTab(next); }} />;
+      content = <SettingsPanel tab={showing ?? "setup"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} telegram={telegram} onTelegram={() => void telegramAction()} onRegisterWebhook={() => void registerTelegramWebhook()} desks={desks} onOpen={(workspace, next) => { selectWorkspace(workspace as WorkspaceId); if (next) setTab(next); }} />;
       break;
     case "swing":
       content = <SwingWorkspace tab={showing ?? "portfolio"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;

@@ -198,7 +198,8 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
         </label>
         {benchmarkChanged && (
           <p className="mt-2 text-xs text-amber-400">
-            Changing the benchmark changes what the live RS Pullback calls &quot;strong&quot;. Its tested results were measured against NIFTY 50.
+            Changing the benchmark changes what every strategy that checks the market or relative strength calls &quot;strong&quot;. Tested
+            results were measured against NIFTY 50.
           </p>
         )}
       </article>
