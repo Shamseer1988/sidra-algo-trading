@@ -316,12 +316,21 @@ async def run_portfolio(settings, now: datetime) -> dict:  # noqa: ANN001
 
 
 async def announce(settings, report: EveningReport, logger) -> None:  # noqa: ANN001
-    from app.services.telegram import TelegramNotificationService
+    """The evening summary, on the bot saved in Settings > Connections (else ``.env``).
 
-    if not settings.telegram_chat_id:
-        return
+    Until 9 Dec 2026 this sent with the ``.env`` token, which went stale when the
+    bot token was rotated on the Connections screen: every summary since was
+    refused by Telegram (401) while every other alert, already on the saved
+    token, still arrived.
+    """
+    from app.services.telegram import TelegramNotificationService
+    from app.services.telegram_config import configured_settings
+
     try:
-        await TelegramNotificationService(settings).send_message(summary_message(report), parse_mode="HTML")
+        effective = await configured_settings(settings)
+        if not effective.telegram_is_configured:
+            return
+        await TelegramNotificationService(effective).send_message(summary_message(report), parse_mode="HTML")
     except Exception as exc:  # noqa: BLE001 - a missed message never stops the desk
         logger.warning("swing.telegram_failed", error=f"{type(exc).__name__}: {exc}")
 

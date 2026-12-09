@@ -635,3 +635,58 @@ def test_rolling_engine_benchmark_is_over_10x_faster_than_legacy_recompute() -> 
 
     speedup = legacy_sec / max(rolling_sec, 1e-6)
     assert speedup >= 8.0, f"Expected >=8x speedup, got {speedup:.2f}x (rolling={rolling_sec:.3f}s, legacy={legacy_sec:.3f}s)"
+
+
+async def test_a_quiet_minute_is_filled_even_when_the_next_minute_trades_before_the_flush() -> None:
+    """9 Dec 2026: a quiet share whose next trade came in the first seconds of the
+    next minute, before the 2-second flush, lost the quiet minute for good, and the
+    data-quality gate (0 missing minutes allowed) refused it for the rest of the day.
+    """
+    redis = _MemoryRedis()
+    calendar = TradingCalendar()
+    dq = MarketDataQualityService(_settings(), redis, calendar)  # type: ignore[arg-type]
+    emitted: list[CompletedCandle] = []
+
+    async def on_completed(c: CompletedCandle) -> None:
+        emitted.append(c)
+        if c.is_synthetic:
+            await dq.observe_synthetic(c)
+        else:
+            await dq.observe_completed(c)
+
+    agg = CandleAggregationService(60, on_completed, calendar=calendar, data_quality=dq)
+    t0 = datetime(2026, 8, 31, 3, 45, tzinfo=UTC)  # 09:15 IST
+    await redis.hset(CONNECTION_STATE_KEY, status="LIVE")
+
+    await agg.consume(MarketTick("NSE_EQ|ACTIVE", Decimal("500"), 100, t0 + timedelta(seconds=10), t0 + timedelta(seconds=10)))
+    await agg.consume(MarketTick("NSE_EQ|QUIET", Decimal("150"), 20, t0 + timedelta(seconds=12), t0 + timedelta(seconds=12)))
+    t_flush0 = t0 + timedelta(minutes=1, seconds=2)
+    await redis.set(LAST_TICK_KEY, t_flush0.isoformat())
+    await agg.flush_expired(t_flush0)
+
+    # Minute 1: only ACTIVE trades.
+    t1 = t0 + timedelta(minutes=1, seconds=15)
+    await agg.consume(MarketTick("NSE_EQ|ACTIVE", Decimal("502"), 250, t1, t1))
+
+    # 09:17:00.5 -- QUIET trades in minute 2 *before* the flush that would fill minute 1.
+    early = t0 + timedelta(minutes=2, milliseconds=500)
+    await agg.consume(MarketTick("NSE_EQ|ACTIVE", Decimal("503"), 300, early, early))
+    await agg.consume(MarketTick("NSE_EQ|QUIET", Decimal("151"), 30, early, early))
+
+    t_flush1 = t0 + timedelta(minutes=2, seconds=2)
+    await redis.set(LAST_TICK_KEY, t_flush1.isoformat())
+    await agg.flush_expired(t_flush1)
+
+    synths = [c for c in emitted if c.is_synthetic and c.instrument_token == "NSE_EQ|QUIET"]
+    assert len(synths) == 1
+    assert synths[0].opened_at == t0 + timedelta(minutes=1)
+    assert synths[0].close == Decimal("150")  # carried from minute 0, not the new minute's price
+
+    # Minute 2 completes; the share is still GOOD, with nothing missing.
+    t_flush2 = t0 + timedelta(minutes=3, seconds=2)
+    await agg.consume(MarketTick("NSE_EQ|ACTIVE", Decimal("504"), 400, t_flush2, t_flush2))
+    await redis.set(LAST_TICK_KEY, t_flush2.isoformat())
+    await agg.flush_expired(t_flush2)
+    snap = dq.snapshot("NSE_EQ|QUIET", t0 + timedelta(minutes=3, seconds=1))
+    assert snap.missing_data_minutes == 0
+    assert snap.state != DataQualityState.INVALID

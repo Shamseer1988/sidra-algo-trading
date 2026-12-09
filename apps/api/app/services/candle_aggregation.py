@@ -282,7 +282,15 @@ class CandleAggregationService:
         prev_session = prev_bucket.astimezone(MARKET_TIMEZONE).date()
         closed_at = prev_bucket + timedelta(seconds=self._timeframe_seconds)
         for token, (last_session, last_close) in list(self._last_close.items()):
-            if last_session != prev_session or token in self._open:
+            if last_session != prev_session:
+                continue
+            # Skip only while the quiet minute itself is still being built. A candle
+            # already open for the *next* minute means the share traded early in it,
+            # before this flush ran; skipping then (as until 9 Dec 2026) left the
+            # quiet minute missing for good, and the data-quality gate, which allows
+            # no missing minute, refused the share for the rest of the session.
+            open_candle = self._open.get(token)
+            if open_candle is not None and open_candle.opened_at <= prev_bucket:
                 continue
             if self._data_quality.has_bucket(token, prev_session, prev_bucket):
                 continue
