@@ -39,5 +39,7 @@ def test_keyed_secrets_and_bearer_and_db_password_are_scrubbed() -> None:
 def test_the_pipeline_renders_tracebacks_before_json() -> None:
     app_logging.configure_logging("INFO")
     processors = structlog.get_config()["processors"]
-    names = [getattr(p, "__name__", type(p).__name__) for p in processors]
-    assert names.index("format_exc_info") < names.index("_redact_exception") < names.index("JSONRenderer")
+    render = processors.index(structlog.processors.format_exc_info)
+    scrub = processors.index(app_logging._redact_exception)
+    json_at = next(i for i, p in enumerate(processors) if isinstance(p, structlog.processors.JSONRenderer))
+    assert render < scrub < json_at
