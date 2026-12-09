@@ -1310,7 +1310,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await page.getByRole("table", { name: "misses" }).getByRole("button", { name: "Inspect INFY" }).click();
     await expect(page.getByText("Failed conditions")).toBeVisible();
     await expect(page.locator("aside ul li").filter({ hasText: "EMA spread indicates choppy market" })).toBeVisible();
-    await expect(page.getByTestId("setup-chart")).toContainText(/₹[d,.]+₹[d,.]+/);
+    await expect(page.getByTestId("setup-chart")).toContainText(/₹[\d,.]+₹[\d,.]+/);
     await page.keyboard.press("Escape");
     await page.getByRole("table", { name: "signals" }).getByRole("button", { name: /Inspect/ }).first().click();
     for (const level of ["Entry", "Stop", "Target"]) await expect(page.getByTestId("setup-chart")).toContainText(level);
@@ -1724,7 +1724,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(page.getByText("Live submission is held shut.")).toBeVisible();
     await expect(page.getByText("No broker submission adapter is implemented.")).toBeVisible();
     await page.getByRole("button", { name: "Record review" }).click();
-    await expect(page.getByText("Recording a review arms nothing.")).toBeVisible();
+    await expect(page.getByText(/Live-readiness review recorded.*arms nothing/)).toBeVisible();
   });
 
   test("5g2. Live gates: an armed account is not described as held shut", async ({ page }) => {
