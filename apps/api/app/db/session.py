@@ -96,7 +96,13 @@ def _resolved_db_url(url: str, *, sleep=time.sleep) -> str:  # noqa: ANN001 - in
 
 settings = get_settings()
 engine = create_async_engine(
-    _resolved_db_url(str(settings.database_url)), pool_pre_ping=True, pool_size=10, max_overflow=10
+    _resolved_db_url(str(settings.database_url)),
+    pool_pre_ping=True,
+    # The VM workers reach Postgres through a tunnel, where an idle connection can
+    # die without either end being told. Half an hour is the oldest one kept.
+    pool_recycle=1800,
+    pool_size=10,
+    max_overflow=10,
 )
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 

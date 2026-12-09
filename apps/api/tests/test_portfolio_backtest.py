@@ -148,7 +148,7 @@ async def test_the_route_queues_with_an_audit_entry_and_refuses_bad_input(monkey
     session = AsyncMock()
     added = []
     session.add = added.append
-    monkeypatch.setattr(portfolio_routes, "_research_gate_open", lambda _settings: True)
+    monkeypatch.setattr(portfolio_routes, "_research_gate_open", AsyncMock(return_value=True))
     monkeypatch.setattr(pbt, "recent", AsyncMock(return_value=[]))
     queued = AsyncMock()
     monkeypatch.setattr(pbt, "enqueue", queued)

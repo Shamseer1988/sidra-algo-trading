@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { api, type CloseAllResult, type TradingStatus } from "../../components/api";
 import { Modal } from "../../components/modal";
+import { usePolling } from "../../lib/use-polling";
 
 /**
  * Is it trading, and if not, what is in the way.
@@ -75,17 +76,14 @@ export function TradingCard({
 
   useEffect(() => {
     void load();
-    // Polled because the things that change it — a lapsed activation, a
-    // reconciliation going stale, the scanner dying — all happen without
-    // anybody pressing anything on this screen.
     const onSync = () => void load();
     window.addEventListener("sidra:controls-saved", onSync);
-    const timer = setInterval(() => void load(), 20000);
-    return () => {
-      window.removeEventListener("sidra:controls-saved", onSync);
-      clearInterval(timer);
-    };
+    return () => window.removeEventListener("sidra:controls-saved", onSync);
   }, [load, refreshKey]);
+  // Polled because the things that change it — a lapsed activation, a
+  // reconciliation going stale, the scanner dying — all happen without
+  // anybody pressing anything on this screen.
+  usePolling(load, 20000);
 
   // Rendered even with no status. An operator who cannot be told what is
   // happening is exactly the operator most likely to want to stop everything.

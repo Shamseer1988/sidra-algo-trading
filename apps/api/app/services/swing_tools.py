@@ -74,11 +74,11 @@ def market_hours(now: datetime | None = None) -> bool:
 MARKET_HOURS_REFUSAL = "Market hours: this waits until after 3:35 PM IST, so it never slows the intraday scanner."
 
 
-def research_gate(settings: Settings, now: datetime | None = None) -> research_jobs.Gate:
+async def research_gate(session: AsyncSession, settings: Settings, now: datetime | None = None) -> research_jobs.Gate:
     """Whether the research worker may start a job now: the window every research job waits for."""
-    from app.services.trading_calendar import TradingCalendar
+    from app.services.trading_calendar import load_trading_calendar
 
-    return research_jobs.research_allowed(now or datetime.now(UTC), TradingCalendar.from_settings(settings))
+    return research_jobs.research_allowed(now or datetime.now(UTC), await load_trading_calendar(session, settings))
 
 
 # --- job state ---------------------------------------------------------------------
@@ -207,7 +207,13 @@ async def finish_fetch(status: str, detail: str) -> None:
 
 
 async def coverage_report(settings: Settings, years: int = 2) -> dict:
-    from app.services.swing_data import confirmed_adjustments, coverage, load_daily, suspected_splits
+    from app.services.swing_data import (
+        confirmed_adjustments_many,
+        coverage,
+        load_daily,
+        load_daily_many,
+        suspected_splits,
+    )
     from app.services.swing_universe import nifty200
 
     to_date = datetime.now(MARKET_TIMEZONE).date()
@@ -217,8 +223,11 @@ async def coverage_report(settings: Settings, years: int = 2) -> dict:
     async with SessionLocal() as session:
         index = await load_daily(session, settings.upstox_nifty_benchmark_key, from_date=from_date)
         reference = [bar.session_date for bar in index]
+        tokens = [member.instrument_token for member in members]
+        daily = await load_daily_many(session, tokens, from_date=from_date)
+        events = await confirmed_adjustments_many(session, tokens)
         for member in members:
-            bars = await load_daily(session, member.instrument_token, from_date=from_date)
+            bars = daily[member.instrument_token]
             result = coverage(member.instrument_token, bars, reference)
             status = (
                 "empty"
@@ -240,7 +249,7 @@ async def coverage_report(settings: Settings, years: int = 2) -> dict:
                     "status": status,
                 }
             )
-            confirmed = {event.ex_date for event in await confirmed_adjustments(session, member.instrument_token)}
+            confirmed = {event.ex_date for event in events[member.instrument_token]}
             for suspect in suspected_splits(bars):
                 suspects.append(
                     {

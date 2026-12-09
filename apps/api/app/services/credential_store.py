@@ -61,7 +61,7 @@ UPSTOX_FIELDS: tuple[FieldSpec, ...] = (
         "upstox_redirect_uri",
         "Redirect URL",
         "text",
-        "Must match the app's redirect URL in Upstox exactly, e.g. https://your-host/api/v1/market-data/upstox/callback.",
+        "Must match the app's redirect URL in Upstox exactly: this site's address followed by /upstox/callback.",
     ),
     FieldSpec(
         "mobile_number",
@@ -104,7 +104,7 @@ FYERS_FIELDS: tuple[FieldSpec, ...] = (
         "fyers_redirect_uri",
         "Redirect URL",
         "text",
-        "Must match the app's redirect URL in Fyers exactly, e.g. https://192.168.150.50:8443/fyers/callback.",
+        "Must match the app's redirect URL in Fyers exactly: this site's address followed by /fyers/callback.",
     ),
     FieldSpec("client_id", "fyers_client_id", "Fyers client ID", "identifier", "Your Fyers login ID, e.g. XB12345."),
     FieldSpec("pin", "fyers_pin", "Login PIN", "secret", "The 4-digit Fyers PIN, used for the morning token refresh."),
@@ -148,7 +148,7 @@ ZERODHA_FIELDS: tuple[FieldSpec, ...] = (
         "zerodha_redirect_uri",
         "Redirect URL",
         "text",
-        "Must match the app's redirect URL in Kite exactly, e.g. https://192.168.150.50:8443/zerodha/callback.",
+        "Must match the app's redirect URL in Kite exactly: this site's address followed by /zerodha/callback.",
     ),
 )
 

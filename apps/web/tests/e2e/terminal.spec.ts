@@ -1310,6 +1310,11 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await page.getByRole("table", { name: "misses" }).getByRole("button", { name: "Inspect INFY" }).click();
     await expect(page.getByText("Failed conditions")).toBeVisible();
     await expect(page.locator("aside ul li").filter({ hasText: "EMA spread indicates choppy market" })).toBeVisible();
+    await expect(page.getByTestId("setup-chart")).toContainText(/₹[\d,.]+₹[\d,.]+/);
+    await page.keyboard.press("Escape");
+    await page.getByRole("table", { name: "signals" }).getByRole("button", { name: /Inspect/ }).first().click();
+    for (const level of ["Entry", "Stop", "Target"]) await expect(page.getByTestId("setup-chart")).toContainText(level);
+    await shot(page, "setup-chart");
   });
 
   test("4c. Scanner: every check is paged and filtered by the server", async ({ page }) => {
@@ -1689,7 +1694,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
 
     await go(page, "Risk");
     await expect(page.getByRole("heading", { name: "Risk", exact: true })).toBeVisible();
-    await expect(page.getByText(/Reservation capacity gates every simulated entry/)).toBeVisible();
+    await expect(page.getByText(/The emergency stop, the live gates and today/)).toBeVisible();
     await expect(page.getByText("₹500 / ₹1,000")).toBeVisible();
     await expect(page.getByText("1/3")).toBeVisible();
     await expect(page.getByText("₹8,768")).toBeVisible();
@@ -1719,7 +1724,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(page.getByText("Live submission is held shut.")).toBeVisible();
     await expect(page.getByText("No broker submission adapter is implemented.")).toBeVisible();
     await page.getByRole("button", { name: "Record review" }).click();
-    await expect(page.getByText("Recording a review arms nothing.")).toBeVisible();
+    await expect(page.getByText(/Live-readiness review recorded.*arms nothing/)).toBeVisible();
   });
 
   test("5g2. Live gates: an armed account is not described as held shut", async ({ page }) => {
@@ -3298,6 +3303,8 @@ test.describe("Connections", () => {
     await expect(fyers).toContainText("Orders through Fyers: only when it is the live broker");
     await page.getByTestId("guide-fyers").locator("summary").click();
     await expect(page.getByTestId("guide-fyers")).toContainText("static IP");
+    // No address is saved for Fyers here, so the guide gives this site's own.
+    await expect(page.getByTestId("guide-fyers")).toContainText("Redirect URL: http://localhost:3100/fyers/callback");
     await fyers.getByLabel("App ID").fill("XB12345-100");
     await fyers.getByLabel("Login PIN").fill("4321");
     await fyers.getByRole("button", { name: "Save Fyers" }).click();
@@ -3350,8 +3357,16 @@ test.describe("Connections", () => {
 });
 
 test.describe("Swing trading settings", () => {
+  test("the section shows only while the swing desk is on", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.goto("/#settings/general");
+    await expect(page.getByTestId("settings-sections").getByRole("button", { name: "Intraday trading" })).toBeVisible();
+    await expect(page.getByTestId("settings-sections").getByRole("button", { name: "Swing trading" })).toHaveCount(0);
+  });
+
   test("capital and limits are set from the screen, and a save needs a reason", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: true, swing: true });
     const puts: Record<string, unknown>[] = [];
     await page.route("**/api/v1/settings/swing", async (route: Route) => {
       if (route.request().method() === "PUT") {
@@ -3922,7 +3937,7 @@ test.describe("Subscriptions", () => {
     await page.goto("/");
     await go(page, "Scanner & Universe", "Watchlist");
     await page.getByLabel("Benchmark index").selectOption("NSE_INDEX|Nifty Bank");
-    await expect(page.getByText(/changes what the live RS Pullback calls/)).toBeVisible();
+    await expect(page.getByText(/changes what every strategy that checks the market/)).toBeVisible();
     await page.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByTestId("save-confirm")).toContainText("Benchmark: NIFTY 50 → NIFTY BANK");
   });
@@ -3957,6 +3972,7 @@ for (const theme of ["light", "dark"] as const) {
     test("secondary text and headings read against their panel", async ({ page }) => {
       await page.addInitScript((value) => window.localStorage.setItem("sidra-theme", value), theme);
       await setupMockRoutes(page, "ADMIN");
+      await mockDesks(page, { intraday: true, swing: true });
       await page.goto("/");
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       for (const [workspace, tab] of THEME_SCREENS) {
@@ -4608,5 +4624,123 @@ test.describe("Monthly portfolio backtest from the UI", () => {
     await expect(panel.getByTestId("backtest-status")).toContainText("V1_MOM20: Queued for the research VM");
     await expect(panel.getByRole("button", { name: "Run backtest" })).toBeDisabled();
     await expect(panel.getByTestId("backtest-runs")).toContainText("queued");
+  });
+});
+
+test.describe("Close all positions", () => {
+  test("needs a reason and the typed words, then shows what happened to each position", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const posts: unknown[] = [];
+    await page.route("**/api/v1/safety/close-all", async (route: Route) => {
+      posts.push(route.request().postDataJSON());
+      await route.fulfill({
+        json: {
+          ran: true,
+          complete: false,
+          detail: "1 of 2 positions closed.",
+          cancelled: 2,
+          cancel_problems: ["Stop for INFY could not be cancelled"],
+          lines: [
+            { symbol: "SBIN", action: "CLOSED", detail: "5 sold at market" },
+            { symbol: "INFY", action: "FAILED", detail: "The broker refused the order" },
+          ],
+        },
+      });
+    });
+    await page.goto("/");
+    await go(page, "Risk");
+    await page.getByTestId("close-all-open").click();
+    const confirm = page.getByTestId("close-all-confirm");
+    await expect(confirm).toBeDisabled();
+    await page.getByTestId("close-all-typed").fill("CLOSE ALL");
+    await expect(confirm).toBeDisabled();
+    await page.getByRole("dialog").getByRole("textbox").first().fill("power cut at home");
+    await page.getByTestId("close-all-typed").fill("CLOSE");
+    await expect(confirm).toBeDisabled();
+    expect(posts).toEqual([]);
+
+    await page.getByTestId("close-all-typed").fill("close all");
+    await confirm.click();
+    const result = page.getByTestId("close-all-result");
+    await expect(result).toContainText("1 of 2 positions closed.");
+    await expect(result).toContainText("The broker refused the order");
+    await expect(result).toContainText("Stop for INFY could not be cancelled");
+    expect(posts).toEqual([{ reason: "power cut at home", confirm: "close all" }]);
+    // One press, one request: the button is gone once there is a result.
+    await expect(confirm).toHaveCount(0);
+  });
+});
+
+test.describe("Navigation and links", () => {
+  test("the icon-only sidebar still reaches the admin screens", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.goto("/");
+    await page.getByTitle("Collapse sidebar").click();
+    await page.getByTitle("Audit log").click();
+    await expect(page.getByTestId("audit-panel")).toBeVisible();
+  });
+
+  test("the market data page links to Connections itself", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockConnections(page);
+    await page.goto("/#settings/data");
+    await page.getByRole("button", { name: /Open Settings › Connections/ }).click();
+    await expect(page.getByTestId("broker-roles")).toBeVisible();
+  });
+});
+
+test.describe("Background refresh", () => {
+  test("one socket for the visit, reopened when dropped, and market state only on the Scanner", async ({ page }) => {
+    await page.clock.install();
+    await setupMockRoutes(page, "ADMIN");
+    await mockStage3cPortfolio(page);
+    const asked: string[] = [];
+    page.on("request", (request) => asked.push(new URL(request.url()).pathname));
+    const count = (path: string) => asked.filter((item) => item === `/api/v1${path}`).length;
+    const sockets: { close: () => Promise<void> }[] = [];
+    await page.routeWebSocket("**/api/v1/events/scanner", (socket) => { sockets.push(socket); });
+
+    await page.goto("/");
+    await expect(page.getByTestId("portfolio-hero")).toContainText("V3_SHARPE_MOM20");
+    await expect.poll(() => sockets.length).toBeGreaterThan(0);
+    // React's development mode mounts twice; what matters is that polling adds none.
+    const opened = sockets.length;
+    const polls = count("/auth/me");
+    const desks = count("/portfolio/live");
+    for (let turn = 1; turn <= 3; turn += 1) {
+      await page.clock.runFor(15000);
+      await expect.poll(() => count("/auth/me")).toBeGreaterThanOrEqual(polls + turn);
+    }
+    expect(sockets.length).toBe(opened);
+    expect(count("/portfolio/live")).toBe(desks);
+    expect(count("/market-data/regime")).toBe(0);
+
+    await sockets[sockets.length - 1].close();
+    await expect.poll(async () => { await page.clock.runFor(2000); return sockets.length; }).toBe(opened + 1);
+
+    await go(page, "Scanner & Universe");
+    await expect.poll(() => count("/market-data/regime")).toBeGreaterThan(0);
+    const regime = count("/market-data/regime");
+    await page.clock.runFor(15000);
+    await expect.poll(() => count("/market-data/regime")).toBeGreaterThan(regime);
+  });
+
+  test("a hidden tab asks for nothing and catches up when it is shown", async ({ page }) => {
+    await page.clock.install();
+    await setupMockRoutes(page, "ADMIN");
+    let polls = 0;
+    page.on("request", (request) => { if (request.url().endsWith("/api/v1/auth/me")) polls += 1; });
+    await page.goto("/");
+    await expect(page.getByTestId("safety-perimeter")).toBeVisible();
+    const show = (hidden: boolean) => page.evaluate((value) => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => value });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+    await show(true);
+    const before = polls;
+    await page.clock.runFor(60000);
+    expect(polls).toBe(before);
+    await show(false);
+    await expect.poll(() => polls).toBe(before + 1);
   });
 });

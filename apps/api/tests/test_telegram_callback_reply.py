@@ -10,8 +10,12 @@ easy to get subtly wrong: the heading must never contradict the detail. A tick
 over a refusal is worse than no reply, because it is believed.
 """
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
 
+from app.api.routes import telegram as telegram_routes
 from app.api.routes.telegram import (
     _LIVE_STATUS_KINDS,
     _REPLY_HEADINGS,
@@ -159,3 +163,26 @@ async def test_an_unauthorised_sender_is_told_no_but_cannot_post_to_the_chat() -
     await _deliver_reply(notifier, "cb-1", CallbackReply(ERROR_KIND, "Command rejected"), announce=False)
     assert notifier.answered == [("cb-1", "Command rejected")]
     assert notifier.sent == []
+
+
+# --- plain text from an allowed user ----------------------------------------------
+
+
+@pytest.mark.parametrize(("sender", "expected"), [(7, "Send /stop"), (8, None)])
+async def test_plain_text_from_an_allowed_user_is_not_called_unauthorised(monkeypatch, sender, expected) -> None:
+    """Text the bot does not know used to answer "this sender is not on the allow list" to someone who is."""
+    effective = SimpleNamespace(telegram_webhook_secret="s", telegram_allowed_users={7}, telegram_chat_id="1")
+    notifier = FakeNotifier()
+
+    async def configured(_settings):  # noqa: ANN001
+        return effective
+
+    session = SimpleNamespace(scalar=AsyncMock(return_value=None), add=lambda _row: None, commit=AsyncMock())
+    monkeypatch.setattr(telegram_routes, "configured_settings", configured)
+    monkeypatch.setattr(telegram_routes, "TelegramNotificationService", lambda _settings: notifier)
+    payload = {"update_id": 1, "message": {"text": "hello", "from": {"id": sender}, "chat": {"id": 1}}}
+    assert await telegram_routes.inbound_webhook(payload, None, session, effective, "s") == {"ok": True}
+    if expected is None:
+        assert notifier.sent == []
+    else:
+        assert expected in notifier.sent[0] and "allow list" not in notifier.sent[0]

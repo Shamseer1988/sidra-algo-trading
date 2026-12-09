@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import ApplicationSetting
 from app.services.swing_universe import nifty200
+from app.services.trading_calendar import TradingCalendar, runtime_calendar
 
 RESULTS_CALENDAR_KEY = "results_calendar"
 MARKET_OPEN, MARKET_CLOSE = time(9, 15), time(15, 30)
@@ -174,7 +175,7 @@ async def symbols_on(session: AsyncSession, day: date) -> frozenset[str] | None:
     return frozenset(entry.get("symbols", [])) if entry is not None else None
 
 
-def trading_day_check(settings) -> Callable[[date], bool]:  # noqa: ANN001
+def trading_day_check(calendar: TradingCalendar) -> Callable[[date], bool]:
     """Whether NSE trades on a day, from the app's trading calendar.
 
     A year the calendar has not been given a confirmed holiday list for falls
@@ -182,9 +183,6 @@ def trading_day_check(settings) -> Callable[[date], bool]:  # noqa: ANN001
     counted as a session (the strategy then has no candles that day and does
     nothing), never a missed results day.
     """
-    from app.services.trading_calendar import TradingCalendar
-
-    calendar = TradingCalendar.from_settings(settings)
 
     def check(d: date) -> bool:
         if calendar.year_is_usable(d.year):
@@ -282,7 +280,7 @@ async def refresh_from_nse(session_factory, settings, today: date, logger) -> di
     if not filings:
         logger.warning("results_calendar.nse_nothing_parsed", **meta)
         return {"ok": False, **meta}
-    days = event_days(filings, trading_day_check(settings))
+    days = event_days(filings, trading_day_check(await runtime_calendar(settings)))
     async with session_factory() as session:
         await merge(session, days, "nse", today)
         await session.commit()

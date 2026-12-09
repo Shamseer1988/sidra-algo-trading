@@ -2,10 +2,10 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Response, status
 from pydantic import BaseModel
-from redis.asyncio import Redis
 from sqlalchemy import text
 
 from app.core.config import get_settings
+from app.core.request_redis import request_redis
 from app.db.session import engine
 from app.services.research_worker_status import WORKER_HEARTBEAT_KEY, parse_heartbeat
 
@@ -41,7 +41,7 @@ async def _database_health() -> DependencyHealth:
 
 
 async def _redis_health() -> DependencyHealth:
-    redis = Redis.from_url(str(get_settings().redis_url), decode_responses=True)
+    redis = request_redis(get_settings().redis_url)
     try:
         await redis.ping()
         return DependencyHealth(status="healthy")
@@ -158,7 +158,7 @@ def workers_report(scanner: str | None, swing: str | None, research: str | None,
 @router.get("/workers", response_model=WorkersResponse)
 async def workers(response: Response) -> WorkersResponse:
     """503 when the scanner or the swing worker has stopped, or Redis cannot be read."""
-    redis = Redis.from_url(str(get_settings().redis_url), decode_responses=True)
+    redis = request_redis(get_settings().redis_url)
     try:
         scanner, swing, research = await redis.mget(SCANNER_HEARTBEAT_KEY, SWING_HEARTBEAT_KEY, WORKER_HEARTBEAT_KEY)
     except Exception:

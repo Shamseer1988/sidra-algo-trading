@@ -10,6 +10,7 @@ import {
   type PortfolioCurvePoint,
   type PortfolioHoldingRow,
   type PortfolioLivePlan,
+  type PortfolioLiveSettings,
   type PortfolioSectorSlice,
   type PortfolioSleevePlan,
 } from "../../components/api";
@@ -335,7 +336,7 @@ export function advisorReportHtml(data: PortfolioAnalytics, sleeves: PortfolioSl
   const rows = data.holdings
     .map(
       (h) =>
-        `<tr><td>${escapeHtml(h.symbol)}</td><td>${h.buy_date}</td><td>${h.quantity}</td><td>${rupees(h.cost)}</td><td>${rupees(h.value)}</td><td>${rupees(h.pnl)}</td><td>${h.weight_pct ?? "—"}%</td><td>${h.term}</td></tr>`,
+        `<tr><td>${escapeHtml(h.symbol)}</td><td>${h.buy_date}</td><td>${h.quantity}</td><td>${rupees(h.cost)}</td><td>${rupees(h.value)}</td><td>${rupees(h.pnl)}</td><td>${h.weight_pct === null ? "—" : `${h.weight_pct.toFixed(1)}%`}</td><td>${h.term}</td></tr>`,
     )
     .join("");
   const months = curve.points
@@ -383,6 +384,7 @@ export function PortfolioOverviewPanel({ onMessage }: { onMessage: (m: string) =
   const [data, setData] = useState<PortfolioAnalytics | null>(null);
   const [plan, setPlan] = useState<PortfolioLivePlan | null>(null);
   const [manual, setManual] = useState(true);
+  const [regime, setRegime] = useState<PortfolioLiveSettings["tax_regime"] | null>(null);
   const [sleeves, setSleeves] = useState<PortfolioSleevePlan | null>(null);
   const load = useCallback(async () => {
     const [analytics, live, sleeve] = await Promise.allSettled([api.portfolioAnalytics(), api.portfolioLive(), api.portfolioSleeves()]);
@@ -391,6 +393,7 @@ export function PortfolioOverviewPanel({ onMessage }: { onMessage: (m: string) =
     if (live.status === "fulfilled") {
       setPlan(live.value.plan);
       setManual(live.value.settings.mode === "MANUAL");
+      setRegime(live.value.settings.tax_regime);
     }
     if (sleeve.status === "fulfilled") setSleeves(sleeve.value);
   }, [onMessage]);
@@ -444,7 +447,7 @@ export function PortfolioOverviewPanel({ onMessage }: { onMessage: (m: string) =
       <div className="grid gap-4 xl:grid-cols-[2fr_1fr]">
         <div className="panel rounded-md p-4">
           <p className="eyebrow mb-3">Live holdings</p>
-          <HoldingsTable rows={data.holdings} tdsNote="NRI: on a sale the broker blocks provisional TDS (23.92% short-term, 14.95% long-term of the gain) until T+2. LTCG starts on day 366." />
+          <HoldingsTable rows={data.holdings} tdsNote={`${regime === "NRI_TDS" ? "NRI: on a sale the broker blocks provisional TDS (23.92% short-term, 14.95% long-term of the gain) until T+2. " : ""}LTCG starts on day 366.`} />
         </div>
         <div className="panel rounded-md p-4">
           <p className="eyebrow mb-3">Sector allocation</p>

@@ -43,9 +43,9 @@ from app.services.swing_data import (
     adjust_for_events,
     adjustments,
     backfill_daily_range,
-    confirmed_adjustments,
+    confirmed_adjustments_many,
     load_adjusted_daily,
-    load_daily,
+    load_daily_many,
 )
 from app.services.swing_paper import (
     EveningReport,
@@ -151,15 +151,9 @@ async def process(settings, now: datetime, *, new_entries: bool = True) -> list[
         # Raw candles, and the splits and bonuses in them: confirmed ones and, for
         # this paper desk, suspected ones (``swing_data.adjustments``). Adjusted per
         # evening below, so a catch-up run never sees a split before its day.
-        raw = {
-            member.instrument_token: await load_daily(session, member.instrument_token, from_date=since)
-            for member in members
-        }
-        splits = {
-            token: found
-            for token, bars in raw.items()
-            if (found := adjustments(bars, await confirmed_adjustments(session, token)))
-        }
+        raw = await load_daily_many(session, [member.instrument_token for member in members], from_date=since)
+        confirmed = await confirmed_adjustments_many(session, raw)
+        splits = {token: found for token, bars in raw.items() if (found := adjustments(bars, confirmed[token]))}
         events = list(
             (
                 await session.scalars(
@@ -237,12 +231,12 @@ async def live_evening(settings, now: datetime, day, *, seen, index, sectors, sy
     from app.services import swing_live
     from app.services.swing_paper import RESULTS_AVOID_DAYS, RESULTS_EXIT_DAYS, results_due, swing_modes
     from app.services.swing_strategies import STRATEGIES, Series
-    from app.services.trading_calendar import TradingCalendar
+    from app.services.trading_calendar import runtime_calendar
 
     try:
         if not await live_active():
             return  # off and holding nothing: the paper desk's evening is all there is
-        calendar = TradingCalendar.from_settings(settings)
+        calendar = await runtime_calendar(settings)
     except Exception:
         logger.exception("swing.live_evening_failed", day=day.isoformat())
         return

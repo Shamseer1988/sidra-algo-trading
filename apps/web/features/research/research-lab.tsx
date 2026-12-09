@@ -19,6 +19,7 @@ import {
   type ResearchWorkerStatus,
 } from "../../components/api";
 import { formatIstTimestamp, statusTone, titleCase } from "../../lib/formatting";
+import { usePolling } from "../../lib/use-polling";
 import { BacktestingWorkspace } from "../backtesting/backtesting-workspace";
 
 /**
@@ -847,11 +848,7 @@ function StudyRuns({ isAdmin, onMessage }: { isAdmin: boolean; onMessage: (messa
   const { data, loading, refresh } = useLoad(load, onMessage);
   const runs = useMemo(() => data ?? [], [data]);
   const active = runs.some((run) => run.job.status === "QUEUED" || run.job.status === "RUNNING");
-  useEffect(() => {
-    if (!active) return undefined;
-    const timer = window.setInterval(refresh, 15000);
-    return () => window.clearInterval(timer);
-  }, [active, refresh]);
+  usePolling(refresh, 15000, active);
   const queue = async (phase: "selection" | "holdout") => {
     try {
       await api.queueStudyRun("top_movers", phase);

@@ -4,6 +4,7 @@ import { FlaskConical, Play, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { api, type PortfolioBacktestResult, type PortfolioBacktestRun, type PortfolioBacktests } from "../../components/api";
+import { usePolling } from "../../lib/use-polling";
 import { DrawdownChart, GrowthChart } from "./portfolio-pro";
 
 const rupees = (value: number | null | undefined) =>
@@ -96,11 +97,7 @@ export function PortfolioBacktestPanel({ isAdmin, onMessage }: { isAdmin: boolea
   }, [load]);
 
   const active = data?.runs.some((run) => run.status === "queued" || run.status === "running") ?? false;
-  useEffect(() => {
-    if (!active) return;
-    const timer = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [active, load]);
+  usePolling(load, POLL_MS, active);
 
   async function run() {
     setBusy(true);

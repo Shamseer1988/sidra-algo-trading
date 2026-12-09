@@ -46,6 +46,7 @@ from app.api.routes import (
 from app.api.routes import settings as settings_routes
 from app.core.config import get_settings
 from app.core.logging import configure_logging
+from app.core.request_redis import close_request_redis
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
 from app.services.oms import reconcile_paper_oms
@@ -119,6 +120,7 @@ async def lifespan(_: FastAPI):
     if scheduler:
         scheduler.shutdown(wait=False)
         logger.info("shutdown.scheduler_stopped")
+    await close_request_redis()
     await engine.dispose()
     logger.info("application.stopped")
 

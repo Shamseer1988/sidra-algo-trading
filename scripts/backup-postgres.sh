@@ -27,36 +27,55 @@ cd "$PROJECT"
 mkdir -p backups
 LOG=backups/backup.log
 STAMP=$(date +%Y%m%d-%H%M%S)
-TMP="backups/.dump-$STAMP.sql"
+TMP="backups/.dump-$STAMP.sql.gz"
+FAILED="backups/.dump-$STAMP.failed"
 OUT="backups/intraday-sentinel-$STAMP.sql.gz"
 
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG"; }
 
+# The log keeps its last thousand lines once it passes 1 MB.
+if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 1048576 ]; then
+    tail -n 1000 "$LOG" > "$LOG.tmp" && cat "$LOG.tmp" > "$LOG"
+    rm -f "$LOG.tmp"
+fi
+# Left by a run that was cut off (a reboot, a full disk).
+find backups -name '.dump-*' -mtime +0 -delete
+
 log "starting"
 
-if ! docker compose exec -T postgres sh -lc \
-        'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$TMP" 2>> "$LOG"; then
-    log "ERROR: pg_dump failed"
-    rm -f "$TMP"
+# The dump carries users.password_hash and broker_credentials.encrypted_access_token.
+# Both are protected at rest, but the shared folder is world-readable by default.
+: > "$TMP"
+chmod 600 "$TMP"
+
+# Compressed as it is written, so the uncompressed dump never needs disk space. A pipe's
+# exit status is gzip's alone in POSIX sh, so a failed pg_dump leaves a marker file.
+if ! {
+    docker compose exec -T postgres sh -lc 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' 2>> "$LOG" \
+        || : > "$FAILED"
+} | gzip -c > "$TMP" || [ -e "$FAILED" ]; then
+    log "ERROR: pg_dump or gzip failed"
+    rm -f "$TMP" "$FAILED"
     exit 1
 fi
 
-# pg_dump can exit 0 after writing nothing useful; a schema-only dump already exceeds
-# MIN_BYTES, so anything smaller means the dump is not worth keeping.
-SIZE=$(wc -c < "$TMP")
+# Reading it all back proves the file is whole. pg_dump can also exit 0 after writing nothing
+# useful; a schema-only dump already exceeds MIN_BYTES, so anything smaller is not worth keeping.
+if ! gzip -t "$TMP" 2>> "$LOG"; then
+    log "ERROR: the compressed dump cannot be read back"
+    rm -f "$TMP"
+    exit 1
+fi
+SIZE=$(gzip -dc "$TMP" | wc -c)
 if [ "$SIZE" -lt "$MIN_BYTES" ]; then
     log "ERROR: dump is only $SIZE bytes, refusing to keep it"
     rm -f "$TMP"
     exit 1
 fi
 
-# Compress into place only once the dump is known good, so a partial file never lands in
-# backups/ looking like a usable one.
-gzip -c "$TMP" > "$OUT"
-rm -f "$TMP"
-# The dump carries users.password_hash and broker_credentials.encrypted_access_token.
-# Both are protected at rest, but the shared folder is world-readable by default.
-chmod 600 "$OUT"
+# Renamed into place only once it is known good, so a partial file never lands in backups/
+# looking like a usable one.
+mv "$TMP" "$OUT"
 log "OK $OUT ($SIZE bytes uncompressed)"
 
 find backups -name 'intraday-sentinel-*.sql.gz' -mtime "+$KEEP_DAYS" -delete

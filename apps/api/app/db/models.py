@@ -219,6 +219,7 @@ class MarketCandle(Base):
     __table_args__ = (
         UniqueConstraint("instrument_token", "timeframe_seconds", "opened_at", name="uq_market_candle_bucket"),
         Index("ix_market_candles_instrument_opened", "instrument_token", "opened_at"),
+        Index("ix_market_candles_warmup", "timeframe_seconds", "session_date", "instrument_token", "opened_at"),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)

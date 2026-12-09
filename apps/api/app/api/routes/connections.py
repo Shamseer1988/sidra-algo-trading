@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
 
 from app.api.deps import AppSettings, CurrentUser, require_roles
+from app.core.request_redis import request_redis
 from app.db.models import AuditLog, BrokerCredential, User, UserRole
 from app.db.session import SessionLocal
 from app.services import credential_store, fyers_auth, upstox_accounts
@@ -266,8 +267,10 @@ async def _zerodha_view(settings) -> ZerodhaView:  # noqa: ANN001
 async def _roles(upstox_label: str) -> list[BrokerRole]:
     from app.services.desks import SWING_DESK
     from app.services.live_execution_gateway import selected_live_broker, upstox_account_for
+    from app.services.swing_live import live_settings
 
     async with SessionLocal() as session:
+        swing_live = (await live_settings(session)).enabled
         live = (await selected_live_broker(session) or "NONE").upper()
         portfolio = (await selected_live_broker(session, SWING_DESK) or "NONE").upper()
         try:
@@ -297,7 +300,15 @@ async def _roles(upstox_label: str) -> list[BrokerRole]:
                 "Settings > General: Swing & portfolio desk broker (SAME follows Live broker) and Swing Upstox account."
             ),
         ),
-        BrokerRole(job="Swing desk", broker="Paper only", note="No swing order reaches any broker."),
+        BrokerRole(
+            job="Swing desk",
+            broker=label(portfolio, swing_label) if swing_live else "Paper only",
+            note=(
+                "Swing desk > Live desk is on: an order you approve is sent to this broker."
+                if swing_live
+                else "No swing order reaches any broker: Swing desk > Live desk is off."
+            ),
+        ),
         BrokerRole(
             job="Monthly SIP desk (manual mode)",
             broker="Zerodha, read-only",
@@ -472,9 +483,7 @@ async def _fyers_settings(settings):  # noqa: ANN001, ANN202
 
 
 async def _redis(settings):  # noqa: ANN001, ANN202
-    from redis.asyncio import Redis
-
-    return Redis.from_url(str(settings.redis_url), decode_responses=True)
+    return request_redis(settings.redis_url)
 
 
 @router.put("/fyers", response_model=ConnectionsView)

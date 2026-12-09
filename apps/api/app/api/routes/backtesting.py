@@ -38,7 +38,7 @@ from app.services.backtest_sweep import STRATEGY_PARAMS, SWEEPABLE
 from app.services.paper_execution import DEFAULT_PAPER_EXECUTION_CONTROLS, PAPER_EXECUTION_KEY, PaperExecutionControls
 from app.services.research_runs import sector_lookup  # noqa: F401 - re-exported for scripts
 from app.services.strategy_registry import DEFAULT_STRATEGIES, STRATEGIES_KEY, StrategyConfiguration, StrategyRegistry
-from app.services.trading_calendar import TradingCalendar
+from app.services.trading_calendar import load_trading_calendar
 
 # How long a request waits for the worker before answering "still running".
 # A single backtest is minutes; a sweep can be an hour and is never waited for
@@ -178,7 +178,7 @@ async def _run_as_job(
     """
     job = await research_jobs.enqueue(session, job_type, payload, user_id=user.id)
     await session.commit()
-    gate = research_jobs.research_allowed(datetime.now(UTC), TradingCalendar.from_settings(app_settings))
+    gate = research_jobs.research_allowed(datetime.now(UTC), await load_trading_calendar(session, app_settings))
     if not gate.open:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -237,7 +237,7 @@ async def _queue(
         )
     )
     await session.commit()
-    gate = research_jobs.research_allowed(datetime.now(UTC), TradingCalendar.from_settings(app_settings))
+    gate = research_jobs.research_allowed(datetime.now(UTC), await load_trading_calendar(session, app_settings))
     detail = (
         "Queued; the research worker starts it shortly."
         if gate.open

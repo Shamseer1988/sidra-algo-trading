@@ -50,10 +50,17 @@ async def _clear() -> None:
         await session.commit()
 
 
+def _gate(monkeypatch, answer: Gate) -> None:
+    async def gate(session, settings, now=None):  # noqa: ANN001, ARG001
+        return answer
+
+    monkeypatch.setattr(swing_tools, "research_gate", gate)
+
+
 @pytest.fixture(autouse=True)
 async def clean(monkeypatch):
     monkeypatch.setattr(swing_tools, "market_hours", lambda now=None: False)
-    monkeypatch.setattr(swing_tools, "research_gate", lambda settings, now=None: Gate(True, "Outside market hours."))
+    _gate(monkeypatch, Gate(True, "Outside market hours."))
     await _clear()
     yield
     await _clear()
@@ -94,7 +101,7 @@ def test_the_research_worker_runs_the_backtest_but_not_the_fetch():
 
 
 async def test_during_market_hours_a_backtest_is_queued_and_the_screen_says_when_it_runs(monkeypatch):
-    monkeypatch.setattr(swing_tools, "research_gate", lambda settings, now=None: Gate(False, "Market hours."))
+    _gate(monkeypatch, Gate(False, "Market hours."))
     view = await _queue_backtest()
     assert view.research_window_open is False
     assert view.jobs["backtest"]["status"] == "queued" and "after 3:40 PM" in view.jobs["backtest"]["detail"]

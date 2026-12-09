@@ -1,4 +1,5 @@
-# VERBATIM COPY of the file running on the VM, taken read-only on 9 Dec 2026.
+# COPY of the file running on the VM, taken read-only on 9 Dec 2026, plus log limits and health
+# checks that are not on the VM yet: copy this file there at the first deploy after 16 Dec 2026.
 # Keep this copy in step with the VM: copy it to the VM, never edit the VM by hand only.
 # Install: see docs/infrastructure/COMPUTE_VM_SETUP.md / RESEARCH_VM_SETUP.md.
 # SIDRA Compute Node on Proxmox VM 161 (192.168.150.61 | 4 vCPU i7-8700 | 4 GiB RAM + 2 GiB swap).
@@ -8,6 +9,19 @@
 # Reaches NAS Postgres (127.0.0.1:5433) and Redis (127.0.0.1:6379) through SSH forced-command relays.
 # Structurally locked to PAPER mode: zero live order credentials or live execution enabled on this host.
 name: sidra-compute
+
+# Docker keeps every log line for ever unless told otherwise: 50 MB a container here.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "5" }
+
+# Each worker refreshes a Redis key that expires when it stops. This only marks the container
+# unhealthy for `docker ps` and monitors; Docker does not restart a container for it.
+x-heartbeat: &heartbeat
+  interval: 60s
+  timeout: 10s
+  retries: 3
+  start_period: 120s
 
 services:
   scanner-worker:
@@ -43,6 +57,10 @@ services:
     cap_drop: [ALL]
     pids_limit: 256
     mem_limit: 1536m
+    logging: *logging
+    healthcheck:
+      <<: *heartbeat
+      test: ["CMD", "python", "-c", "import os, sys, redis; sys.exit(not redis.Redis.from_url(os.environ['REDIS_URL'], socket_timeout=5).exists('scanner:heartbeat'))"]
 
   swing-worker:
     image: sidra-compute:${SIDRA_IMAGE_TAG:-latest}
@@ -72,3 +90,7 @@ services:
     cap_drop: [ALL]
     pids_limit: 128
     mem_limit: 512m
+    logging: *logging
+    healthcheck:
+      <<: *heartbeat
+      test: ["CMD", "python", "-c", "import os, sys, redis; sys.exit(not redis.Redis.from_url(os.environ['REDIS_URL'], socket_timeout=5).exists('swing:heartbeat'))"]

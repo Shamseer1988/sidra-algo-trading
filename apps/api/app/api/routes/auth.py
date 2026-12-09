@@ -3,10 +3,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field
-from redis.asyncio import Redis
 from sqlalchemy import desc, or_, select
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
+from app.core.request_redis import request_redis
 from app.db.models import AuditLog, LoginHistory, User, UserRole, UserSession
 from app.services.auth import (
     create_access_token,
@@ -97,7 +97,7 @@ def _clear_session_cookies(response: Response) -> None:
 
 
 async def _consume_login_attempt(settings: AppSettings, email: str, ip_address: str | None) -> None:
-    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    redis = request_redis(settings.redis_url)
     key = f"auth:login:{ip_address or 'unknown'}:{email}"
     try:
         attempts = await redis.incr(key)
@@ -117,7 +117,7 @@ async def _consume_login_attempt(settings: AppSettings, email: str, ip_address: 
 
 
 async def _clear_login_attempts(settings: AppSettings, email: str, ip_address: str | None) -> None:
-    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    redis = request_redis(settings.redis_url)
     try:
         await redis.delete(f"auth:login:{ip_address or 'unknown'}:{email}")
     except Exception:
