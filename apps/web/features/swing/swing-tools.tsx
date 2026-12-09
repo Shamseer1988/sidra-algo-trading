@@ -4,6 +4,7 @@ import { Database, FlaskConical, Play, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { Paged } from "../../components/paged";
+import { usePolling } from "../../lib/use-polling";
 import {
   api,
   type CorporateEvent,
@@ -46,11 +47,7 @@ function useJobs(onMessage: (message: string) => void) {
     void refresh();
   }, [refresh]);
   const running = Object.values(jobs?.jobs ?? {}).some((job) => job.status === "running" || job.status === "queued");
-  useEffect(() => {
-    if (!running) return;
-    const timer = window.setInterval(() => void refresh(), 5000);
-    return () => window.clearInterval(timer);
-  }, [running, refresh]);
+  usePolling(refresh, 5000, running);
   return { jobs, setJobs, refresh, running };
 }
 

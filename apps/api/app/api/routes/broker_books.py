@@ -22,12 +22,13 @@ from fastapi import APIRouter, Query
 from redis.asyncio import Redis
 
 from app.api.deps import AppSettings, CurrentUser, DbSession
+from app.core.request_redis import request_redis
 
 router = APIRouter(prefix="/broker-books", tags=["Broker books"])
 
 
 async def _redis(settings: AppSettings) -> Redis:
-    return Redis.from_url(str(settings.redis_url), decode_responses=True)
+    return request_redis(settings.redis_url)
 
 
 @router.get("/snapshot")

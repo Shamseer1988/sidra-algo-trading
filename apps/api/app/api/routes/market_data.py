@@ -12,6 +12,7 @@ from redis.asyncio import Redis
 from sqlalchemy import select
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
+from app.core.request_redis import request_redis
 from app.db.models import AuditLog, MarketCandle, User, UserRole
 from app.db.session import SessionLocal
 from app.services import watchlist_store
@@ -54,7 +55,7 @@ class MarketCandleResponse(BaseModel):
 
 
 async def _redis(settings: AppSettings) -> Redis:
-    return Redis.from_url(str(settings.redis_url), decode_responses=True)
+    return request_redis(settings.redis_url)
 
 
 @router.get("/brokers", response_model=BrokerControls)

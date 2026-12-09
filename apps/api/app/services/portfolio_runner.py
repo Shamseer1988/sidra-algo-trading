@@ -37,7 +37,9 @@ from app.services.swing_data import (
     adjust_for_events,
     adjustments,
     confirmed_adjustments,
+    confirmed_adjustments_many,
     load_daily,
+    load_daily_many,
 )
 
 logger = structlog.get_logger("portfolio")
@@ -139,10 +141,7 @@ class _Event:
 
 async def load_market(session: AsyncSession, index_token: str, members, since: date, until: date) -> Market:  # noqa: ANN001
     index_bars = await load_daily(session, index_token, from_date=since, to_date=until)
-    raw = {
-        m.instrument_token: await load_daily(session, m.instrument_token, from_date=since, to_date=until)
-        for m in members
-    }
+    raw = await load_daily_many(session, [m.instrument_token for m in members], from_date=since, to_date=until)
     rows = await session.scalars(
         select(CorporateEvent).where(
             CorporateEvent.confirmed.is_(True),
@@ -163,9 +162,13 @@ async def load_market(session: AsyncSession, index_token: str, members, since: d
     return Market(index_bars, raw, events, {m.instrument_token: m.symbol for m in members})
 
 
+# A few days before the purchase, so the first bar held has one before it to compare with.
+HELD_EVENTS_MARGIN = timedelta(days=7)
+
+
 async def held_events(session: AsyncSession, token: str, since: date) -> list[tuple[date, Decimal]]:
     """Splits and bonuses for one share since a date, confirmed or suspected, as (ex_date, factor)."""
-    bars = await load_daily(session, token, from_date=since - timedelta(days=7))
+    bars = await load_daily(session, token, from_date=since - HELD_EVENTS_MARGIN)
     return [(a.ex_date, a.price_factor) for a in adjustments(bars, await confirmed_adjustments(session, token))]
 
 
@@ -437,20 +440,29 @@ async def overview(session: AsyncSession, index_token: str, members, today: date
     symbols = {m.instrument_token: m.symbol for m in members}
     out = []
     index_last = (await load_daily(session, index_token, from_date=today - timedelta(days=15)))[-1:]
+    lots_of = {book.id: await open_lots(session, book.id) for book in books}
+    # Every held share's candles and splits, read once for all the books.
+    recent = today - timedelta(days=15)
+    bought = [lot.buy_date for lots in lots_of.values() for lot in lots]
+    held = sorted({lot.instrument_token for lots in lots_of.values() for lot in lots})
+    since = min([recent, *(day - HELD_EVENTS_MARGIN for day in bought)])
+    daily = await load_daily_many(session, held, from_date=since)
+    confirmed = await confirmed_adjustments_many(session, held)
     for book in books:
-        lots = await open_lots(session, book.id)
+        lots = lots_of[book.id]
         tokens = sorted({lot.instrument_token for lot in lots})
         events: dict[str, list[tuple[date, Decimal]]] = {}
         for token in tokens:
             first = min(lot.buy_date for lot in lots if lot.instrument_token == token)
-            events[token] = await held_events(session, token, first)
+            bars = [bar for bar in daily[token] if bar.session_date >= first - HELD_EVENTS_MARGIN]
+            events[token] = [(a.ex_date, a.price_factor) for a in adjustments(bars, confirmed[token])]
         holdings = []
         value = Decimal(book.cash)
         for token in tokens:
             mine = [lot for lot in lots if lot.instrument_token == token]
             qty = sum(pd.shares_now(lot.quantity, lot.buy_date, events.get(token, []), today) for lot in mine)
             basis = sum((lot.basis for lot in mine), Decimal("0"))
-            last = (await load_daily(session, token, from_date=today - timedelta(days=15)))[-1:]
+            last = [bar for bar in daily[token][-1:] if bar.session_date >= recent]
             close = last[0].close if last else None
             worth = close * qty if close is not None else None
             if worth is not None:

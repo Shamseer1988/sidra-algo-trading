@@ -163,6 +163,24 @@ async def backfill_daily_range(
     return report
 
 
+# How many shares ``load_daily_many`` reads in one query.
+LOAD_BATCH = 25
+# What ``_as_completed`` reads. Plain columns, because a tracked ORM object per
+# candle is most of the cost of loading a universe.
+_CANDLE_COLUMNS = (
+    MarketCandle.instrument_token,
+    MarketCandle.timeframe_seconds,
+    MarketCandle.opened_at,
+    MarketCandle.closed_at,
+    MarketCandle.open,
+    MarketCandle.high,
+    MarketCandle.low,
+    MarketCandle.close,
+    MarketCandle.volume,
+    MarketCandle.tick_count,
+)
+
+
 async def load_daily(
     session: AsyncSession, token: str, *, from_date: date | None = None, to_date: date | None = None
 ) -> list[CompletedCandle]:
@@ -176,6 +194,48 @@ async def load_daily(
         query = query.where(MarketCandle.session_date <= to_date)
     rows = await session.scalars(query.order_by(MarketCandle.session_date.asc()))
     return [_as_completed(row) for row in rows.all()]
+
+
+async def load_daily_many(
+    session: AsyncSession, tokens: Iterable[str], *, from_date: date | None = None, to_date: date | None = None
+) -> dict[str, list[CompletedCandle]]:
+    """``load_daily`` for many shares in a few queries. Every token asked for is a key, empty when it has no candles.
+
+    In batches, so one read never holds a whole universe of rows at once and the
+    event loop gets a turn between them.
+    """
+    wanted = list(dict.fromkeys(tokens))
+    found: dict[str, list[CompletedCandle]] = {token: [] for token in wanted}
+    for start in range(0, len(wanted), LOAD_BATCH):
+        query = select(*_CANDLE_COLUMNS).where(
+            MarketCandle.instrument_token.in_(wanted[start : start + LOAD_BATCH]),
+            MarketCandle.timeframe_seconds == DAILY_TIMEFRAME_SECONDS,
+        )
+        if from_date is not None:
+            query = query.where(MarketCandle.session_date >= from_date)
+        if to_date is not None:
+            query = query.where(MarketCandle.session_date <= to_date)
+        for row in (await session.execute(query.order_by(MarketCandle.session_date.asc()))).all():
+            found[row.instrument_token].append(_as_completed(row))
+    return found
+
+
+async def confirmed_adjustments_many(session: AsyncSession, tokens: Iterable[str]) -> dict[str, list[CorporateEvent]]:
+    """``confirmed_adjustments`` for many shares in one query. Every token asked for is a key."""
+    found: dict[str, list[CorporateEvent]] = {token: [] for token in tokens}
+    if not found:
+        return found
+    rows = await session.scalars(
+        select(CorporateEvent).where(
+            CorporateEvent.instrument_token.in_(list(found)),
+            CorporateEvent.event_type.in_(ADJUSTING_EVENTS),
+            CorporateEvent.confirmed.is_(True),
+            CorporateEvent.price_factor.is_not(None),
+        )
+    )
+    for row in rows.all():
+        found[row.instrument_token].append(row)
+    return found
 
 
 async def confirmed_adjustments(session: AsyncSession, token: str) -> list[CorporateEvent]:

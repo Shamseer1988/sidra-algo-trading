@@ -9,10 +9,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from redis.asyncio import Redis
 from sqlalchemy import func, select
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
+from app.core.request_redis import request_redis
 from app.db.models import (
     AuditLog,
     ResearchDataset,
@@ -157,7 +157,7 @@ async def cancel_job(
 async def worker_status(_: CurrentUser, session: DbSession, settings: AppSettings) -> ResearchWorkerStatus:
     now = datetime.now(UTC)
     gate = research_jobs.research_allowed(now, await load_trading_calendar(session, settings))
-    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    redis = request_redis(settings.redis_url)
     try:
         raw = await redis.get(WORKER_HEARTBEAT_KEY)
     except Exception:  # noqa: BLE001 - a status read must not fail the page
@@ -606,7 +606,7 @@ async def research_lake_status(_: CurrentUser, settings: AppSettings) -> dict:
 
     from app.services import research_parquet
 
-    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    redis = request_redis(settings.redis_url)
     cached: dict | None = None
     try:
         raw = await redis.get(research_parquet.RESEARCH_LAKE_SUMMARY_KEY)

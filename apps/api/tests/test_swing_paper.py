@@ -406,13 +406,16 @@ def worker(monkeypatch):
     async def load(_session, token, *, from_date):  # noqa: ARG001
         return bars.get(token, [])
 
-    async def no_events(_session, _token):
-        return []
+    async def load_many(_session, tokens, *, from_date):  # noqa: ARG001
+        return {token: bars.get(token, []) for token in tokens}
+
+    async def no_events(_session, tokens):
+        return {token: [] for token in tokens}
 
     # The index through the adjusted loader, the shares raw (adjusted per evening).
     monkeypatch.setattr(swing_worker, "load_adjusted_daily", load)
-    monkeypatch.setattr(swing_worker, "load_daily", load)
-    monkeypatch.setattr(swing_worker, "confirmed_adjustments", no_events)
+    monkeypatch.setattr(swing_worker, "load_daily_many", load_many)
+    monkeypatch.setattr(swing_worker, "confirmed_adjustments_many", no_events)
     monkeypatch.setattr(swing_worker, "nifty200", lambda: members)
     for member in members:
         bars[member.instrument_token] = series_for(member.instrument_token, 6, {})

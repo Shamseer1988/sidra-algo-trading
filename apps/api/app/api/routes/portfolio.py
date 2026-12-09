@@ -489,7 +489,7 @@ async def live_analytics(session: DbSession, _: CurrentUser) -> dict:
     from app.db.models import PortfolioRun
     from app.services import portfolio_analytics as pa
     from app.services import portfolio_live as pl
-    from app.services.swing_data import load_daily
+    from app.services.swing_data import load_daily_many
 
     today = _today()
     cfg = await pl.live_settings(session)
@@ -497,8 +497,9 @@ async def live_analytics(session: DbSession, _: CurrentUser) -> dict:
     lots = list((book or {}).get("lots") or [])
     closes: dict[str, float | None] = {}
     as_of: str | None = None
-    for token in sorted({lot["token"] for lot in lots}):
-        last = (await load_daily(session, token, from_date=today - timedelta(days=15)))[-1:]
+    daily = await load_daily_many(session, sorted({lot["token"] for lot in lots}), from_date=today - timedelta(days=15))
+    for token, bars in daily.items():
+        last = bars[-1:]
         closes[token] = float(last[0].close) if last else None
         if last and (as_of is None or last[0].session_date.isoformat() > as_of):
             as_of = last[0].session_date.isoformat()

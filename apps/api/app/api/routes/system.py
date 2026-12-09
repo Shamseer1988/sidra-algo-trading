@@ -10,6 +10,7 @@ from sqlalchemy import text
 from app.api.deps import AppSettings, CurrentUser, DbSession
 from app.api.routes.scanner import get_scanner_status
 from app.core.config import get_settings
+from app.core.request_redis import request_redis
 from app.db.session import engine
 from app.services import build_info as build
 from app.services.credential_store import effective_settings
@@ -169,7 +170,7 @@ async def overview(_: CurrentUser, session: DbSession) -> SystemOverview:
         database = ServiceStatus(status="healthy", detail="PostgreSQL connection verified", checked_at=checked_at)
     except Exception:
         pass
-    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    redis = request_redis(settings.redis_url)
     firstock = ServiceStatus(
         status="disconnected" if effective.firstock_is_configured else "not_configured",
         detail="Credentials configured; scanner is stopped"
@@ -219,7 +220,7 @@ async def overview(_: CurrentUser, session: DbSession) -> SystemOverview:
 @router.get("/infrastructure")
 async def infrastructure(settings: AppSettings, _: CurrentUser, session: DbSession) -> dict[str, Any]:
     """Live NAS, Proxmox compute/research hosts, scanner latency, data-quality, and UPS telemetry."""
-    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    redis = request_redis(settings.redis_url)
     try:
         try:
             await redis.ping()

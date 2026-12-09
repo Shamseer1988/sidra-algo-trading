@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
+from app.core.request_redis import request_redis
 from app.db.models import AuditLog, User, UserRole
 from app.db.session import SessionLocal
 from app.services.live_readiness import inspect_live_readiness
@@ -44,11 +45,12 @@ class EmergencyStopRequest(BaseModel):
 
 
 async def _redis(settings: AppSettings) -> Redis:
+    """A connection of its own for the controls; the polled status reads share a pool (``request_redis``)."""
     return Redis.from_url(str(settings.redis_url), decode_responses=True)
 
 
 async def get_safety_status(settings: AppSettings, session: DbSession) -> SafetyStatus:
-    redis = await _redis(settings)
+    redis = request_redis(settings.redis_url)
     try:
         stopped = await emergency_stop_state(redis)
         paper_enabled = await paper_tracking_enabled(redis)

@@ -4610,3 +4610,59 @@ test.describe("Monthly portfolio backtest from the UI", () => {
     await expect(panel.getByTestId("backtest-runs")).toContainText("queued");
   });
 });
+
+test.describe("Background refresh", () => {
+  test("one socket for the visit, reopened when dropped, and market state only on the Scanner", async ({ page }) => {
+    await page.clock.install();
+    await setupMockRoutes(page, "ADMIN");
+    await mockStage3cPortfolio(page);
+    const asked: string[] = [];
+    page.on("request", (request) => asked.push(new URL(request.url()).pathname));
+    const count = (path: string) => asked.filter((item) => item === `/api/v1${path}`).length;
+    const sockets: { close: () => Promise<void> }[] = [];
+    await page.routeWebSocket("**/api/v1/events/scanner", (socket) => { sockets.push(socket); });
+
+    await page.goto("/");
+    await expect(page.getByTestId("portfolio-hero")).toContainText("V3_SHARPE_MOM20");
+    await expect.poll(() => sockets.length).toBeGreaterThan(0);
+    // React's development mode mounts twice; what matters is that polling adds none.
+    const opened = sockets.length;
+    const polls = count("/auth/me");
+    const desks = count("/portfolio/live");
+    for (let turn = 1; turn <= 3; turn += 1) {
+      await page.clock.runFor(15000);
+      await expect.poll(() => count("/auth/me")).toBeGreaterThanOrEqual(polls + turn);
+    }
+    expect(sockets.length).toBe(opened);
+    expect(count("/portfolio/live")).toBe(desks);
+    expect(count("/market-data/regime")).toBe(0);
+
+    await sockets[sockets.length - 1].close();
+    await expect.poll(async () => { await page.clock.runFor(2000); return sockets.length; }).toBe(opened + 1);
+
+    await go(page, "Scanner & Universe");
+    await expect.poll(() => count("/market-data/regime")).toBeGreaterThan(0);
+    const regime = count("/market-data/regime");
+    await page.clock.runFor(15000);
+    await expect.poll(() => count("/market-data/regime")).toBeGreaterThan(regime);
+  });
+
+  test("a hidden tab asks for nothing and catches up when it is shown", async ({ page }) => {
+    await page.clock.install();
+    await setupMockRoutes(page, "ADMIN");
+    let polls = 0;
+    page.on("request", (request) => { if (request.url().endsWith("/api/v1/auth/me")) polls += 1; });
+    await page.goto("/");
+    await expect(page.getByTestId("safety-perimeter")).toBeVisible();
+    const show = (hidden: boolean) => page.evaluate((value) => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => value });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+    await show(true);
+    const before = polls;
+    await page.clock.runFor(60000);
+    expect(polls).toBe(before);
+    await show(false);
+    await expect.poll(() => polls).toBe(before + 1);
+  });
+});

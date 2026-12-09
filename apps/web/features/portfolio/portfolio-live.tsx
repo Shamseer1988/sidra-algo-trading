@@ -615,6 +615,8 @@ function LiveSettings({
       setReason("");
       onMessage("Live portfolio settings saved");
       onSaved();
+      // The banner above every page says whether this desk is on.
+      window.dispatchEvent(new Event("sidra:controls-saved"));
     } catch (error) {
       onMessage(error instanceof Error ? error.message : "Could not save");
     } finally {

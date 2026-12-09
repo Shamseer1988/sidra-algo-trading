@@ -1,39 +1,62 @@
 "use client";
 
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { Activity, BellRing, Database, Radio, RefreshCw, Wifi } from "lucide-react";
 
-import { api, ApiError, type DataQuality, type DayType, type MarketRegime, type MarketSession, type Overview, type PaperSignal, type SafetyStatus, type ScannerStatus, type TelegramStatus, type TradingControls, type User } from "./api";
+import { api, ApiError, type DataQuality, type DayType, type MarketRegime, type MarketSession, type Overview, type PaperSignal, type PortfolioLive, type SafetyStatus, type ScannerStatus, type TelegramStatus, type TradingControls, type User } from "./api";
 import { DeskBanner } from "./layout/desk-banner";
 import { TerminalHeader } from "./layout/terminal-header";
 import { TerminalSidebar } from "./layout/terminal-sidebar";
 import { AuditPanel } from "../features/audit/audit-panel";
 import { Dashboard } from "../features/dashboard/dashboard";
-import { HistoryWorkspace } from "../features/history/history-workspace";
 import { MarketPanel } from "../features/market/market-panel";
 import { OrdersWorkspace } from "../features/orders/orders-workspace";
 import { SourceToggle } from "../features/orders/source-controls";
 import { useOrderSource } from "../features/orders/use-order-source";
-import { ReportsWorkspace } from "../features/reports/reports-workspace";
 import { RiskCenter } from "../features/risk/risk-center";
 import { ScannerPanel } from "../features/scanner/scanner-panel";
 import { UniverseWorkspace } from "../features/universe/universe-workspace";
-import { SettingsPanel } from "../features/settings/settings-panel";
 import { SetupBanner } from "../features/settings/users-panel";
 import { SignalsPanel } from "../features/signals/signals-panel";
-import { StrategiesPanel } from "../features/strategies/strategies-panel";
-import { StrategyBuilder } from "../features/strategies/strategy-builder";
 import { SubscriptionsPanel } from "../features/strategies/subscriptions";
-import { SwingWorkspace } from "../features/swing/swing-workspace";
 import { ResultsCalendarPanel } from "../features/scanner/results-calendar-panel";
-import { PortfolioWorkspace } from "../features/portfolio/portfolio-workspace";
-import { ResearchLab } from "../features/research/research-lab";
 import { SystemHealthPanel } from "../features/system/system-health-panel";
 import { WorkspaceTabs } from "./layout/workspace-tabs";
 import { deskState, deskVisible } from "../lib/desks";
 import { defaultTab, isSettingsAddress, navigationSections, settingsLocation, workspaceMeta, workspaceTabs, type WorkspaceId } from "../lib/navigation";
+import { usePolling } from "../lib/use-polling";
 import { CheckCircle2, XCircle, Info, X } from "lucide-react";
+
+// Screens opened less often load when they are opened. The dashboard, orders,
+// risk (the emergency stop) and scanner stay in the first download, so they open
+// even when the server cannot be reached.
+function Opening() {
+  return <div className="skeleton h-40" aria-busy="true" />;
+}
+const HistoryWorkspace = dynamic(() => import("../features/history/history-workspace").then((m) => m.HistoryWorkspace).catch(notLoaded), { loading: Opening });
+const ReportsWorkspace = dynamic(() => import("../features/reports/reports-workspace").then((m) => m.ReportsWorkspace).catch(notLoaded), { loading: Opening });
+const SettingsPanel = dynamic(() => import("../features/settings/settings-panel").then((m) => m.SettingsPanel).catch(notLoaded), { loading: Opening });
+const StrategiesPanel = dynamic(() => import("../features/strategies/strategies-panel").then((m) => m.StrategiesPanel).catch(notLoaded), { loading: Opening });
+const StrategyBuilder = dynamic(() => import("../features/strategies/strategy-builder").then((m) => m.StrategyBuilder).catch(notLoaded), { loading: Opening });
+const SwingWorkspace = dynamic(() => import("../features/swing/swing-workspace").then((m) => m.SwingWorkspace).catch(notLoaded), { loading: Opening });
+const PortfolioWorkspace = dynamic(() => import("../features/portfolio/portfolio-workspace").then((m) => m.PortfolioWorkspace).catch(notLoaded), { loading: Opening });
+const ResearchLab = dynamic(() => import("../features/research/research-lab").then((m) => m.ResearchLab).catch(notLoaded), { loading: Opening });
+
+/** A tab left open across a deploy asks for files the new build no longer has. */
+function notLoaded() {
+  return function ScreenNotLoaded() {
+    return (
+      <div className="panel p-5 text-sm text-slate-300">
+        <p>This screen could not be loaded. The app may have been updated since this page was opened.</p>
+        <button className="secondary-button mt-3" onClick={() => window.location.reload()}>Reload the page</button>
+      </div>
+    );
+  };
+}
+
+const SOCKET_RETRY_MS = 2000;
 
 type ToastKind = "success" | "error" | "info";
 type Toast = { id: number; text: string; kind: ToastKind };
@@ -166,18 +189,25 @@ export function AppShell() {
     if (dayTypeResult.status === "fulfilled") setDayType(dayTypeResult.value);
   }, []);
 
-  useEffect(() => { void load(); const interval = window.setInterval(() => void load(), 15000); return () => window.clearInterval(interval); }, [load]);
+  useEffect(() => { void load(); }, [load]);
+  usePolling(load, 15000);
+  // Who is signed in, as a value. `user` is a new object after every poll, and an
+  // effect that depends on it runs again every fifteen seconds.
+  const signedIn = user?.email;
   // A desk switch saved in Settings reloads the shell at once rather than at the
   // next 15-second poll, so the menu and the banner never contradict the switch.
   useEffect(() => { const reload = () => void load(); window.addEventListener("sidra:controls-saved", reload); return () => window.removeEventListener("sidra:controls-saved", reload); }, [load]);
-  // The Monthly portfolio desk's own switch (Monthly portfolio > Live). Read once
-  // per sign-in and after a settings save; unknown means off, which renders the
-  // banner exactly as before the portfolio desk existed.
-  const [portfolioOn, setPortfolioOn] = useState(false);
+  // The Monthly portfolio desk (Monthly portfolio > Live), for the banner and the
+  // dashboard. Read at sign-in, after a settings save, and once a minute for a
+  // change made elsewhere. Undefined until read; null when it never could be, which
+  // counts as off and renders the banner as before the portfolio desk existed.
+  const [portfolio, setPortfolio] = useState<PortfolioLive | null | undefined>(undefined);
+  const portfolioOn = Boolean(portfolio?.settings.enabled);
   const loadPortfolioDesk = useCallback(async () => {
-    try { setPortfolioOn(Boolean((await api.portfolioLive()).settings.enabled)); } catch { setPortfolioOn(false); }
+    try { setPortfolio(await api.portfolioLive()); } catch { setPortfolio((known) => known ?? null); }
   }, []);
-  useEffect(() => { if (user) void loadPortfolioDesk(); }, [loadPortfolioDesk, user]);
+  useEffect(() => { if (signedIn) void loadPortfolioDesk(); }, [loadPortfolioDesk, signedIn]);
+  usePolling(loadPortfolioDesk, 60000, Boolean(signedIn));
   useEffect(() => { const reload = () => void loadPortfolioDesk(); window.addEventListener("sidra:controls-saved", reload); return () => window.removeEventListener("sidra:controls-saved", reload); }, [loadPortfolioDesk]);
   const desks = useMemo(() => deskState(controls, portfolioOn), [controls, portfolioOn]);
   // A screen whose desk was just switched off is not left on display.
@@ -185,12 +215,28 @@ export function AppShell() {
     const item = navigationSections.flatMap((section) => section.items).find((entry) => entry.id === active);
     if (item && !deskVisible(item.desk, desks)) { setActive("dashboard"); setTab(defaultTab("dashboard")); }
   }, [active, desks]);
-  useEffect(() => { if (user) void loadMarketState(); }, [loadMarketState, user]);
+  // Session, data quality, regime and day type are shown on the Scanner screens only.
+  const marketShown = Boolean(signedIn) && active === "scanner";
+  useEffect(() => { if (marketShown) void loadMarketState(); }, [loadMarketState, marketShown]);
+  usePolling(loadMarketState, 15000, marketShown);
   useEffect(() => {
-    if (!user) return;
+    if (!signedIn) return;
     const protocol = window.location.protocol === "https:" ? "wss" : "ws";
-    const socket = new WebSocket(`${protocol}://${window.location.host}/api/v1/events/scanner`);
-    socket.onmessage = (event) => {
+    let socket: WebSocket;
+    let retry: number | undefined;
+    let wait = SOCKET_RETRY_MS;
+    const connect = () => {
+      socket = new WebSocket(`${protocol}://${window.location.host}/api/v1/events/scanner`);
+      socket.onmessage = onMessage;
+      // One socket for the visit. A dropped one (an API restart, a sleeping laptop)
+      // is opened again, waiting longer each time up to a minute.
+      socket.onclose = () => {
+        retry = window.setTimeout(connect, wait);
+        wait = Math.min(wait * 2, 60000);
+      };
+    };
+    const onMessage = (event: MessageEvent) => {
+      wait = SOCKET_RETRY_MS;
       try {
         const payload = JSON.parse(event.data) as { type?: string };
         if (payload.type === "paper_signal") {
@@ -213,14 +259,17 @@ export function AppShell() {
         /* polling remains the safe fallback */
       }
     };
+    connect();
     return () => {
       if (signalReloadTimerRef.current !== null) {
         window.clearTimeout(signalReloadTimerRef.current);
         signalReloadTimerRef.current = null;
       }
+      window.clearTimeout(retry);
+      socket.onclose = null;
       socket.close();
     };
-  }, [load, user]);
+  }, [load, signedIn]);
 
   const canOperate = user?.role === "ADMIN" || user?.role === "TRADER";
   const isAdmin = user?.role === "ADMIN";
@@ -232,7 +281,6 @@ export function AppShell() {
     setActive(workspace);
     setTab(defaultTab(workspace));
     setMenuOpen(false);
-    if (workspace === "scanner") void loadMarketState();
   };
   async function scannerAction(action: "start" | "stop") { try { setScanner(action === "start" ? await api.startScanner() : await api.stopScanner()); setMessage(`Scanner ${action === "start" ? "start requested" : "stopped"}.`); void load(); } catch (error) { setMessage(error instanceof Error ? error.message : "Scanner control failed"); } }
   // The emergency-stop and paper-tracking handlers lived here and were passed
@@ -257,7 +305,7 @@ export function AppShell() {
   let content: ReactNode;
   switch (active) {
     case "dashboard":
-      content = <Dashboard services={services} scanner={scanner} safety={safety} signals={signals} canOperate={Boolean(canOperate)} onStart={() => void scannerAction("start")} onStop={() => void scannerAction("stop")} onRefresh={() => { setGlanceRevision((value) => value + 1); refreshAll(); }} onOpenOrders={() => { orderSource.setSource("paper"); selectWorkspace("orders"); setTab("positions"); }} onOpenHistory={() => selectWorkspace("history")} onOpenReports={() => { selectWorkspace("reports"); setTab("strategies"); }} onOpenPortfolio={() => selectWorkspace("portfolio")} revision={glanceRevision} controls={controls} intraday={desks.intraday} />;
+      content = <Dashboard services={services} scanner={scanner} safety={safety} signals={signals} canOperate={Boolean(canOperate)} onStart={() => void scannerAction("start")} onStop={() => void scannerAction("stop")} onRefresh={() => { setGlanceRevision((value) => value + 1); refreshAll(); }} onOpenOrders={() => { orderSource.setSource("paper"); selectWorkspace("orders"); setTab("positions"); }} onOpenHistory={() => selectWorkspace("history")} onOpenReports={() => { selectWorkspace("reports"); setTab("strategies"); }} onOpenPortfolio={() => selectWorkspace("portfolio")} revision={glanceRevision} controls={controls} intraday={desks.intraday} portfolio={portfolio} />;
       break;
     case "strategies":
       content = showing === "builder" ? <StrategyBuilder isAdmin={Boolean(isAdmin)} onMessage={setMessage} onOpenControlCenter={() => setTab("control")} onOpenPortfolio={() => selectWorkspace("portfolio")} /> : <StrategiesPanel isAdmin={Boolean(isAdmin)} onMessage={setMessage} onOpenBuilder={() => setTab("builder")} onOpenPortfolio={() => selectWorkspace("portfolio")} />;

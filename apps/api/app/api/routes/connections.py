@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
 
 from app.api.deps import AppSettings, CurrentUser, require_roles
+from app.core.request_redis import request_redis
 from app.db.models import AuditLog, BrokerCredential, User, UserRole
 from app.db.session import SessionLocal
 from app.services import credential_store, fyers_auth, upstox_accounts
@@ -472,9 +473,7 @@ async def _fyers_settings(settings):  # noqa: ANN001, ANN202
 
 
 async def _redis(settings):  # noqa: ANN001, ANN202
-    from redis.asyncio import Redis
-
-    return Redis.from_url(str(settings.redis_url), decode_responses=True)
+    return request_redis(settings.redis_url)
 
 
 @router.put("/fyers", response_model=ConnectionsView)
