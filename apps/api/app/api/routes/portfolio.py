@@ -505,7 +505,9 @@ async def live_analytics(session: DbSession, _: CurrentUser) -> dict:
     cash = float((book or {}).get("cash") or 0)
     holdings = pa.live_holdings(lots, closes, today)
     value = pa.with_weights(holdings, cash)
-    contributed = float((book or {}).get("contributed") or 0)
+    # What was paid in is the starting money plus every monthly SIP; the book
+    # keeps them apart. Leaving the SIPs out showed each deposit as profit.
+    contributed = float((book or {}).get("contributed") or 0) + float((book or {}).get("sip_total") or 0)
     withdrawn = float((book or {}).get("withdrawn") or 0)
 
     rows = (
@@ -631,19 +633,19 @@ async def save_sleeves(
 # --- Monthly portfolio > Backtest ------------------------------------------------------
 
 
-def _research_gate_open(settings) -> bool:  # noqa: ANN001
+async def _research_gate_open(session, settings) -> bool:  # noqa: ANN001
     from datetime import UTC, datetime
 
     from app.services import research_jobs
-    from app.services.trading_calendar import TradingCalendar
+    from app.services.trading_calendar import load_trading_calendar
 
-    return research_jobs.research_allowed(datetime.now(UTC), TradingCalendar.from_settings(settings)).open
+    return research_jobs.research_allowed(datetime.now(UTC), await load_trading_calendar(session, settings)).open
 
 
 async def _backtests_view(session, settings) -> dict:  # noqa: ANN001
     from app.services import portfolio_backtest as pbt
 
-    gate_open = _research_gate_open(settings)
+    gate_open = await _research_gate_open(session, settings)
     return {
         "variants": [
             {"id": key, "name": pd.VARIANTS[key].name, "study_name": study}

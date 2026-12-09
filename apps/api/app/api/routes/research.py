@@ -35,7 +35,7 @@ from app.services import (
 )
 from app.services.build_info import build_commit
 from app.services.research_worker_status import WORKER_HEARTBEAT_KEY, parse_heartbeat
-from app.services.trading_calendar import TradingCalendar
+from app.services.trading_calendar import load_trading_calendar
 
 router = APIRouter(prefix="/research", tags=["Research"])
 
@@ -156,7 +156,7 @@ async def cancel_job(
 @router.get("/worker", response_model=ResearchWorkerStatus)
 async def worker_status(_: CurrentUser, session: DbSession, settings: AppSettings) -> ResearchWorkerStatus:
     now = datetime.now(UTC)
-    gate = research_jobs.research_allowed(now, TradingCalendar.from_settings(settings))
+    gate = research_jobs.research_allowed(now, await load_trading_calendar(session, settings))
     redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
     try:
         raw = await redis.get(WORKER_HEARTBEAT_KEY)

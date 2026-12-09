@@ -112,7 +112,7 @@ async def study_job(session: AsyncSession, payload: dict, settings: Any, user_id
     from app.services import study_top_movers as tm
     from app.services.research_data import data_root
     from app.services.research_jobs import research_allowed
-    from app.services.trading_calendar import TradingCalendar
+    from app.services.trading_calendar import runtime_calendar
 
     if payload.get("study") != "top_movers":
         from app.services.research_runs import ResearchInputError
@@ -123,7 +123,7 @@ async def study_job(session: AsyncSession, payload: dict, settings: Any, user_id
             ResearchJob.job_type == STUDY_JOB, ResearchJob.payload["run"].as_string() == payload["run"]
         )
     )
-    calendar = TradingCalendar.from_settings(settings)
+    calendar = await runtime_calendar(settings)
     loop = asyncio.get_running_loop()
     progress: dict[str, Any] = {}
 

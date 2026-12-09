@@ -1064,7 +1064,7 @@ def _make_swing_live_job(settings: Settings, calendar: TradingCalendar):
         from app.services.swing_live import tick
 
         try:
-            step = await tick(settings, calendar)
+            step = await tick(settings, await _effective_calendar(settings, calendar))
         except Exception as exc:  # noqa: BLE001 - a failed run is retried in two minutes
             logger.exception("scheduler.swing_live_failed", error=str(exc))
             return

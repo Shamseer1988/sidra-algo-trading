@@ -74,11 +74,11 @@ def market_hours(now: datetime | None = None) -> bool:
 MARKET_HOURS_REFUSAL = "Market hours: this waits until after 3:35 PM IST, so it never slows the intraday scanner."
 
 
-def research_gate(settings: Settings, now: datetime | None = None) -> research_jobs.Gate:
+async def research_gate(session: AsyncSession, settings: Settings, now: datetime | None = None) -> research_jobs.Gate:
     """Whether the research worker may start a job now: the window every research job waits for."""
-    from app.services.trading_calendar import TradingCalendar
+    from app.services.trading_calendar import load_trading_calendar
 
-    return research_jobs.research_allowed(now or datetime.now(UTC), TradingCalendar.from_settings(settings))
+    return research_jobs.research_allowed(now or datetime.now(UTC), await load_trading_calendar(session, settings))
 
 
 # --- job state ---------------------------------------------------------------------

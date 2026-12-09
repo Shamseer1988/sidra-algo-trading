@@ -237,12 +237,12 @@ async def live_evening(settings, now: datetime, day, *, seen, index, sectors, sy
     from app.services import swing_live
     from app.services.swing_paper import RESULTS_AVOID_DAYS, RESULTS_EXIT_DAYS, results_due, swing_modes
     from app.services.swing_strategies import STRATEGIES, Series
-    from app.services.trading_calendar import TradingCalendar
+    from app.services.trading_calendar import runtime_calendar
 
     try:
         if not await live_active():
             return  # off and holding nothing: the paper desk's evening is all there is
-        calendar = TradingCalendar.from_settings(settings)
+        calendar = await runtime_calendar(settings)
     except Exception:
         logger.exception("swing.live_evening_failed", day=day.isoformat())
         return
