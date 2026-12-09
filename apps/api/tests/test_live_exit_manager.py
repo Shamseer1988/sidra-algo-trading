@@ -1568,3 +1568,38 @@ async def test_an_orphan_with_an_unreadable_book_gets_no_exit(wiring) -> None:
         result = await sweep(wiring)
     assert result.exits[0].step == "orphan_book_unreadable"
     assert wiring.adapter.submitted == []
+    # Nothing was sent, so a person has to close it, so a person has to hear.
+    assert result.exits[0] in result.noteworthy
+
+
+@pytest.mark.asyncio
+async def test_an_orphan_with_no_instrument_token_is_reported(wiring) -> None:
+    from app.services.broker_adapter import BrokerPositionRecord
+
+    wiring.signal = None
+    wiring.deadline = "15:00"
+    unnamed = BrokerPositionRecord(
+        symbol="RVNL", net_quantity=Decimal("50"), day_pnl=None, instrument_token=None, product="INTRADAY"
+    )
+    wiring.adapter = FakeAdapter([unnamed])
+    with _at_ist(15, 5):
+        result = await sweep(wiring)
+    assert [item.step for item in result.noteworthy] == ["orphan_unnamed"]
+    assert wiring.adapter.submitted == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["REJECTED", "UNKNOWN"])
+async def test_an_orphan_whose_exit_fails_is_reported_and_not_called_closed(wiring, status) -> None:
+    wiring.signal = None
+    wiring.deadline = "15:00"
+    refused = SimpleNamespace(
+        status=status, broker_order_ids=[], detail="broker said no", failure_code=None, failure_name=None
+    )
+    wiring.adapter = FakeAdapter([_orphan("50")], submit=refused)
+    with _at_ist(15, 5):
+        result = await sweep(wiring)
+    (item,) = result.noteworthy
+    assert (item.step, item.acted) == ("exit_failed", False)
+    assert "closed at market" not in item.detail
+    assert "close it by hand" in item.detail and "broker said no" in item.detail

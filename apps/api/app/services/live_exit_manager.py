@@ -149,6 +149,11 @@ class ExitSweepOutcome:
                 "product_unknown",
                 # Both desks in one broker position: neither can close it safely.
                 "desk_conflict",
+                # A position that is not ours, still open past the account
+                # deadline because its close was not sent or did not go through.
+                "orphan_book_unreadable",
+                "orphan_unnamed",
+                "exit_failed",
             }
         ]
 
@@ -1048,10 +1053,21 @@ async def _square_off_orphan(
         product=INTRADAY,
         paper_signal_id=None,
     )
+    if status != ACCEPTED:
+        return PositionExit(
+            symbol,
+            False,
+            "exit_failed",
+            f"{quantity} open past the {deadline} deadline with no trade of ours behind it, and the market exit was "
+            f"not confirmed. Any order resting on it was cancelled first, so it may have no stop. Check it at the "
+            f"broker and close it by hand if it is still open. {status}: {detail}"[:400],
+            reason=f"Account deadline {deadline}",
+            quantity=quantity,
+        )
     return PositionExit(
         symbol,
-        status == "ACCEPTED",
-        "orphan_squared_off" if status == "ACCEPTED" else "exit_failed",
+        True,
+        "orphan_squared_off",
         f"{quantity} open with no trade of ours behind it; closed at market for the {deadline} deadline. "
         f"{status}: {detail}"[:400],
         reason=f"Account deadline {deadline}",
