@@ -431,7 +431,7 @@ async def _cost_and_liquidity_checks(
                     cost_verdict.allowed,
                     cost_verdict.reason
                     or f"Estimated cost {cost_verdict.cost_to_risk_percent}% of risk is within {cost_verdict.max_allowed_percent}%.",
-                    cost_verdict.to_dict(),
+                    cost_verdict.as_dict(),
                 )
             )
         except Exception as exc:  # noqa: BLE001 - refuse rather than raise

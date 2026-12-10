@@ -1,5 +1,6 @@
 """Regression suite for Stage 2 live execution safety hardening (B1-B10, H1-H8)."""
 
+import json
 import sys
 from dataclasses import dataclass
 from decimal import Decimal
@@ -572,7 +573,50 @@ async def test_h3_cost_and_liquidity_gates_refuse_when_configured(monkeypatch: p
     )
     by_name = {c.key: c for c in checks}
     assert by_name["cost_to_risk"].passed is False
+    # The reason, not only the refusal: a crash inside the check also refuses,
+    # and on 10 December 2026 that hid a wrong method name behind a green test.
+    assert "above the 5.0% limit" in by_name["cost_to_risk"].detail
+    assert by_name["cost_to_risk"].data["allowed"] is False
     assert by_name["orderbook_liquidity"].passed is False
+
+
+@pytest.mark.parametrize(
+    ("side", "quantity", "price", "passes"),
+    [
+        ("SELL", 9, "1572.90", True),  # HCLTECH, about 8% of risk
+        ("SELL", 37, "403.35", True),  # ETERNAL, about 9%
+        ("BUY", 24, "1139.00", False),  # SBIN, about 16%: the tight stop buys too much
+    ],
+)
+async def test_cost_gate_gives_a_real_verdict_on_the_orders_of_10_december(
+    side: str, quantity: int, price: str, passes: bool
+) -> None:
+    """An order inside the cost limit must reach the broker, not only a bad one be refused."""
+    session = AsyncMock()
+    session.get = AsyncMock(return_value=None)
+    order = BrokerOrder(
+        instrument_token="NSE_EQ|COST",
+        side=side,
+        quantity=quantity,
+        order_type="LIMIT",
+        product="INTRADAY",
+        price=Decimal(price),
+        client_order_id="sidra-cost-1",
+    )
+    controls = SimpleNamespace(
+        max_cost_to_risk_percent=12.0, max_entry_spread_bps=0.0, min_orderbook_depth_multiple=0.0
+    )
+
+    (check,) = await live_risk._cost_and_liquidity_checks(
+        session, Settings(), controls, order, quantity, Decimal("250.00")
+    )
+
+    assert check.key == "cost_to_risk"
+    assert check.passed is passes
+    assert "check failed" not in check.detail
+    assert check.data["allowed"] is passes
+    assert check.data["max_allowed_percent"] == 12.0
+    json.dumps(check.data)  # stored with the decision
 
 
 # ---------------------------------------------------------------------------
