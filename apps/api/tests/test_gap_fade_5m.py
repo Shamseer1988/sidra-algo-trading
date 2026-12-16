@@ -37,7 +37,7 @@ def candle(minute: int, o: float, h: float, low: float, c: float, v: int = 1000)
 
 
 def indicators(**first):
-    values = {"open": 393.6, "high": 398.0, "low": 386.25, "close": 388.85, "rvol": 6.0, "complete": True}
+    values = {"open": 393.6, "high": 395.0, "low": 386.25, "close": 388.85, "rvol": 6.0, "complete": True}
     return {"opening_5m": {**values, **first}, "prior_day": {"close": 380.6}, "atr": None}
 
 
