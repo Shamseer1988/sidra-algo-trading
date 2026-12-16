@@ -52,6 +52,10 @@ ABOUT: dict[str, str] = {
         "Fades overextended morning gap-ups (+2% to +9.5%, 15m RVOL >= 1.5) on the first 1-minute close below "
         "VWAP (09:30-11:00), stop at day high floored at 1.5% (max 5%), target 1.5R, flat at 3 PM. Paper only."
     ),
+    "gap-fade-5m-v1": (
+        "Shorts a gap-up (+1% or more) whose first 5-minute candle is red on 5x its usual volume, on the first "
+        "1-minute close below that candle's low (till 12:15). Stop at its high, target 2R, flat at 3 PM. Paper only."
+    ),
     "results-orb-v1": (
         "Only on shares whose quarterly results came out overnight: enters on the first 5-minute close beyond the "
         "9:15-9:30 range, stop at its other side (0.8% to 4%), held to 3 PM. Paper only."
@@ -84,10 +88,11 @@ ABOUT: dict[str, str] = {
 
 # Paper-vetted intraday templates shown prominently in the Builder; older backtest-FAIL
 # templates remain accessible under an archived disclosure for historical reference.
-VETTED_TEMPLATE_TYPES: tuple[str, ...] = ("gap-fade-vwap-v1", "results-orb-v1")
+VETTED_TEMPLATE_TYPES: tuple[str, ...] = ("gap-fade-vwap-v1", "results-orb-v1", "gap-fade-5m-v1")
 
 TEMPLATE_VERDICT: dict[str, str] = {
     "gap-fade-vwap-v1": "CONSISTENT · PAPER ONLY",
+    "gap-fade-5m-v1": "SELECTION PASS · PAPER ONLY",
     "results-orb-v1": "CONSISTENT · PAPER ONLY",
     "sip-momentum-v1": "UNPROVEN · RESEARCH ONLY",
     "orb-retest-v1": "FAILED BACKTEST · RETIRED",
@@ -125,6 +130,20 @@ TEMPLATE_OVERRIDES: dict[str, dict] = {
             "target_rr": 10,
             "square_off_time": "15:00",
             "min_stop_distance_percent": 0.8,
+            "stop_atr_multiple": 0.1,
+        },
+    },
+    # Stop at the first candle's high with no floor, 2R, as tested on 16 December.
+    "gap-fade-5m-v1": {
+        "allowed_sides": ["SHORT"],
+        "max_trades_per_day": 3,
+        "minimum_score": 0,
+        "minimum_rr": 2.0,
+        "min_share_price": 50.0,
+        "exit_rules": {
+            "target_rr": 2.0,
+            "square_off_time": "15:00",
+            "min_stop_distance_percent": 0.0,
             "stop_atr_multiple": 0.1,
         },
     },

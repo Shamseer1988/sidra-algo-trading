@@ -1209,3 +1209,121 @@ def evaluate_gap_fade_vwap(
             "session_high": float(session_high),
         },
     )
+
+
+# --------------------------------------------------------------------------------------
+# Gap-up fade on the first 5-minute low (the Trade Talks rule, app-executable form).
+# Pre-registered test: research_notes/phaseB/prereg_tt_gapup.md. Paper only.
+# --------------------------------------------------------------------------------------
+
+GAP_FADE_5M_VERSION = "gap-fade-5m-v1"
+GF5_ARMED = "GF5_ARMED"
+GF5_DONE = "GF5_DONE"
+GF5_STATES = {AWAITING, GF5_ARMED, GF5_DONE}
+GF5_FIRST_CLOSE = "09:20"
+GF5_LAST_CLOSE = "12:15"
+GF5_MIN_GAP_PERCENT = Decimal("1.0")
+GF5_MIN_OPENING_RVOL = Decimal("5")
+GF5_MIN_PRIOR_CLOSE = Decimal("50")
+# A first candle within 1% of a circuit band level (5%, 10%, 20%) is left alone.
+GF5_BANDS = (Decimal("0.05"), Decimal("0.10"), Decimal("0.20"))
+GF5_BAND_NEAR = Decimal("0.01")
+
+
+def _near_price_band(high: Decimal, low: Decimal, prior_close: Decimal) -> bool:
+    for band in GF5_BANDS:
+        for sign in (1, -1):
+            level = prior_close * (1 + sign * band)
+            if any(abs(price - level) <= GF5_BAND_NEAR * level for price in (high, low)):
+                return True
+    return False
+
+
+def evaluate_gap_fade_5m(
+    candle: CompletedCandle,
+    indicators: dict,
+    benchmark: dict,
+    controls: dict,
+    prior_state: str = AWAITING,
+) -> StrategyDecision:
+    """Short a gap-up whose first 5-minute candle is red on 5x volume, once a 1-minute close breaks its low."""
+    if prior_state == SIGNALLED:
+        return StrategyDecision(next_state=SIGNALLED, reason="Instrument already signalled this session")
+    if prior_state not in GF5_STATES:
+        return StrategyDecision(next_state=AWAITING, reason="Unknown strategy state was reset")
+    if prior_state == GF5_DONE:
+        return StrategyDecision(next_state=GF5_DONE, reason="Disqualified or window closed for this session")
+    if candle.timeframe_seconds != GFV_TIMEFRAME_SECONDS:
+        return StrategyDecision(
+            next_state=prior_state,
+            reason=f"Runs on 1-minute candles only, not {candle.timeframe_seconds}-second ones",
+        )
+
+    closed = _hhmm(candle.closed_at)
+    if closed < GF5_FIRST_CLOSE:
+        return StrategyDecision(next_state=AWAITING, reason="Awaiting the first 5-minute candle")
+    if closed > GF5_LAST_CLOSE:
+        return StrategyDecision(next_state=GF5_DONE, reason="First 5-minute low not broken by 12:15")
+
+    first = indicators.get("opening_5m") if isinstance(indicators.get("opening_5m"), dict) else {}
+    values = {key: _number(first, key) for key in ("open", "high", "low", "close", "rvol")}
+    prior = indicators.get("prior_day") if isinstance(indicators.get("prior_day"), dict) else {}
+    prior_close = _number(prior, "close")
+    if not first.get("complete") or None in values.values() or prior_close is None or prior_close <= 0:
+        return StrategyDecision(next_state=GF5_DONE, reason="Missing first 5-minute candle or volume baseline")
+
+    gap = (values["open"] - prior_close) / prior_close * Decimal("100")
+    if prior_state == AWAITING:
+        if prior_close < GF5_MIN_PRIOR_CLOSE:
+            return StrategyDecision(next_state=GF5_DONE, reason="Previous close below Rs 50")
+        if gap < GF5_MIN_GAP_PERCENT:
+            return StrategyDecision(next_state=GF5_DONE, reason=f"Gap {gap:+.2f}% below +1%")
+        if values["close"] >= values["open"]:
+            return StrategyDecision(next_state=GF5_DONE, reason="First 5-minute candle is not red")
+        if values["rvol"] < GF5_MIN_OPENING_RVOL:
+            return StrategyDecision(
+                next_state=GF5_DONE,
+                reason=f"First 5-minute volume {values['rvol']:.2f}x below {GF5_MIN_OPENING_RVOL}x",
+            )
+        if _near_price_band(values["high"], values["low"], prior_close):
+            return StrategyDecision(next_state=GF5_DONE, reason="First candle within 1% of a price band")
+        if closed != GF5_FIRST_CLOSE:
+            # A restart after 9:20 cannot know whether the low has already broken.
+            return StrategyDecision(next_state=GF5_DONE, reason="Missed the 9:20 arming candle; standing aside")
+        return StrategyDecision(
+            next_state=GF5_ARMED,
+            reason=f"Armed at 09:20: gap {gap:+.2f}%, 5m RVOL {values['rvol']:.2f}x; awaiting close below {values['low']}",
+        )
+
+    if candle.close >= values["low"]:
+        return StrategyDecision(next_state=GF5_ARMED, reason=f"Awaiting 1-minute close below {values['low']}")
+
+    refusal = _required_refusal(indicators, benchmark, controls)
+    if refusal is not None:
+        return StrategyDecision(next_state=GF5_DONE, reason=refusal.reason)
+
+    # The stop is the first candle's high, with no floor, as tested.
+    exit_rules = dict(controls["exit_rules"]) if isinstance(controls.get("exit_rules"), dict) else {}
+    exit_rules.setdefault("min_stop_distance_percent", 0.0)
+    exit_rules.setdefault("stop_atr_multiple", 0.1)
+    plan = plan_trade("SHORT", candle.close, values["high"], indicators, {**controls, "exit_rules": exit_rules})
+    if plan is None or candle.close >= values["high"]:
+        return StrategyDecision(next_state=GF5_DONE, reason="Risk plan is invalid")
+    stop, target, quantity, risk_amount = plan
+    breakdown = {"gap_up": 40, "opening_rvol": 30, "low_break": 30}
+    return StrategyDecision(
+        next_state=SIGNALLED,
+        side="SHORT",
+        entry_price=candle.close,
+        stop_price=stop,
+        target_price=target,
+        quantity=quantity,
+        risk_amount=risk_amount,
+        score=sum(breakdown.values()),
+        score_breakdown=breakdown,
+        reason=(
+            f"Paper short confirmed: gap {gap:+.2f}%, 5m RVOL {values['rvol']:.2f}x, "
+            f"{closed} close {candle.close} < first 5-minute low {values['low']}"
+        ),
+        details={"rank": float(values["rvol"]), "gap_percent": float(gap), "opening_5m_rvol": float(values["rvol"])},
+    )

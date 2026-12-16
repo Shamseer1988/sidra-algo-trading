@@ -133,6 +133,10 @@ class _InstrumentSessionState:
     rvol_expected: float = 0.0
     open15_traded: int = 0
     open15_expected: float = 0.0
+    # The first five minutes as one candle, with their volume against the baseline.
+    open5: tuple[Decimal, Decimal, Decimal, Decimal] | None = None
+    open5_traded: int = 0
+    open5_expected: float = 0.0
     last_tod_rvol: float | None = None
 
     # NIFTY 5m close buckets (at most 75 entries/session) for session_trend.
@@ -180,6 +184,9 @@ class _InstrumentSessionState:
         self.rvol_expected = 0.0
         self.open15_traded = 0
         self.open15_expected = 0.0
+        self.open5 = None
+        self.open5_traded = 0
+        self.open5_expected = 0.0
         self.last_tod_rvol = None
         self.bucket_5m_closes.clear()
 
@@ -207,6 +214,13 @@ class _InstrumentSessionState:
             # Synthetic quiet-minute carry-forward: do not alter VWAP, ATR, EMA,
             # rolling bar volume, or session high/open.
             return
+
+        if self.start_local <= opened_local < self.start_local + timedelta(minutes=5):
+            first_open, high, low, _ = self.open5 or (candle.open, candle.high, candle.low, candle.close)
+            self.open5 = (first_open, max(high, candle.high), min(low, candle.low), candle.close)
+            if avg_min_vol and avg_min_vol > 0:
+                self.open5_traded += candle.volume
+                self.open5_expected += avg_min_vol
 
         self.real_bar_count += 1
         self.bars_by_open[candle.opened_at] = (candle.open, candle.close)
@@ -438,6 +452,22 @@ class RollingIndicatorEngine:
             and candle.closed_at.astimezone(MARKET_TIMEZONE).time() <= MARKET_CLOSE
         )
 
+    @staticmethod
+    def _opening_5m(state: "_InstrumentSessionState") -> dict[str, object]:
+        end = state.start_local + timedelta(minutes=5)
+        if state.open5 is None or state.last_closed_local is None or state.last_closed_local < end:
+            return {"open": None, "high": None, "low": None, "close": None, "rvol": None, "complete": False}
+        first_open, high, low, close = state.open5
+        rvol = round(state.open5_traded / state.open5_expected, 4) if state.open5_expected > 0 else None
+        return {
+            "open": _decimal(first_open),
+            "high": _decimal(high),
+            "low": _decimal(low),
+            "close": _decimal(close),
+            "rvol": rvol,
+            "complete": True,
+        }
+
     def _relative_strength(self, state: _InstrumentSessionState) -> dict[str, float | None]:
         if state.is_nifty:
             return {
@@ -603,6 +633,7 @@ class RollingIndicatorEngine:
             "opening_range_15": opening_15,
             "session_high": _decimal(state.session_high) if state.session_high is not None else None,
             "opening_15m_rvol": opening_15m_rvol,
+            "opening_5m": self._opening_5m(state),
             "relative_strength": self._relative_strength(state),
             "nifty_regime": state.current_nifty_regime() if state.is_nifty else None,
             "session_trend": state.current_session_trend() if state.is_nifty else None,

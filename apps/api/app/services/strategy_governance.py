@@ -100,6 +100,13 @@ EVIDENCE_BY_FAMILY: dict[str, StrategyEvidenceMeta] = {
         holdout_summary="CONSISTENT (740 tr): +0.0087R net (gross +0.0663R, cost 0.0576R, beat random by +0.0265R)",
         rationale="CONSISTENT - PAPER ONLY. Baseline frozen; do not tune on sealed holdout. Needs >=100 paper trades.",
     ),
+    "gap-fade-5m-v1": StrategyEvidenceMeta(
+        study_id="gap-fade-5m-2026-12-16",
+        audit_classification="PAPER ONLY",
+        selection_summary="904 trades Jan 2023 - May 2026: +0.062R net (CI +0.017 to +0.106); +0.011R at 8 bps",
+        holdout_summary="Jun-Nov 2026 not yet opened",
+        rationale="Passed its selection test only. Forward paper trades before anything else.",
+    ),
     "swing-trend-pullback-v1": StrategyEvidenceMeta(
         study_id="trend-swing-2026-12-03",
         audit_classification="IMPROVE",

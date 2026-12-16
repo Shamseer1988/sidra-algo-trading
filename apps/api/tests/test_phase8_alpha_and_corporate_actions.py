@@ -310,7 +310,7 @@ def test_governance_and_research_registry_include_phase8_validated_studies():
 def test_builder_catalog_prioritizes_vetted_templates_and_flags_archived():
     from app.api.routes import strategy_builder as sb
 
-    assert sb.VETTED_TEMPLATE_TYPES == ("gap-fade-vwap-v1", "results-orb-v1")
+    assert sb.VETTED_TEMPLATE_TYPES == ("gap-fade-vwap-v1", "results-orb-v1", "gap-fade-5m-v1")
     assert "live strategy uses" not in sb.ABOUT["rs-pullback-v1"].lower()
     assert sb.TEMPLATE_VERDICT["gap-fade-vwap-v1"] == "CONSISTENT · PAPER ONLY"
     assert sb.TEMPLATE_VERDICT["orb-retest-v1"] == "FAILED BACKTEST · RETIRED"
