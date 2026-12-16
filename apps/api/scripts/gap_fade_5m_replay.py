@@ -62,7 +62,7 @@ def proc(isin):
                 return CompletedCandle(
                     instrument_token=isin, timeframe_seconds=60, opened_at=opened,
                     closed_at=opened + timedelta(minutes=1), open=Decimal(str(o[i])), high=Decimal(str(h[i])),
-                    low=Decimal(str(l[i])), close=Decimal(str(c[i])), volume=int(v[i]))
+                    low=Decimal(str(l[i])), close=Decimal(str(c[i])), volume=int(v[i]), tick_count=1)
 
             baseline = {}
             for m in range(5):
