@@ -453,7 +453,7 @@ class RollingIndicatorEngine:
         )
 
     @staticmethod
-    def _opening_5m(state: "_InstrumentSessionState") -> dict[str, object]:
+    def _opening_5m(state: _InstrumentSessionState) -> dict[str, object]:
         end = state.start_local + timedelta(minutes=5)
         if state.open5 is None or state.last_closed_local is None or state.last_closed_local < end:
             return {"open": None, "high": None, "low": None, "close": None, "rvol": None, "complete": False}

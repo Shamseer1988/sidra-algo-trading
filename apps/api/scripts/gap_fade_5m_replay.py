@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from multiprocessing import Pool
 
+# The lab modules and the app are found through PYTHONPATH when run in the research image.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.environ.get("LAB", "/lab"))
 
@@ -42,12 +43,12 @@ def proc(isin):
     data = L.load_share(os.path.join(DATA, "NSE_EQ_" + isin), "2022-12", "2026-05")
     if data is None:
         return isin, [], []
-    days, mins, o, h, l, c, v = data
+    days, mins, o, h, lo, c, v = data
     dates, starts, ends = L.day_bounds(days)
     value, values, trades = [], [], []
     history = []  # per session: {minute index: volume} for the first five minutes
     prev = None
-    for s, e in zip(starts, ends):
+    for s, e in zip(starts, ends, strict=True):
         dt = int(dates[len(value)])
         mm = mins[s:e]
         mean20 = float(np.mean(value[-20:])) if len(value) >= 20 else None
@@ -57,12 +58,12 @@ def proc(isin):
                 and mm[0] == 0 and o[s] >= prev * 1.01):
             day = datetime(dt // 10000, dt // 100 % 100, dt % 100, 9, 15, tzinfo=MARKET_TIMEZONE)
 
-            def make(i):
+            def make(i, day=day):
                 opened = day + timedelta(minutes=int(mins[i]))
                 return CompletedCandle(
                     instrument_token=isin, timeframe_seconds=60, opened_at=opened,
                     closed_at=opened + timedelta(minutes=1), open=Decimal(str(o[i])), high=Decimal(str(h[i])),
-                    low=Decimal(str(l[i])), close=Decimal(str(c[i])), volume=int(v[i]), tick_count=1)
+                    low=Decimal(str(lo[i])), close=Decimal(str(c[i])), volume=int(v[i]), tick_count=1)
 
             baseline = {}
             for m in range(5):
@@ -87,7 +88,7 @@ def proc(isin):
                     if i + 1 < e and o[i + 1] < stop:
                         entry = float(o[i + 1])
                         target = entry - 2.0 * (stop - entry)
-                        xp, reason = L.run_exit(-1, entry, stop, target, 0.0, i + 1 - s, L.M_1500, mm, h[s:e], l[s:e],
+                        xp, reason = L.run_exit(-1, entry, stop, target, 0.0, i + 1 - s, L.M_1500, mm, h[s:e], lo[s:e],
                                                 c[s:e], o[s:e], e - s)[:2]
                         trades.append((dt, int(mins[i]), float(decision.details["rank"]), entry, stop, float(xp), int(reason)))
                     break
