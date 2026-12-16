@@ -808,6 +808,28 @@ def _make_evaluation_prune_job():
     return _job
 
 
+def _make_watchlist_daily_job(settings: Settings, calendar: TradingCalendar):
+    """Yesterday's daily candles for the watchlist, on trading mornings. Never raises."""
+
+    async def _job() -> None:
+        from app.services.watchlist_daily import refresh_watchlist_daily
+
+        try:
+            status = (await _effective_calendar(settings, calendar)).status_at(datetime.now(UTC))
+            if not status.trading_day:
+                return
+            report = await refresh_watchlist_daily(settings)
+        except Exception as exc:  # noqa: BLE001 - a data job must not take the scheduler down
+            logger.warning("scheduler.watchlist_daily_failed", error=f"{type(exc).__name__}: {exc}")
+            await _persist_audit("scheduler.watchlist_daily_failed", {"error": type(exc).__name__})
+            return
+        outcome = {"stored": sum(report.stored.values()), "failed": len(report.failures)}
+        logger.info("scheduler.watchlist_daily", **outcome)
+        await _persist_audit("scheduler.watchlist_daily", outcome)
+
+    return _job
+
+
 def _make_reconciliation_refresh_job(settings: Settings, calendar: TradingCalendar):
     """Keep the reconciliation gate inside its fifteen-minute window all session.
 
@@ -1248,6 +1270,18 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         name="Prune old scanner evaluations and indicator snapshots (18:15 IST)",
         replace_existing=True,
         misfire_grace_time=3600,
+        max_instances=1,
+    )
+
+    # After the 8:30 login and before the open: the previous close of every
+    # watchlist share, which the scanner needs for its gap.
+    scheduler.add_job(
+        _make_watchlist_daily_job(settings, calendar),
+        trigger=CronTrigger(day_of_week="mon-fri", hour=8, minute=40, timezone="Asia/Kolkata"),
+        id="watchlist_daily",
+        name="Watchlist daily candles (08:40 IST)",
+        replace_existing=True,
+        misfire_grace_time=1800,
         max_instances=1,
     )
 
