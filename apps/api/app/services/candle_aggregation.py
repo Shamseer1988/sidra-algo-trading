@@ -31,6 +31,8 @@ from app.services.rolling_indicators import RollingIndicatorEngine
 from app.services.trading_calendar import DEFAULT_TRADING_CALENDAR, TradingCalendar
 
 DAILY_TIMEFRAME_SECONDS = 86_400
+# Shares per query when the scanner loads its volume baselines at startup.
+WARMUP_TOKENS_PER_QUERY = 25
 
 logger = structlog.get_logger("candle_aggregation")
 
@@ -410,37 +412,44 @@ class MarketCalculationPersistenceService:
                 if len(bucket) < limit_days:
                     bucket.append(_as_completed(row))
 
-            # 2. Batch-load recent intraday candles for RVOL time-of-day baselines.
+            # 2. Recent intraday volumes for the RVOL time-of-day baselines. A few
+            # shares at a time and only the columns used: the whole list at once is
+            # millions of rows, and 500 shares ran the worker out of memory.
             lookback_start = session_date - timedelta(days=max(self._settings.rvol_baseline_sessions * 2 + 7, 25))
-            hist_rows = list(
-                (
-                    await session.scalars(
-                        select(MarketCandle)
-                        .where(
-                            MarketCandle.instrument_token.in_(tokens),
-                            MarketCandle.timeframe_seconds == self._settings.candle_timeframe_seconds,
-                            MarketCandle.session_date < session_date,
-                            MarketCandle.session_date >= lookback_start,
-                        )
-                        .order_by(
-                            MarketCandle.instrument_token,
-                            MarketCandle.session_date.desc(),
-                            MarketCandle.opened_at.asc(),
-                        )
-                    )
-                ).all()
-            )
-            tod_by_token: dict[str, dict[str, list[int]]] = {}
-            sessions_by_token: dict[str, list[date]] = {}
             max_sessions = self._settings.rvol_baseline_sessions
-            for row in hist_rows:
-                seen_days = sessions_by_token.setdefault(row.instrument_token, [])
-                if row.session_date not in seen_days:
-                    if len(seen_days) >= max_sessions:
-                        continue
-                    seen_days.append(row.session_date)
-                minute_key = row.opened_at.astimezone(MARKET_TIMEZONE).strftime("%H:%M")
-                tod_by_token.setdefault(row.instrument_token, {}).setdefault(minute_key, []).append(row.volume)
+            # {token: {"HH:MM": [total volume, sessions counted]}}
+            tod_by_token: dict[str, dict[str, list[int]]] = {}
+            for start in range(0, len(tokens), WARMUP_TOKENS_PER_QUERY):
+                hist_rows = await session.execute(
+                    select(
+                        MarketCandle.instrument_token,
+                        MarketCandle.session_date,
+                        MarketCandle.opened_at,
+                        MarketCandle.volume,
+                    )
+                    .where(
+                        MarketCandle.instrument_token.in_(tokens[start : start + WARMUP_TOKENS_PER_QUERY]),
+                        MarketCandle.timeframe_seconds == self._settings.candle_timeframe_seconds,
+                        MarketCandle.session_date < session_date,
+                        MarketCandle.session_date >= lookback_start,
+                    )
+                    .order_by(
+                        MarketCandle.instrument_token,
+                        MarketCandle.session_date.desc(),
+                        MarketCandle.opened_at.asc(),
+                    )
+                )
+                seen: dict[str, list[date]] = {}
+                for token, day, opened_at, volume in hist_rows:
+                    seen_days = seen.setdefault(token, [])
+                    if day not in seen_days:
+                        if len(seen_days) >= max_sessions:
+                            continue
+                        seen_days.append(day)
+                    minute_key = opened_at.astimezone(MARKET_TIMEZONE).strftime("%H:%M")
+                    entry = tod_by_token.setdefault(token, {}).setdefault(minute_key, [0, 0])
+                    entry[0] += volume
+                    entry[1] += 1
 
             # 3. Batch-load today's already-stored candles (benchmark first for RS alignment).
             today_rows = list(
@@ -460,7 +469,7 @@ class MarketCalculationPersistenceService:
         for token in tokens:
             daily_list = daily_by_token.get(token, [])
             raw_tod = tod_by_token.get(token, {})
-            baseline = {k: round(sum(v) / len(v), 4) for k, v in raw_tod.items() if v}
+            baseline = {k: round(total / count, 4) for k, (total, count) in raw_tod.items() if count}
             self._daily_cache[(token, session_date)] = daily_list
             self._tod_baseline[(token, session_date)] = baseline
             self._rolling.set_daily_context(token, session_date, daily_list, baseline)
