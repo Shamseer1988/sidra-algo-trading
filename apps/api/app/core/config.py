@@ -51,6 +51,11 @@ class Settings(BaseSettings):
     login_rate_limit_attempts: int = Field(default=10, ge=3, le=100)
     login_rate_limit_minutes: int = Field(default=15, ge=1, le=1440)
 
+    # One-click view-only sign-in from the Journal app (app/services/sso.py).
+    # Off unless both are set.
+    sso_public_key: str | None = None
+    sso_viewer_email: str | None = None
+
     # Fyers API v3 (Settings > Connections). Login only for now: nothing places
     # an order through Fyers until its order adapter exists and is approved.
     fyers_app_id: str | None = None
