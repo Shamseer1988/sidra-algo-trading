@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { api, type BrokerControls, type TelegramStatus, type UserSession } from "../../components/api";
 import { AlertsPanel } from "../controls/control-panel";
-import { settingsLocation, settingsSections, type WorkspaceId } from "../../lib/navigation";
+import { settingsLocation, settingsSections } from "../../lib/navigation";
 import { formatIstTimestamp } from "../../lib/formatting";
 import type { DeskState } from "../../lib/desks";
 import { ChargesForm } from "./charges-form";
@@ -78,8 +78,9 @@ const TAB_COPY: Record<string, { title: string; copy: string }> = {
 };
 
 /** Sections inside a guided tab. Buttons, not tabs: the tab strip above is the only tablist. */
-function SectionStrip({ tab, active, onSelect }: { tab: string; active: string | null; onSelect: (id: string) => void }) {
-  const sections = settingsSections[tab];
+function SectionStrip({ tab, active, desks, onSelect }: { tab: string; active: string | null; desks: DeskState; onSelect: (id: string) => void }) {
+  // A desk that is off has nothing to set. Its section stays while it is the one open.
+  const sections = settingsSections[tab]?.filter((item) => item.id !== "swing" || desks.swing || active === "swing");
   if (!sections) return null;
   return (
     <div className="mt-4 flex flex-wrap gap-2" data-testid="settings-sections">
@@ -101,7 +102,6 @@ export function SettingsPanel({
   tab,
   isAdmin,
   onMessage,
-  onNavigate,
   telegram,
   onTelegram,
   onRegisterWebhook,
@@ -111,7 +111,6 @@ export function SettingsPanel({
   tab: string;
   isAdmin: boolean;
   onMessage: (message: string) => void;
-  onNavigate?: (id: WorkspaceId) => void;
   telegram: TelegramStatus;
   onTelegram: () => void;
   onRegisterWebhook: () => void;
@@ -131,7 +130,7 @@ export function SettingsPanel({
           <p className="page-copy">{meta.copy}</p>
         </div>
       </div>
-      <SectionStrip tab={location.tab} active={location.section} onSelect={(id) => onOpen?.("settings", id)} />
+      <SectionStrip tab={location.tab} active={location.section} desks={desks} onSelect={(id) => onOpen?.("settings", id)} />
 
       {current === "intraday" ? (
         <TradingControlsForm isAdmin={isAdmin} onMessage={onMessage} />
@@ -140,7 +139,7 @@ export function SettingsPanel({
       ) : current === "connections" ? (
         <ConnectionsForm isAdmin={isAdmin} onMessage={onMessage} />
       ) : current === "data" ? (
-        <MarketDataFeedSelector isAdmin={isAdmin} onMessage={onMessage} onNavigate={onNavigate} />
+        <MarketDataFeedSelector isAdmin={isAdmin} onMessage={onMessage} onOpenConnections={onOpen ? () => onOpen("settings", "connections") : undefined} />
       ) : current === "hub" ? (
         <DataHub isAdmin={isAdmin} onMessage={onMessage} />
       ) : current === "charges" ? (
@@ -165,11 +164,11 @@ export function SettingsPanel({
 export function MarketDataFeedSelector({
   isAdmin,
   onMessage,
-  onNavigate,
+  onOpenConnections,
 }: {
   isAdmin: boolean;
   onMessage: (message: string) => void;
-  onNavigate?: (id: WorkspaceId) => void;
+  onOpenConnections?: () => void;
 }) {
   const [controls, setControls] = useState<BrokerControls | null>(null);
 
@@ -257,9 +256,9 @@ export function MarketDataFeedSelector({
 
       <div className="mt-5 flex flex-wrap items-center gap-3 pt-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
         <span>Manage credentials, OAuth tokens, and connection health:</span>
-        {onNavigate && (
+        {onOpenConnections && (
           <button
-            onClick={() => onNavigate("settings")}
+            onClick={onOpenConnections}
             className="text-emerald-600 dark:text-emerald-400 font-medium hover:underline inline-flex items-center gap-1"
           >
             Open Settings › Connections →

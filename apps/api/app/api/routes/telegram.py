@@ -367,7 +367,12 @@ async def inbound_webhook(
         )
     )
     callback_data, callback_id = _callback_parts(payload)
-    reply = CallbackReply(ERROR_KIND, "Command rejected: this sender is not on the allow list.")
+    reply = CallbackReply(
+        ERROR_KIND,
+        "Not understood, and nothing was changed. Send /stop for an emergency stop, or use the buttons on an alert."
+        if accepted
+        else "Command rejected: this sender is not on the allow list.",
+    )
     if accepted and callback_data:
         parts = callback_data.split(":")
         # Live approvals carry their own prefix so that a live decision can never

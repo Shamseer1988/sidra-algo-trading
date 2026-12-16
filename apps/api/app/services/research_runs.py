@@ -408,9 +408,9 @@ async def run_backfill_job(session: AsyncSession, payload: dict, settings: Any, 
     """
     from app.services import research_data
     from app.services.research_jobs import research_allowed
-    from app.services.trading_calendar import TradingCalendar
+    from app.services.trading_calendar import runtime_calendar
 
-    calendar = TradingCalendar.from_settings(settings)
+    calendar = await runtime_calendar(settings)
     try:
         dataset = await research_data.open_dataset(
             session,

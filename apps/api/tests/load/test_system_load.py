@@ -89,10 +89,10 @@ async def test_50_concurrent_authenticated_users_load(mock_stack_dependencies):
 
     transport = httpx.ASGITransport(app=app)
     with (
-        patch("app.api.routes.health.Redis.from_url", return_value=mock_redis),
+        patch("app.api.routes.health.request_redis", return_value=mock_redis),
         patch("app.api.routes.health.engine", mock_engine),
         patch("app.api.routes.scanner._redis", return_value=mock_redis),
-        patch("app.api.routes.system.Redis.from_url", return_value=mock_redis),
+        patch("app.api.routes.system.request_redis", return_value=mock_redis),
         patch("app.api.routes.system.engine", mock_engine),
     ):
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:

@@ -52,6 +52,9 @@ class _FakePipeline:
     def hset(self, key: str, field: str, value: str) -> None:
         self._ops.append(("hset", (key, field, value)))
 
+    def expireat(self, key: str, when: Any, nx: bool = False) -> None:
+        self._ops.append(("expireat", (key, when, nx)))
+
     def publish(self, channel: str, message: str) -> None:
         self._ops.append(("publish", (channel, message)))
 

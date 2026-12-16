@@ -63,7 +63,7 @@ class FakeRedis:
 
 
 def patch_redis(monkeypatch, fake):
-    monkeypatch.setattr(health.Redis, "from_url", staticmethod(lambda *_a, **_k: fake))
+    monkeypatch.setattr(health, "request_redis", lambda _url: fake)
     monkeypatch.setattr(health, "get_settings", lambda: SimpleNamespace(redis_url="redis://x"))
 
 

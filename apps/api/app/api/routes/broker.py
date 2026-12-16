@@ -2,9 +2,9 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from redis.asyncio import Redis
 
 from app.api.deps import AppSettings, CurrentUser, require_roles
+from app.core.request_redis import request_redis
 from app.db.models import AuditLog, User, UserRole
 from app.db.session import SessionLocal
 from app.services.credential_store import effective_settings
@@ -30,7 +30,7 @@ def _masked_user_id(user_id: str | None) -> str | None:
 
 
 async def _status(settings: AppSettings) -> FirstockBrokerStatus:
-    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    redis = request_redis(settings.redis_url)
     try:
         state = await redis.hgetall(CONNECTION_STATE_KEY)
     finally:
@@ -71,7 +71,7 @@ async def test_connection(
     except FirstockError:
         detail = "Firstock REST authentication failed; check credentials and IP allowlist"
         state = "ERROR"
-    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    redis = request_redis(settings.redis_url)
     try:
         await redis.hset(
             CONNECTION_STATE_KEY,

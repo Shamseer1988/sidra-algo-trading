@@ -1,14 +1,15 @@
 FROM node:20-alpine AS deps
 WORKDIR /app
-COPY package.json ./
+COPY package.json package-lock.json ./
 COPY apps/web/package.json ./apps/web/package.json
-RUN npm install --workspace @intraday-sentinel/web
+# The versions in the lockfile, which are the ones CI tested.
+RUN npm ci --workspace @intraday-sentinel/web
 
 FROM node:20-alpine AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 
-COPY package.json ./
+COPY package.json package-lock.json ./
 COPY apps/web ./apps/web
 RUN mkdir -p /app/apps/web/public
 ARG NEXT_PUBLIC_API_BASE_URL=/api

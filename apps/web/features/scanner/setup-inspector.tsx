@@ -180,6 +180,9 @@ function InspectorConditions({ evaluation }: { evaluation: ScannerEvaluation }) 
   );
 }
 
+const istTime = (value: string) =>
+  new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(value));
+
 function CandleChart({
   candles,
   evaluation,
@@ -187,30 +190,34 @@ function CandleChart({
   candles: MarketCandle[];
   evaluation: ScannerEvaluation;
 }) {
-  const range = useMemo(
-    () => ({
-      low: Math.min(
-        ...candles.map((item) => item.low),
-        evaluation.stop_price ?? evaluation.candle_close,
-      ),
-      high: Math.max(
-        ...candles.map((item) => item.high),
-        evaluation.target_price ?? evaluation.candle_close,
-      ),
-    }),
-    [candles, evaluation.candle_close, evaluation.stop_price, evaluation.target_price],
-  );
+  const { entry_price: entry, stop_price: stop, target_price: target, candle_close: close } = evaluation;
+  // Every level is inside the range whichever side it is on: a short's target is
+  // the lowest of them and its stop the highest.
+  const range = useMemo(() => {
+    const levels = [entry, stop, target, close].filter((price) => price !== null);
+    return {
+      low: Math.min(...candles.map((item) => item.low), ...levels),
+      high: Math.max(...candles.map((item) => item.high), ...levels),
+    };
+  }, [candles, entry, stop, target, close]);
 
-  const width = 320;
-  const height = 120;
+  const width = 400;
+  const height = 170;
+  const [left, right, top, bottom] = [6, 310, 18, 142];
   const spread = Math.max(range.high - range.low, 0.01);
-  const y = (price: number) => height - ((price - range.low) / spread) * height;
+  const y = (price: number) => bottom - ((price - range.low) / spread) * (bottom - top);
   const points = candles
-    .map(
-      (item, index) =>
-        `${(index / Math.max(candles.length - 1, 1)) * width},${y(item.close)}`,
-    )
+    .map((item, index) => `${left + (index / Math.max(candles.length - 1, 1)) * (right - left)},${y(item.close)}`)
     .join(" ");
+  const lines = [
+    { name: "Target", price: target, stroke: "var(--positive)" },
+    { name: "Entry", price: entry, stroke: "var(--muted-strong)" },
+    { name: "Stop", price: stop, stroke: "var(--negative)" },
+  ]
+    .flatMap((line) => (line.price === null ? [] : [{ ...line, price: line.price, labelY: y(line.price) + 3 }]))
+    .sort((a, b) => a.labelY - b.labelY);
+  // Labels keep a line's height between them when two levels are close.
+  for (let i = 1; i < lines.length; i += 1) lines[i].labelY = Math.max(lines[i].labelY, lines[i - 1].labelY + 10);
 
   return (
     <section className="mt-6">
@@ -219,28 +226,28 @@ function CandleChart({
         <span>{candles.length} candles</span>
       </div>
       {candles.length ? (
-        <svg viewBox={`0 0 ${width} ${height}`} className="signal-chart">
-          <polyline points={points} fill="none" stroke="var(--foreground)" strokeWidth="2" />
-          {evaluation.entry_price !== null && (
-            <line
-              x1="0"
-              x2={width}
-              y1={y(evaluation.entry_price)}
-              y2={y(evaluation.entry_price)}
-              stroke="var(--positive)"
-              strokeDasharray="4 3"
-            />
-          )}
-          {evaluation.stop_price !== null && (
-            <line
-              x1="0"
-              x2={width}
-              y1={y(evaluation.stop_price)}
-              y2={y(evaluation.stop_price)}
-              stroke="var(--negative)"
-              strokeDasharray="4 3"
-            />
-          )}
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="signal-chart max-w-xl"
+          role="img"
+          aria-label={`${candles.length} closes between ₹${formatPrice(range.low)} and ₹${formatPrice(range.high)}`}
+          data-testid="setup-chart"
+        >
+          {lines.map((line) => (
+            <g key={line.name}>
+              <line x1={left} x2={right} y1={y(line.price)} y2={y(line.price)} stroke={line.stroke} strokeDasharray="4 3" />
+              <text x={right + 4} y={line.labelY} fontSize="9" fill="var(--muted-strong)">
+                {line.name} {formatPrice(line.price)}
+              </text>
+            </g>
+          ))}
+          <polyline points={points} fill="none" stroke="var(--foreground)" strokeWidth="1.5" />
+          <g fontSize="9" fill="var(--muted)">
+            <text x={left} y={11}>₹{formatPrice(range.high)}</text>
+            <text x={left} y={bottom + 11}>₹{formatPrice(range.low)}</text>
+            <text x={left} y={height - 5}>{istTime(candles[0].opened_at)}</text>
+            <text x={right} y={height - 5} textAnchor="end">{istTime(candles[candles.length - 1].opened_at)}</text>
+          </g>
         </svg>
       ) : (
         <div className="empty-inset text-xs">

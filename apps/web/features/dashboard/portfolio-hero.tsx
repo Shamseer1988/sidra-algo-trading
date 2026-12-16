@@ -11,29 +11,32 @@ import { ExecutionStepper, pctOf, planStep, rupees, STEPS } from "../portfolio/p
  * money that matters most. Book value, the rule's XIRR against the same SIP in
  * NIFTY, the rule (or sleeve split) in force, and what this month's rebalance
  * needs next. Reads only.
+ *
+ * `live` is the shell's copy of the desk, which it reads for the banner anyway:
+ * undefined while loading, null when it could not be read.
  */
-export function PortfolioHero({ onOpenPortfolio }: { onOpenPortfolio: () => void }) {
+export function PortfolioHero({ live, onOpenPortfolio }: { live: PortfolioLive | null | undefined; onOpenPortfolio: () => void }) {
   const [analytics, setAnalytics] = useState<PortfolioAnalytics | null>(null);
-  const [live, setLive] = useState<PortfolioLive | null>(null);
+
   const [sleeves, setSleeves] = useState<PortfolioSleevePlan | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let gone = false;
     void (async () => {
-      const [a, l, s] = await Promise.allSettled([api.portfolioAnalytics(), api.portfolioLive(), api.portfolioSleeves()]);
+      const [a, s] = await Promise.allSettled([api.portfolioAnalytics(), api.portfolioSleeves()]);
       if (gone) return;
       if (a.status === "fulfilled") setAnalytics(a.value);
-      if (l.status === "fulfilled") setLive(l.value);
+
       if (s.status === "fulfilled") setSleeves(s.value);
-      setFailed(a.status === "rejected" && l.status === "rejected");
+      setFailed(a.status === "rejected");
     })();
     return () => {
       gone = true;
     };
   }, []);
 
-  if (failed) return null;
+  if (failed || live === null) return null;
   if (!analytics || !live) {
     return <article className="panel mb-5 h-40 animate-pulse p-5" data-testid="portfolio-hero" aria-busy="true" />;
   }

@@ -584,10 +584,18 @@ async def propose(session: AsyncSession, settings, calendar, today: date, *, ski
     try:
         # Auto-detect & apply any confirmed split/bonus corporate actions to live lots
         # before loading broker holdings so lot quantities and cost basis match Demat.
+        members = nifty200()
         try:
-            await sync_corporate_actions_from_db_candles(session, save=True)
-        except Exception as sync_exc:  # noqa: BLE001 - non-fatal if candles are stubbed in unit tests
-            logger.debug("portfolio_live.corp_action_sync_skipped", error=str(sync_exc))
+            # A savepoint, so a failed write here cannot spoil the plan's own transaction.
+            async with session.begin_nested():
+                await sync_corporate_actions_from_db_candles(
+                    session, members, from_date=today - timedelta(days=45), to_date=today - timedelta(days=1)
+                )
+        except Exception as sync_exc:  # noqa: BLE001 - the plan still runs on the events already confirmed
+            logger.warning("portfolio_live.corp_action_sync_failed", error=f"{type(sync_exc).__name__}: {sync_exc}")
+            plan["warnings"].append(
+                "The split and bonus check could not run. Compare the share quantities with your Demat holdings."
+            )
         confirmed_events = list(
             (
                 await session.scalars(
@@ -604,7 +612,6 @@ async def propose(session: AsyncSession, settings, calendar, today: date, *, ski
             raise RuntimeError(f"Calendar has no trading session in {month}.")
         signal_cutoff = first_day - timedelta(days=1)
         expected_signal = _previous_trading_day(calendar, first_day)
-        members = nifty200()
         market = await pr.load_market(
             session,
             settings.upstox_nifty_benchmark_key,

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Paged } from "../../components/paged";
 import { api, type BacktestRun, type BacktestSweep, type PaperStrategy, type ResearchJob } from "../../components/api";
 import { formatIstTimestamp, formatPrice } from "../../lib/formatting";
+import { usePolling } from "../../lib/use-polling";
 
 function isoDate(offsetDays: number) {
   const value = new Date();
@@ -35,11 +36,7 @@ function useResearchJobs() {
   }, []);
   const anyActive = jobs.some((row) => ACTIVE.has(row.status));
   useEffect(() => { refreshJobs(); }, [refreshJobs]);
-  useEffect(() => {
-    if (!anyActive) return undefined;
-    const timer = window.setInterval(refreshJobs, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [anyActive, refreshJobs]);
+  usePolling(refreshJobs, POLL_MS, anyActive);
   return { jobs, refreshJobs, finished };
 }
 

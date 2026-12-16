@@ -13,6 +13,7 @@ from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
 from app.db.models import AuditLog, User, UserRole
 from app.services import results_calendar as rc
 from app.services.market_calculations import MARKET_TIMEZONE
+from app.services.trading_calendar import load_trading_calendar
 
 router = APIRouter(prefix="/results-calendar", tags=["Results calendar"])
 
@@ -39,7 +40,7 @@ async def upload(
     if meta.get("kind") is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, meta.get("error", "Not an NSE results CSV"))
     today = datetime.now(MARKET_TIMEZONE).date()
-    days = rc.event_days(filings, rc.trading_day_check(settings))
+    days = rc.event_days(filings, rc.trading_day_check(await load_trading_calendar(session, settings)))
     value = await rc.merge(session, days, f"upload:{meta['kind']}", today)
     session.add(
         AuditLog(

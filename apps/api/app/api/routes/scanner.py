@@ -8,6 +8,7 @@ from redis.asyncio import Redis
 from sqlalchemy import select
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
+from app.core.request_redis import request_redis
 from app.db.models import AuditLog, PaperSignal, ScannerEvaluation, User, UserRole
 from app.db.session import SessionLocal
 from app.services import scanner_report
@@ -137,7 +138,7 @@ async def get_scanner_status(redis: Redis) -> ScannerStatus:
 
 
 async def _redis(settings: AppSettings) -> Redis:
-    return Redis.from_url(str(settings.redis_url), decode_responses=True)
+    return request_redis(settings.redis_url)
 
 
 @router.get("/status", response_model=ScannerStatus)

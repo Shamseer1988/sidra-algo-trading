@@ -338,3 +338,14 @@ async def load_trading_calendar(session, settings: Settings) -> TradingCalendar:
         return TradingCalendar.from_settings_and_overrides(settings, overrides)
     except ValueError:
         return TradingCalendar.from_settings(settings)
+
+
+async def runtime_calendar(settings: Settings, fallback: TradingCalendar | None = None) -> TradingCalendar:
+    """``load_trading_calendar`` on a session of its own. An unreadable database gives ``fallback``, else .env's."""
+    from app.db.session import SessionLocal
+
+    try:
+        async with SessionLocal() as session:
+            return await load_trading_calendar(session, settings)
+    except Exception:  # noqa: BLE001
+        return fallback if fallback is not None else TradingCalendar.from_settings(settings)

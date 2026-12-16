@@ -63,10 +63,16 @@ class Gate:
 
 
 def research_allowed(now: datetime, calendar: TradingCalendar) -> Gate:
-    """Whether heavy research may run now. Weekends and exchange holidays are open all day."""
+    """Whether heavy research may run now. Weekends and exchange holidays are open all day.
+
+    In a year whose NSE calendar is not confirmed every day reads as "no
+    session". That is the safe answer for trading and the wrong one here, so a
+    weekday in such a year keeps the market-hours block.
+    """
     local = now.astimezone(MARKET_TIMEZONE)
     status = calendar.status_at(now)
-    if not status.trading_day:
+    unconfirmed_weekday = local.weekday() < 5 and not calendar.year_is_usable(local.year)
+    if not status.trading_day and not unconfirmed_weekday:
         return Gate(True, f"Not a trading day ({status.reason}).")
     if RESEARCH_CLOSED_FROM <= local.time().replace(tzinfo=None) < RESEARCH_CLOSED_UNTIL:
         return Gate(

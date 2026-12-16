@@ -23,7 +23,7 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -33,6 +33,7 @@ from redis.asyncio import Redis
 from app.core.config import Settings
 from app.db.models import AuditLog
 from app.db.session import SessionLocal
+from app.services.trading_calendar import MARKET_TIMEZONE
 from app.services.upstox_oauth import UpstoxOAuthError, load_access_token
 
 PORTFOLIO_STATE_KEY = "portfolio_stream:state"
@@ -46,6 +47,9 @@ PORTFOLIO_EVENTS_CHANNEL = "portfolio:events"
 
 SEEN_TTL_SECONDS = 60 * 60 * 24
 RECENT_MAX_ITEMS = 200
+# How long the order and position hashes live before starting again. They exist
+# to order a session's updates and to show the latest; the audit log keeps all.
+STATE_DAYS = 7
 HEARTBEAT_INTERVAL_SECONDS = 30
 HEARTBEAT_TTL_SECONDS = 120
 
@@ -317,6 +321,12 @@ class IngestResult:
     reason: str  # "persisted" | "duplicate" | "out_of_order" | "persist_failed"
 
 
+def state_expiry(now: datetime) -> datetime:
+    """6:00 AM IST ``STATE_DAYS`` ahead: never during a session, when the order state is being compared against."""
+    day = now.astimezone(MARKET_TIMEZONE).date() + timedelta(days=STATE_DAYS)
+    return datetime.combine(day, time(6, 0), tzinfo=MARKET_TIMEZONE)
+
+
 class PortfolioStreamIngestor:
     """Deduplicates, validates order, persists durably FIRST, then updates Redis state."""
 
@@ -383,6 +393,7 @@ class PortfolioStreamIngestor:
         pipe.hincrby(PORTFOLIO_METRICS_KEY, "persisted", 1)
         if event.update_type == "order" and event.order_id:
             pipe.hset(PORTFOLIO_ORDER_STATE_KEY, event.order_id, serialized)
+            pipe.expireat(PORTFOLIO_ORDER_STATE_KEY, state_expiry(datetime.now(UTC)), nx=True)
             if event.canonical_status == "PARTIALLY_FILLED":
                 pipe.hincrby(PORTFOLIO_METRICS_KEY, "partial_fills", 1)
             elif event.canonical_status == "REJECTED":
@@ -391,6 +402,7 @@ class PortfolioStreamIngestor:
                 pipe.hincrby(PORTFOLIO_METRICS_KEY, "fills_complete", 1)
         elif event.update_type == "position" and event.instrument_token:
             pipe.hset(PORTFOLIO_POSITION_STATE_KEY, event.instrument_token, serialized)
+            pipe.expireat(PORTFOLIO_POSITION_STATE_KEY, state_expiry(datetime.now(UTC)), nx=True)
         pipe.publish(PORTFOLIO_EVENTS_CHANNEL, serialized)
         await pipe.execute()
         return IngestResult(accepted=True, reason="persisted")

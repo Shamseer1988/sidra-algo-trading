@@ -41,7 +41,7 @@ from app.services.swing_data import (
     AUTO_MIN_FACTOR,
     FACTOR_TOLERANCE,
     STANDARD_FACTORS,
-    load_daily,
+    load_daily_many,
     suspected_splits,
 )
 
@@ -381,14 +381,9 @@ async def sync_corporate_actions_from_db_candles(
 ) -> CorporateActionsSyncReport:
     """Scan stored daily ``market_candles`` for ``members`` and upsert confirmed splits/bonuses."""
     member_list = list(members)
-    bars_by_token: dict[str, list[CompletedCandle]] = {}
-    symbols_by_token: dict[str, str] = {}
-    for m in member_list:
-        token = m.instrument_token
-        symbols_by_token[token] = m.symbol
-        bars = await load_daily(session, token, from_date=from_date, to_date=to_date)
-        if len(bars) >= 2:
-            bars_by_token[token] = bars
+    symbols_by_token = {m.instrument_token: m.symbol for m in member_list}
+    loaded = await load_daily_many(session, symbols_by_token, from_date=from_date, to_date=to_date)
+    bars_by_token = {token: bars for token, bars in loaded.items() if len(bars) >= 2}
 
     candidates, bad_dates = detect_candidates_from_candles(bars_by_token, symbols_by_token)
     return await upsert_corporate_events(

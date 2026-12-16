@@ -50,8 +50,8 @@ export function RiskCenter({
           <p className="eyebrow">Safety controls</p>
           <h2 className="page-title">Risk</h2>
           <p className="page-copy">
-            Reservation capacity gates every simulated entry. Daily allocations stay recorded after a paper position
-            closes, so a day&rsquo;s budget cannot be spent twice.
+            The emergency stop, the live gates and today&rsquo;s limits. The four figures below are the paper
+            account&rsquo;s: risk stays counted after a position closes, so a day&rsquo;s budget cannot be spent twice.
           </p>
         </div>
         <ShieldCheck className="h-8 w-8 text-emerald-300" />

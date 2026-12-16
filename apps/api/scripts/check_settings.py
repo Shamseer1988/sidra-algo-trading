@@ -142,6 +142,26 @@ def best_day_available(
     )
 
 
+def entry_window(strategy_type: str, controls) -> tuple[str, str, str]:  # noqa: ANN001 - as above
+    """First and last candle close a strategy may enter on, and whose window that is.
+
+    The account's window (trade_start_time to trade_cutoff_time) gates the older
+    strategies only. The others were tested at fixed times of day and keep them.
+    """
+    from app.services import extra_strategies as extra
+
+    own = {
+        extra.CPR_BREAKOUT_VERSION: (extra.CPR_START, extra.CPR_CUTOFF),
+        extra.SIP_MOMENTUM_VERSION: (extra.SIP_DECISION_TIME, extra.SIP_SELECTION_CUTOFF),
+        extra.RESULTS_ORB_VERSION: (extra.RORB_FIRST_CLOSE, extra.RORB_LAST_CLOSE),
+        # The 09:30 candle only arms it, so the first entry is a minute later.
+        extra.GAP_FADE_VWAP_VERSION: ("09:31", extra.GFV_LAST_CLOSE),
+    }
+    if strategy_type in own:
+        return (*own[strategy_type], "the strategy's own; the account window does not apply")
+    return str(controls.trade_start_time), str(controls.trade_cutoff_time), "the account window"
+
+
 def _clock(value: str | None):
     """An HH:MM setting as a time, or None when it cannot be read."""
     try:
@@ -354,7 +374,7 @@ async def main() -> int:
             built_at = str(getattr(controls, "universe_refresh_time", settings.universe_refresh_time))
             starts_at = str(controls.trade_start_time)
             print(f"  ranking built at           : {built_at}")
-            print(f"  first entry allowed at     : {starts_at}")
+            print(f"  account window opens at    : {starts_at}")
             if built_at >= starts_at:
                 problems += 1
                 line(
@@ -371,7 +391,20 @@ async def main() -> int:
                     "scores the open against the previous close and will be zero for everything.",
                 )
             else:
-                line(OK, f"The ranking exists {built_at} -> {starts_at} before the first entry can be taken.")
+                line(OK, f"The ranking is built at {built_at}, before the account window opens at {starts_at}.")
+        # The account window gates only some strategies; the rest carry their own.
+        print("  entry window of each enabled strategy:")
+        for item in stored:
+            if not item.get("enabled"):
+                continue
+            first, last, source = entry_window(str(item.get("strategy_type") or ""), controls)
+            print(f"    {str(item.get('name'))[:30]:30} {first}-{last}  {source}")
+            if ranking_on and first <= built_at < str(controls.trade_start_time):
+                line(
+                    WARN,
+                    f"{str(item.get('name'))[:30]} can enter from {first}, before the ranking is built at "
+                    f"{built_at}. Until then the scanner watches every subscribed instrument for it.",
+                )
         if floor > 0:
             # ``room`` is the tightest risk per share the system will ever take
             # -- the minimum stop plus the entry cap it is sized from -- and

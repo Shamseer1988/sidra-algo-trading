@@ -787,19 +787,23 @@ def _make_scanner_watchdog_job(settings: Settings, calendar: TradingCalendar):
 
 
 def _make_evaluation_prune_job():
-    """Old rejected evaluations out, every weekday evening. Never raises."""
+    """Old rejected evaluations and old indicator snapshots out, every weekday evening. Never raises."""
 
     async def _job() -> None:
-        from app.services.evaluation_retention import KEEP_DAYS, prune_old_evaluations
+        from app.services.evaluation_retention import KEEP_DAYS, prune_old_evaluations, prune_old_snapshots
 
-        try:
-            deleted = await prune_old_evaluations()
-        except Exception as exc:  # noqa: BLE001 - housekeeping must not take the scheduler down
-            logger.warning("scheduler.evaluation_prune_failed", error=f"{type(exc).__name__}: {exc}")
-            return
-        logger.info("scheduler.evaluation_prune", deleted=deleted, keep_days=KEEP_DAYS)
-        if deleted:
-            await _persist_audit("scheduler.evaluation_prune", {"deleted": deleted, "keep_days": KEEP_DAYS})
+        for event, prune in (
+            ("scheduler.evaluation_prune", prune_old_evaluations),
+            ("scheduler.snapshot_prune", prune_old_snapshots),
+        ):
+            try:
+                deleted = await prune()
+            except Exception as exc:  # noqa: BLE001 - housekeeping must not take the scheduler down
+                logger.warning(f"{event}_failed", error=f"{type(exc).__name__}: {exc}")
+                continue
+            logger.info(event, deleted=deleted, keep_days=KEEP_DAYS)
+            if deleted:
+                await _persist_audit(event, {"deleted": deleted, "keep_days": KEEP_DAYS})
 
     return _job
 
@@ -1064,7 +1068,7 @@ def _make_swing_live_job(settings: Settings, calendar: TradingCalendar):
         from app.services.swing_live import tick
 
         try:
-            step = await tick(settings, calendar)
+            step = await tick(settings, await _effective_calendar(settings, calendar))
         except Exception as exc:  # noqa: BLE001 - a failed run is retried in two minutes
             logger.exception("scheduler.swing_live_failed", error=str(exc))
             return
@@ -1241,7 +1245,7 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         _make_evaluation_prune_job(),
         trigger=CronTrigger(day_of_week="mon-fri", hour=18, minute=15, timezone="Asia/Kolkata"),
         id="evaluation_prune",
-        name="Prune old scanner evaluations (18:15 IST)",
+        name="Prune old scanner evaluations and indicator snapshots (18:15 IST)",
         replace_existing=True,
         misfire_grace_time=3600,
         max_instances=1,

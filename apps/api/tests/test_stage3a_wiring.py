@@ -36,7 +36,7 @@ async def test_firstock_status_uses_db_effective_settings(monkeypatch: pytest.Mo
     monkeypatch.setattr(broker_routes, "effective_settings", AsyncMock(return_value=effective))
 
     fake_redis = SimpleNamespace(hgetall=AsyncMock(return_value={}), aclose=AsyncMock())
-    monkeypatch.setattr(broker_routes.Redis, "from_url", lambda *_a, **_kw: fake_redis)
+    monkeypatch.setattr(broker_routes, "request_redis", lambda _url: fake_redis)
 
     status = await broker_routes.broker_status(Settings(), SimpleNamespace())
     assert status.configured is True
@@ -63,7 +63,7 @@ async def test_system_overview_uses_db_effective_settings_for_telegram_and_first
         hgetall=AsyncMock(return_value={}),
         aclose=AsyncMock(),
     )
-    monkeypatch.setattr(system_routes.Redis, "from_url", lambda *_a, **_kw: fake_redis)
+    monkeypatch.setattr(system_routes, "request_redis", lambda _url: fake_redis)
     monkeypatch.setattr(
         system_routes,
         "get_scanner_status",

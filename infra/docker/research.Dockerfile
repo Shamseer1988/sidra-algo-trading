@@ -5,7 +5,8 @@ WORKDIR /app
 COPY apps/api/pyproject.toml apps/api/README.md ./
 RUN pip install --upgrade pip && pip install -e ".[research]"
 COPY apps/api ./
-RUN pip install -e ".[research]" && addgroup --system sidra && adduser --system --ingroup sidra sidra \
+# Dependencies are in the layer above; this only links the package.
+RUN pip install --no-deps -e . && addgroup --system sidra && adduser --system --ingroup sidra sidra \
     && mkdir -p /app/logs /app/research_data /app/parquet_lake && chown -R sidra:sidra /app
 # Research-only image for Proxmox VM 160 (includes pyarrow + duckdb; zero broker credentials).
 ARG SIDRA_BUILD_COMMIT=unknown

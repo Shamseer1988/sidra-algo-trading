@@ -7,7 +7,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 
-import type { PaperSignal, SafetyStatus, ScannerStatus, TradingControls } from "../../components/api";
+import type { PaperSignal, PortfolioLive, SafetyStatus, ScannerStatus, TradingControls } from "../../components/api";
 
 import { DayGlance } from "./day-glance";
 import { PortfolioHero } from "./portfolio-hero";
@@ -37,7 +37,9 @@ export function Dashboard({
   revision,
   controls,
   intraday = true,
+  portfolio,
 }: {
+  portfolio: PortfolioLive | null | undefined;
   services: readonly Service[];
   scanner: ScannerStatus;
   safety: SafetyStatus;
@@ -85,7 +87,7 @@ export function Dashboard({
         </div>
       )}
 
-      <PortfolioHero onOpenPortfolio={onOpenPortfolio} />
+      <PortfolioHero live={portfolio} onOpenPortfolio={onOpenPortfolio} />
 
       {intraday && (
         <section data-testid="intraday-strip">

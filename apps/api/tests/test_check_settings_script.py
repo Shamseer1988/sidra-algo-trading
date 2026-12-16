@@ -132,3 +132,28 @@ def test_a_drift_too_small_to_reach_one_tick_is_never_paid() -> None:
     assert plan.limit_price == entry
     assert plan.quantity == 285
     assert implied_quantity(saved, entry, budget) == 259
+
+
+def test_each_strategy_reports_the_window_that_really_gates_it() -> None:
+    """Gap-Up Fade enters from 09:31 whatever the account window says."""
+    account = SimpleNamespace(trade_start_time="09:45", trade_cutoff_time="11:30")
+    assert check_settings.entry_window("vwap-pullback-v1", account)[:2] == ("09:45", "11:30")
+    assert check_settings.entry_window("gap-fade-vwap-v1", account)[:2] == ("09:31", "11:00")
+    assert check_settings.entry_window("results-orb-v1", account)[:2] == ("09:35", "11:30")
+
+
+def test_the_windows_cover_every_strategy_that_ignores_the_account_window() -> None:
+    """A new strategy with its own times must be added to ``entry_window``."""
+    import inspect
+
+    from app.services.strategy_registry import StrategyRegistry
+
+    account = SimpleNamespace(trade_start_time="00:00", trade_cutoff_time="23:59")
+    for strategy_type, definition in StrategyRegistry._definitions.items():
+        module = inspect.getmodule(inspect.unwrap(definition.evaluate))
+        names = set(definition.evaluate.__code__.co_names)
+        evaluators = [getattr(module, name, None) for name in names if name.startswith("evaluate_")]
+        assert evaluators, strategy_type
+        uses_account = any("_inside_trade_window" in item.__code__.co_names for item in evaluators)
+        says_account = check_settings.entry_window(strategy_type, account)[0] == "00:00"
+        assert uses_account == says_account, strategy_type

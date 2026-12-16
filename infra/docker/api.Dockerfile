@@ -5,7 +5,8 @@ WORKDIR /app
 COPY apps/api/pyproject.toml apps/api/README.md ./
 RUN pip install --upgrade pip && pip install -e .
 COPY apps/api ./
-RUN pip install -e . && addgroup --system sidra && adduser --system --ingroup sidra sidra \
+# Dependencies are in the layer above; this only links the package.
+RUN pip install --no-deps -e . && addgroup --system sidra && adduser --system --ingroup sidra sidra \
     && mkdir -p /app/logs /app/research_data && chown -R sidra:sidra /app
 # The commit this image was built from, read by app/services/build_info.py and
 # compared across containers by scripts/verify-deployment.sh. Declared after

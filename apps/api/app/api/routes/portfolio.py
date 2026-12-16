@@ -489,7 +489,7 @@ async def live_analytics(session: DbSession, _: CurrentUser) -> dict:
     from app.db.models import PortfolioRun
     from app.services import portfolio_analytics as pa
     from app.services import portfolio_live as pl
-    from app.services.swing_data import load_daily
+    from app.services.swing_data import load_daily_many
 
     today = _today()
     cfg = await pl.live_settings(session)
@@ -497,15 +497,18 @@ async def live_analytics(session: DbSession, _: CurrentUser) -> dict:
     lots = list((book or {}).get("lots") or [])
     closes: dict[str, float | None] = {}
     as_of: str | None = None
-    for token in sorted({lot["token"] for lot in lots}):
-        last = (await load_daily(session, token, from_date=today - timedelta(days=15)))[-1:]
+    daily = await load_daily_many(session, sorted({lot["token"] for lot in lots}), from_date=today - timedelta(days=15))
+    for token, bars in daily.items():
+        last = bars[-1:]
         closes[token] = float(last[0].close) if last else None
         if last and (as_of is None or last[0].session_date.isoformat() > as_of):
             as_of = last[0].session_date.isoformat()
     cash = float((book or {}).get("cash") or 0)
     holdings = pa.live_holdings(lots, closes, today)
     value = pa.with_weights(holdings, cash)
-    contributed = float((book or {}).get("contributed") or 0)
+    # What was paid in is the starting money plus every monthly SIP; the book
+    # keeps them apart. Leaving the SIPs out showed each deposit as profit.
+    contributed = float((book or {}).get("contributed") or 0) + float((book or {}).get("sip_total") or 0)
     withdrawn = float((book or {}).get("withdrawn") or 0)
 
     rows = (
@@ -631,19 +634,19 @@ async def save_sleeves(
 # --- Monthly portfolio > Backtest ------------------------------------------------------
 
 
-def _research_gate_open(settings) -> bool:  # noqa: ANN001
+async def _research_gate_open(session, settings) -> bool:  # noqa: ANN001
     from datetime import UTC, datetime
 
     from app.services import research_jobs
-    from app.services.trading_calendar import TradingCalendar
+    from app.services.trading_calendar import load_trading_calendar
 
-    return research_jobs.research_allowed(datetime.now(UTC), TradingCalendar.from_settings(settings)).open
+    return research_jobs.research_allowed(datetime.now(UTC), await load_trading_calendar(session, settings)).open
 
 
 async def _backtests_view(session, settings) -> dict:  # noqa: ANN001
     from app.services import portfolio_backtest as pbt
 
-    gate_open = _research_gate_open(settings)
+    gate_open = await _research_gate_open(session, settings)
     return {
         "variants": [
             {"id": key, "name": pd.VARIANTS[key].name, "study_name": study}

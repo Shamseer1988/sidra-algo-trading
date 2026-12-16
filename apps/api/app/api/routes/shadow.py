@@ -10,6 +10,7 @@ from redis.asyncio import Redis
 from sqlalchemy import func, select
 
 from app.api.deps import AppSettings, CurrentUser, DbSession
+from app.core.request_redis import request_redis
 from app.db.models import ShadowOrder
 from app.services.adaptive_execution import (
     AdaptiveChaseConfig,
@@ -119,7 +120,7 @@ class AdaptiveChasePreviewRequest(BaseModel):
 @router.get("/execution-parity")
 async def execution_parity(settings: AppSettings, _: CurrentUser, session: DbSession) -> dict[str, Any]:
     """Part 6 execution parity, Upstox Portfolio Streamer status, live spreads, and SL-M invariants."""
-    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    redis = request_redis(settings.redis_url)
     try:
         try:
             await redis.ping()

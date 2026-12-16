@@ -357,6 +357,7 @@ class MarketCalculationPersistenceService:
         # {(instrument_token, session_date): list[CompletedCandle]} - daily candles are constant all session.
         self._daily_cache: dict[tuple[str, date], list[CompletedCandle]] = {}
         self._session_loaded: set[tuple[str, date]] = set()
+        self._newest_session: date | None = None
         self._rolling = RollingIndicatorEngine(
             opening_range_minutes=getattr(settings, "opening_range_minutes", 15),
             fast_ema_period=getattr(settings, "ema_fast_period", 9),
@@ -372,8 +373,18 @@ class MarketCalculationPersistenceService:
     def rolling_engine(self) -> RollingIndicatorEngine:
         return self._rolling
 
+    def _forget_earlier_sessions(self, session_date: date) -> None:
+        """Drop the finished days' caches when a newer session starts; the worker runs for weeks."""
+        if self._newest_session is not None and session_date <= self._newest_session:
+            return
+        self._newest_session = session_date
+        self._tod_baseline = {key: value for key, value in self._tod_baseline.items() if key[1] >= session_date}
+        self._daily_cache = {key: value for key, value in self._daily_cache.items() if key[1] >= session_date}
+        self._session_loaded = {key for key in self._session_loaded if key[1] >= session_date}
+
     async def warmup_session(self, session_date: date, instrument_tokens: list[str]) -> dict[str, int]:
         """Batch-load today's bars, prior daily bars, and RVOL baselines once at startup."""
+        self._forget_earlier_sessions(session_date)
         tokens = list(dict.fromkeys([self._benchmark_token, *instrument_tokens]))
         if not tokens:
             return {"instruments": 0, "intraday_bars": 0, "daily_bars": 0}
@@ -568,6 +579,7 @@ class MarketCalculationPersistenceService:
 
     async def _ensure_rolling_seeded(self, session, instrument_token: str, timeframe_seconds: int, session_date: date) -> None:
         """Seed one cold instrument (and benchmark) from DB once per session if not warmed up."""
+        self._forget_earlier_sessions(session_date)
         for token in (self._benchmark_token, instrument_token):
             key = (token, session_date)
             if not self._rolling.has_daily_context(token, session_date):

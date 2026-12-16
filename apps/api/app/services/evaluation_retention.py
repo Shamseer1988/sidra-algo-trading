@@ -12,7 +12,13 @@ The same rules as that script, because they are the safe ones:
   the daily review read recent days, not last quarter.
 * Deleted in bounded batches, so no long lock while the API is serving.
 * Nothing else is touched: signals, orders, fills, candles and audit logs are
-  other tables and this module names only this one.
+  other tables and this module never names them.
+
+``market_indicator_snapshots`` is kept to the same 30 days (approved by Shamseer
+on 9 December 2026). It had 724k rows and 1.2 GB after two months. Its only
+reader is the paper desk, which asks for the current session's; every signal and
+evaluation carries its own copy of the indicators it was decided on, and any
+snapshot can be computed again from the candles, which are never pruned.
 """
 
 from __future__ import annotations
@@ -39,19 +45,32 @@ def cutoff_for(today: date, keep_days: int = KEEP_DAYS) -> date:
 
 async def prune_old_evaluations(keep_days: int = KEEP_DAYS, batch_size: int = BATCH_SIZE) -> int:
     """Delete old non-ACCEPTED evaluations. Returns how many rows went."""
+    return await _delete_in_batches(
+        "DELETE FROM scanner_evaluations WHERE id IN ("
+        "  SELECT id FROM scanner_evaluations"
+        "  WHERE session_date < :cutoff AND status <> 'ACCEPTED'"
+        "  LIMIT :batch_size)",
+        keep_days,
+        batch_size,
+    )
+
+
+async def prune_old_snapshots(keep_days: int = KEEP_DAYS, batch_size: int = BATCH_SIZE) -> int:
+    """Delete old indicator snapshots. Returns how many rows went."""
+    return await _delete_in_batches(
+        "DELETE FROM market_indicator_snapshots WHERE id IN ("
+        "  SELECT id FROM market_indicator_snapshots WHERE session_date < :cutoff LIMIT :batch_size)",
+        keep_days,
+        batch_size,
+    )
+
+
+async def _delete_in_batches(statement: str, keep_days: int, batch_size: int) -> int:
     cutoff = cutoff_for(datetime.now(UTC).date(), keep_days)
     deleted = 0
     for _ in range(MAX_BATCHES_PER_RUN):
         async with SessionLocal() as session:
-            result = await session.execute(
-                text(
-                    "DELETE FROM scanner_evaluations WHERE id IN ("
-                    "  SELECT id FROM scanner_evaluations"
-                    "  WHERE session_date < :cutoff AND status <> 'ACCEPTED'"
-                    "  LIMIT :batch_size)"
-                ),
-                {"cutoff": cutoff, "batch_size": batch_size},
-            )
+            result = await session.execute(text(statement), {"cutoff": cutoff, "batch_size": batch_size})
             removed = result.rowcount or 0
             await session.commit()
         deleted += removed

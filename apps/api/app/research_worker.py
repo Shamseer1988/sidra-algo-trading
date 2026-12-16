@@ -317,7 +317,7 @@ async def run(*, once: bool = False) -> None:
     from app.core.logging import configure_logging
     from app.db.session import SessionLocal
     from app.services import research_jobs
-    from app.services.trading_calendar import TradingCalendar
+    from app.services.trading_calendar import TradingCalendar, runtime_calendar
 
     _lock_down()
     settings = get_settings()
@@ -333,6 +333,8 @@ async def run(*, once: bool = False) -> None:
     try:
         while True:
             now = datetime.now(UTC)
+            # Read every round, so a year confirmed in the UI counts without a restart.
+            calendar = await runtime_calendar(settings, calendar)
             gate = research_jobs.research_allowed(now, calendar)
             try:
                 async with SessionLocal() as session:
@@ -381,7 +383,7 @@ async def run(*, once: bool = False) -> None:
                 job_id,
                 timeout_seconds,
                 worker_id,
-                window_open=lambda: research_jobs.research_allowed(datetime.now(UTC), calendar).open,
+                window_open=lambda current=calendar: research_jobs.research_allowed(datetime.now(UTC), current).open,
             )
             logger.info("research_worker.job_finished", job_id=str(job_id), status=outcome)
             if once:

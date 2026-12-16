@@ -82,7 +82,7 @@ def _event_view(row: CorporateEvent) -> EventView:
 
 
 async def _jobs_view(session: DbSession, settings: AppSettings) -> JobsView:
-    gate = swing_tools.research_gate(settings)
+    gate = await swing_tools.research_gate(session, settings)
     return JobsView(
         market_hours=swing_tools.market_hours(),
         research_window_open=gate.open,
