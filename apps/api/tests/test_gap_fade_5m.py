@@ -32,7 +32,6 @@ def candle(minute: int, o: float, h: float, low: float, c: float, v: int = 1000)
         low=Decimal(str(low)),
         close=Decimal(str(c)),
         volume=v,
-        session_date=opened.date(),
     )
 
 
