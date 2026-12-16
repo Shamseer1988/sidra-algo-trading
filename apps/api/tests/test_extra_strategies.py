@@ -171,6 +171,7 @@ def test_registry_exposes_all_strategies_and_routes_by_type() -> None:
         "sip-momentum-v1",
         "results-orb-v1",
         "gap-fade-vwap-v1",
+        "gap-fade-5m-v1",
     }
 
     strategy = StrategyConfiguration(name="VWAP Pullback A", strategy_type="vwap-pullback-v1")

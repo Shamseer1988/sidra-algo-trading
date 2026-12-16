@@ -52,9 +52,9 @@ def test_it_arms_at_920_and_shorts_on_the_close_below_the_low():
     assert waiting.next_state == extra.GF5_ARMED and waiting.side is None
     signal = run(candle(6, 386.5, 386.6, 385.0, 385.5), indicators(), waiting.next_state)
     assert signal.next_state == SIGNALLED and signal.side == "SHORT"
-    assert signal.stop_price == Decimal("398.0")
-    assert signal.target_price == Decimal("385.5") - 2 * (Decimal("398.0") - Decimal("385.5"))
-    assert signal.quantity == 60
+    assert signal.stop_price == Decimal("395.0")
+    assert signal.target_price == Decimal("385.5") - 2 * (Decimal("395.0") - Decimal("385.5"))
+    assert signal.quantity == 78
 
 
 @pytest.mark.parametrize(
