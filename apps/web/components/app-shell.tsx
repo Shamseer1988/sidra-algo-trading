@@ -87,7 +87,9 @@ export function AppShell() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [loading, setLoading] = useState(true);
-  const hashSyncedRef = useRef(false);
+  // State, not a ref: the writer below must not run until the address read here
+  // has been applied, or it writes the default screen over a deep link.
+  const [hashSynced, setHashSynced] = useState(false);
   useEffect(() => {
     const raw = window.location.hash.replace(/^#/, "");
     if (raw) {
@@ -133,16 +135,16 @@ export function AppShell() {
         }
       }
     }
-    hashSyncedRef.current = true;
+    setHashSynced(true);
   }, []);
 
   useEffect(() => {
-    if (!hashSyncedRef.current) return;
+    if (!hashSynced) return;
     const hash = tab ? `#${active}/${tab}` : `#${active}`;
     if (window.location.hash !== hash) {
       window.history.replaceState(null, "", hash);
     }
-  }, [active, tab]);
+  }, [hashSynced, active, tab]);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const dismissToast = useCallback((id: number) => setToasts((current) => current.filter((item) => item.id !== id)), []);
