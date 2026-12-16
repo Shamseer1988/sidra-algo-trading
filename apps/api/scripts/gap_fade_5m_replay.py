@@ -16,9 +16,8 @@ from multiprocessing import Pool
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.environ.get("LAB", "/lab"))
 
-import numpy as np  # noqa: E402
-
 import lab_report as R  # noqa: E402
+import numpy as np  # noqa: E402
 import strategy_lab as L  # noqa: E402
 
 from app.api.routes.strategy_builder import TEMPLATE_OVERRIDES  # noqa: E402
@@ -95,7 +94,7 @@ def proc(isin):
                 if state.endswith("DONE"):
                     break
         value.append(float((c[s:e] * v[s:e]).sum()))
-        history.append({int(m): float(q) for m, q in zip(mm, v[s:e]) if m < 5})
+        history.append({int(m): float(q) for m, q in zip(mm, v[s:e], strict=False) if m < 5})
         prev = float(c[e - 1])
     return isin, values, trades
 
