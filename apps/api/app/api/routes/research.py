@@ -26,6 +26,7 @@ from app.db.models import (
     UserRole,
 )
 from app.services import (
+    data_inventory,
     research_dataset_jobs,
     research_experiments,
     research_forward,
@@ -204,6 +205,12 @@ class DatasetResponse(BaseModel):
     created_at: datetime
     finalized_at: datetime | None
     build: dict | None = None
+
+
+@router.get("/data-inventory")
+async def inventory(_: CurrentUser, session: DbSession) -> dict:
+    """What data the app and the research VM hold, with sizes. Reads only."""
+    return {"database": await data_inventory.database_summary(session), **data_inventory.snapshot()}
 
 
 @router.get("/datasets", response_model=list[DatasetResponse])

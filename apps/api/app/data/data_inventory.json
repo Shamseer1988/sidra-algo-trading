@@ -1,0 +1,19 @@
+{
+  "as_of": "2026-12-16",
+  "research": [
+    {"name": "Liquid NSE", "candles": "1-minute", "period": "Dec 2022 - Nov 2026", "shares": "1,107", "size": "3.4 GB", "where": "VM 160 /opt/sidra/research_data/liquid-nse-1m-2023"},
+    {"name": "Nifty 200", "candles": "1-minute", "period": "Jan 2022 - Nov 2026", "shares": "200 + Nifty", "size": "960 MB", "where": "VM 160 /opt/sidra/research_data/nifty200-1m-2022"},
+    {"name": "Watchlist 33", "candles": "1-minute", "period": "Jan 2022 - Nov 2026", "shares": "33 + Nifty", "size": "170 MB", "where": "VM 160 /opt/sidra/research_data/watchlist33-1m-2022"},
+    {"name": "Top 500 (recovery study)", "candles": "5-minute", "period": "2022 onwards", "shares": "965 files", "size": "808 MB", "where": "VM 160 /home/sidra/recovery/5m"},
+    {"name": "Nifty 200", "candles": "5-minute", "period": "Jan 2022 - Nov 2026", "shares": "201", "size": "about 215 MB", "where": "VM 160 /opt/sidra-lab/data/5m"},
+    {"name": "NSE bhavcopy, all shares", "candles": "Daily", "period": "Jan 2008 - Jun 2025", "shares": "4,333 days", "size": "221 MB", "where": "VM 160 /opt/sidra-lab/cm_data"},
+    {"name": "NSE bhavcopy, second set", "candles": "Daily", "period": "Oct 2022 - Nov 2026", "shares": "1,029 days", "size": "about 72 MB", "where": "VM 160 /opt/sidra/research_data/reference/bhavcopy"},
+    {"name": "NIFTY options bhavcopy", "candles": "Daily", "period": "Feb 2019 - Jun 2025", "shares": "1,587 days", "size": "47 MB", "where": "VM 160 /opt/sidra-lab/fo_data"},
+    {"name": "Gap fade forward desk", "candles": "5-minute and daily", "period": "Oct 2026 onwards", "shares": "Top 500", "size": "25 MB", "where": "VM 160 /home/sidra/gapfwd"}
+  ],
+  "files": [
+    {"name": "Database backups", "where": "NAS backups/ and Google Drive", "size": "17 GB"},
+    {"name": "Old test copies and results", "where": "VM 160 /home/sidra/sidra-study", "size": "5.8 GB"},
+    {"name": "Strategy research files", "where": "VM 160 /home/sidra/lab", "size": "853 MB"}
+  ]
+}

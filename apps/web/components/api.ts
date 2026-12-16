@@ -780,6 +780,16 @@ function brokerBookQuery({ broker, force }: { broker?: string; force?: boolean }
 }
 
 export type ResultsCalendar = { days: Record<string, { symbols: string[]; sources: string[] }>; updated_at?: string };
+export type DataInventory = {
+  as_of: string;
+  database: {
+    size: string;
+    candles: { timeframe_seconds: number; shares: number; rows: number; first: string; last: string }[];
+    tables: { name: string; size: string; rows: number }[];
+  };
+  research: { name: string; candles: string; period: string; shares: string; size: string; where: string }[];
+  files: { name: string; where: string; size: string }[];
+};
 export type ResultsUpload = { parsed: { rows: number; kind: string | null; nifty200: number; other: number }; event_days_added: string[]; calendar: ResultsCalendar };
 export type PortfolioSettings = { enabled: boolean; monthly_contribution: number; variants: string[] };
 export type PortfolioTrade = { side: "BUY" | "SELL"; symbol: string; token: string; quantity: number; price: number; value: number; charges: number; reason: string };
@@ -911,6 +921,7 @@ export const api = {
   portfolioPreview: () => request<PortfolioPreview>("/portfolio/preview"),
   portfolioLive: () => request<PortfolioLive>("/portfolio/live"),
   portfolioAnalytics: () => request<PortfolioAnalytics>("/portfolio/live/analytics"),
+  dataInventory: () => request<DataInventory>("/research/data-inventory"),
   researchLake: () =>
     request<{ available: boolean; source: string; parquet_root?: string; datasets?: { dataset_name?: string; timeframe?: string | null; row_count?: number | null; instrument_count?: number | null; min_date?: string | null; max_date?: string | null }[]; benchmarks?: unknown[] }>("/research/lake"),
   portfolioSleeves: () => request<PortfolioSleevePlan>("/portfolio/sleeves"),

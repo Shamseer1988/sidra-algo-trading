@@ -3,7 +3,7 @@
 import { Database, Download, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-import { api, type SettingRevision } from "../../components/api";
+import { api, type DataInventory, type SettingRevision } from "../../components/api";
 import { formatIstTimestamp } from "../../lib/formatting";
 import { NseCalendarPanel } from "../portfolio/portfolio-live";
 import { ResultsCalendarPanel } from "../scanner/results-calendar-panel";
@@ -67,6 +67,62 @@ function LakePanel({ onMessage }: { onMessage: (m: string) => void }) {
   );
 }
 
+const TIMEFRAMES: Record<number, string> = { 60: "1-minute", 180: "3-minute", 300: "5-minute", 86400: "Daily" };
+
+function InventoryTable({ title, head, rows }: { title: string; head: string[]; rows: (string | number)[][] }) {
+  return (
+    <article className="panel overflow-hidden">
+      <p className="eyebrow border-b border-slate-800 px-5 py-3">{title}</p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead className="text-slate-500">
+            <tr>{head.map((label) => <th key={label} className="px-4 py-2 font-medium">{label}</th>)}</tr>
+          </thead>
+          <tbody className="divide-y divide-slate-800">
+            {rows.map((row, i) => (
+              <tr key={i}>{row.map((cell, j) => <td key={j} className="px-4 py-2">{cell}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </article>
+  );
+}
+
+function InventoryPanel() {
+  const [data, setData] = useState<DataInventory | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    void api
+      .dataInventory()
+      .then(setData)
+      .catch(() => setFailed(true));
+  }, []);
+  if (failed) return <p className="text-xs text-slate-500">The data summary is not available right now.</p>;
+  if (!data?.database) return <p className="text-xs text-slate-500">Counting the stored data…</p>;
+  return (
+    <section className="space-y-3" data-testid="data-inventory">
+      <p className="eyebrow">Data summary</p>
+      <InventoryTable
+        title={`Live database (${data.database.size})`}
+        head={["Candles", "Shares", "Rows", "From", "To"]}
+        rows={data.database.candles.map((c) => [TIMEFRAMES[c.timeframe_seconds] ?? `${c.timeframe_seconds}s`, c.shares, c.rows.toLocaleString("en-IN"), c.first, c.last])}
+      />
+      <InventoryTable
+        title="Largest database tables"
+        head={["Table", "Size", "Rows (approx.)"]}
+        rows={data.database.tables.map((t) => [t.name, t.size, t.rows.toLocaleString("en-IN")])}
+      />
+      <InventoryTable
+        title={`Research data on the research VM (measured ${data.as_of})`}
+        head={["Data set", "Candles", "Period", "Shares", "Size", "Where"]}
+        rows={data.research.map((r) => [r.name, r.candles, r.period, r.shares, r.size, r.where])}
+      />
+      <InventoryTable title={`Backups and working files (measured ${data.as_of})`} head={["What", "Where", "Size"]} rows={data.files.map((f) => [f.name, f.where, f.size])} />
+    </section>
+  );
+}
+
 export function DataHub({ isAdmin, onMessage }: { isAdmin: boolean; onMessage: (m: string) => void }) {
   return (
     <div className="mt-6 space-y-6" data-testid="data-hub">
@@ -83,6 +139,7 @@ export function DataHub({ isAdmin, onMessage }: { isAdmin: boolean; onMessage: (
         <NseCalendarPanel isAdmin={isAdmin} onMessage={onMessage} />
       </section>
       <LakePanel onMessage={onMessage} />
+      <InventoryPanel />
     </div>
   );
 }
