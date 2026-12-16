@@ -146,6 +146,8 @@ app.add_middleware(
 async def csrf_protection(request: Request, call_next):
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.url.path not in {
         "/api/v1/auth/login",
+        # Signed by the Journal and good once; the browser has no CSRF cookie yet.
+        "/api/v1/auth/sso",
         "/api/v1/telegram/webhook",
     }:
         csrf_cookie = request.cookies.get("csrf_token")

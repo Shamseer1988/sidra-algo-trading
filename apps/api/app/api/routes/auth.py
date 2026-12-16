@@ -8,6 +8,7 @@ from sqlalchemy import desc, or_, select
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
 from app.core.request_redis import request_redis
 from app.db.models import AuditLog, LoginHistory, User, UserRole, UserSession
+from app.services import sso
 from app.services.auth import (
     create_access_token,
     generate_csrf_token,
@@ -175,6 +176,64 @@ async def login(
     await session.commit()
     await session.refresh(user_session)
     await _clear_login_attempts(settings, email, ip_address)
+    _set_session_cookies(response, user, user_session, settings, refresh_token, csrf_token)
+    return LoginResponse(email=user.email, role=user.role.value)
+
+
+class SsoRequest(BaseModel):
+    ticket: str = Field(min_length=20, max_length=2048)
+
+
+async def _burn_ticket(settings: AppSettings, jti: str) -> bool:
+    """True the first time an id is seen. Unlike login, a Redis outage refuses."""
+    redis = request_redis(settings.redis_url)
+    try:
+        return bool(await redis.set(f"auth:sso:{jti}", "1", nx=True, ex=sso.BURN_SECONDS))
+    except Exception as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Sign-in is unavailable; try again") from exc
+    finally:
+        await redis.aclose()
+
+
+@router.post("/sso", response_model=LoginResponse)
+async def sso_login(
+    payload: SsoRequest, request: Request, response: Response, session: DbSession, settings: AppSettings
+) -> LoginResponse:
+    """Exchange a Journal ticket for a view-only session."""
+    if not sso.enabled(settings):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Sign-in from the Journal is not set up")
+    ip_address = request.client.host if request.client else None
+    refusal = HTTPException(status.HTTP_401_UNAUTHORIZED, "This sign-in link is not valid. Open it again.")
+
+    async def refuse(reason: str) -> HTTPException:
+        session.add(AuditLog(event_type="auth.sso_refused", ip_address=ip_address, metadata_json={"reason": reason}))
+        await session.commit()
+        return refusal
+
+    try:
+        jti = sso.verify_ticket(payload.ticket, settings.sso_public_key)
+    except sso.TicketError as exc:
+        raise await refuse(str(exc)[:200]) from exc
+    if not await _burn_ticket(settings, jti):
+        raise await refuse("ticket already used")
+    email = settings.sso_viewer_email.strip().lower()
+    user = await session.scalar(select(User).where(User.email == email))
+    # Never anything above VIEWER, whatever the configuration names.
+    if user is None or not user.is_active or user.role != UserRole.VIEWER:
+        raise await refuse("the configured account is missing, inactive or not a VIEWER")
+    refresh_token = generate_refresh_token()
+    csrf_token = generate_csrf_token()
+    user_session = UserSession(
+        user_id=user.id,
+        refresh_token_hash=hash_refresh_token(refresh_token),
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+        ip_address=ip_address,
+        user_agent=request.headers.get("user-agent", "")[:512] or None,
+    )
+    session.add(user_session)
+    session.add(AuditLog(user_id=user.id, event_type="auth.sso_login", ip_address=ip_address, metadata_json={}))
+    await session.commit()
+    await session.refresh(user_session)
     _set_session_cookies(response, user, user_session, settings, refresh_token, csrf_token)
     return LoginResponse(email=user.email, role=user.role.value)
 
