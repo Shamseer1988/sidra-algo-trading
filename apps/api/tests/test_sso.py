@@ -57,7 +57,7 @@ async def account():
     emails: list[str] = []
 
     async def make(role: UserRole) -> str:
-        email = f"sso-{uuid4().hex[:10]}@test.invalid"
+        email = f"sso-{uuid4().hex[:10]}@example.com"
         emails.append(email)
         async with SessionLocal() as session:
             await user_admin.create_user(session, email, "correct horse battery", role)
