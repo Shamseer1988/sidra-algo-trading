@@ -57,6 +57,16 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
     onMessage(`${extra.length} NIFTY 200 shares added for paper strategies. Live strategies keep today's list. Save to apply.`);
   }
 
+  function addTopTraded() {
+    if (!view?.top_traded?.length) return;
+    const present = new Set(shares.map((share) => share.instrument_key));
+    const extra = view.top_traded.filter((member) => !present.has(member.instrument_key)).map((member) => ({ ...member, added: true }));
+    // As with the NIFTY 200: what live strategies may trade stays at today's list.
+    if (live === null) setLive(new Set(shares.filter((share) => !removed.has(share.instrument_key)).map((share) => share.instrument_key)));
+    setShares((current) => [...current, ...extra]);
+    onMessage(`${extra.length} of the most traded shares added for paper strategies. Live strategies keep today's list. Save to apply.`);
+  }
+
   function toggleLive(key: string) {
     setLive((current) => {
       const next = new Set(current ?? shares.map((share) => share.instrument_key));
@@ -228,6 +238,12 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
                 <button className="secondary-button" onClick={addNifty200} data-testid="add-nifty200">
                   <ListPlus className="h-4 w-4" />
                   Add the NIFTY 200 for paper
+                </button>
+              )}
+              {Boolean(view.top_traded?.length) && (
+                <button className="secondary-button" onClick={addTopTraded} data-testid="add-top-traded">
+                  <ListPlus className="h-4 w-4" />
+                  Add the top 500 by traded value for paper{view.top_traded_as_of ? ` (as of ${view.top_traded_as_of})` : ""}
                 </button>
               )}
               {dirty && (
