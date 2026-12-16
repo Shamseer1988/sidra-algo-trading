@@ -20,9 +20,9 @@ dependencies = [
   "pydantic-settings>=2.5,<3",
   "pyotp>=2.9,<3",
   "PyJWT>=2.9,<3",
-  "redis>=5.0,<6",
+  "redis>=5.0,<9",
   "sqlalchemy[asyncio]>=2.0,<3",
-  "structlog>=24.4,<26",
+  "structlog>=24.4,<27",
   "tzdata>=2024.1",
   "uvicorn[standard]>=0.30,<1",
   "upstox-python-sdk>=2.23,<3",
@@ -32,13 +32,13 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "httpx>=0.27,<1",
-  "psutil>=5.9.0,<7",
-  "pytest>=8.3,<9",
-  "pytest-asyncio>=0.24,<1",
+  "psutil>=5.9.0,<8",
+  "pytest>=8.3,<10",
+  "pytest-asyncio>=0.24,<2",
   "ruff>=0.6,<1"
 ]
 research = [
-  "duckdb>=1.1,<2",
+  "duckdb>=1.1,<3",
   "pyarrow>=18,<21"
 ]
 
