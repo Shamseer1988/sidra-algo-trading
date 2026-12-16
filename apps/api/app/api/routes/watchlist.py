@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
 from app.db.models import ApplicationSetting, AuditLog, User, UserRole
 from app.services import watchlist_store
+from app.services.traded_value_universe import top_traded
 from app.services.trading_calendar import MARKET_TIMEZONE
 from app.services.trading_symbols import resolve_script_names
 
@@ -45,6 +46,9 @@ class WatchlistView(BaseModel):
     live_instruments: list[str] | None = None
     # The NIFTY 200 members, so the screen can add them all for paper strategies.
     nifty200: list[ShareView] = []
+    # The most traded shares, offered for paper, and the date they were ranked to.
+    top_traded: list[ShareView] = []
+    top_traded_as_of: str | None = None
 
 
 class SearchResult(BaseModel):
@@ -84,6 +88,13 @@ async def _view(session, settings) -> WatchlistView:  # noqa: ANN001
     names = await resolve_script_names(session, keys)
     benchmark = effective.upstox_nifty_benchmark_key
     live = watchlist_store.live_eligible(saved)
+    top_keys, top_as_of = top_traded()
+    # Only shares the broker's own list knows; an unknown key would be refused on save.
+    top_shares = [
+        ShareView(**share, live_eligible=live is None or share["instrument_key"] in live)
+        for share in await watchlist_store.describe(list(top_keys))
+        if share["known"]
+    ]
     shares = []
     for share in await watchlist_store.describe(keys, names):
         shares.append(ShareView(**share, live_eligible=live is None or share["instrument_key"] in live))
@@ -103,6 +114,8 @@ async def _view(session, settings) -> WatchlistView:  # noqa: ANN001
             )
             for member in watchlist_store.nifty200()
         ],
+        top_traded=top_shares,
+        top_traded_as_of=top_as_of,
         source="screen" if saved else "server file",
         benchmark=benchmark,
         benchmark_name=watchlist_store.BENCHMARKS.get(benchmark, benchmark.split("|", 1)[-1]),

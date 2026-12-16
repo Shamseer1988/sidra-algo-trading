@@ -156,6 +156,8 @@ def entry_window(strategy_type: str, controls) -> tuple[str, str, str]:  # noqa:
         extra.RESULTS_ORB_VERSION: (extra.RORB_FIRST_CLOSE, extra.RORB_LAST_CLOSE),
         # The 09:30 candle only arms it, so the first entry is a minute later.
         extra.GAP_FADE_VWAP_VERSION: ("09:31", extra.GFV_LAST_CLOSE),
+        # The 09:20 candle only arms it.
+        extra.GAP_FADE_5M_VERSION: ("09:21", extra.GF5_LAST_CLOSE),
     }
     if strategy_type in own:
         return (*own[strategy_type], "the strategy's own; the account window does not apply")

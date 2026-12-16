@@ -45,7 +45,7 @@ from app.services.swing_universe import SwingUniverseError, nifty200
 WATCHLIST_KEY = "intraday_watchlist"
 NSE_INSTRUMENTS_URL = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
 MASTER_TTL_SECONDS = 12 * 3600
-MAX_SHARES = 250  # room for the whole NIFTY 200 and a few more
+MAX_SHARES = 600  # the 500 most traded shares, and a few more
 # The most shares a strategy with live orders may evaluate. A list longer than
 # this must name its live-eligible shares explicitly (see SavedWatchlist).
 LIVE_MAX_SHARES = 100

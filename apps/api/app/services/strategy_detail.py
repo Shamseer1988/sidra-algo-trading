@@ -216,6 +216,19 @@ PROFILES: dict[str, StrategyProfile] = {
     ),
 }
 
+PROFILES["gap-fade-5m-v1"] = StrategyProfile(
+    purpose=(
+        "Shorts heavy early selling in a gap-up share. Jan 2023 - May 2026, top 500 by traded value, 904 "
+        "trades: +0.062R net at 2R; near zero at 8 bps slippage. Jun-Nov 2026 not yet tested. Paper only."
+    ),
+    regime="Gap-up mornings (+1% or more) in liquid shares whose first 5 minutes are red on 5x volume.",
+    entry=(
+        "Arms at 09:20, shorts on the first 1-minute close below the first 5-minute low until 12:15. Stop at "
+        "that candle's high, target 2R, squared off at 3 PM."
+    ),
+    does_not="It never buys, skips shares near a price band, and is not proven for live orders.",
+)
+
 GENERIC_PROFILE = StrategyProfile(
     purpose="No written description exists for this strategy type yet.",
     regime="Unknown.",

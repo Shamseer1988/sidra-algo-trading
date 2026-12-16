@@ -197,6 +197,26 @@ def time_of_day_relative_volume(
     return round(active[-1].volume / average, 4)
 
 
+def opening_5m_candle(active: list[CompletedCandle], baseline: dict[str, float] | None) -> dict[str, object]:
+    """The 09:15-09:20 candle built from the session's candles, and its volume against the same minutes."""
+    empty = {"open": None, "high": None, "low": None, "close": None, "rvol": None, "complete": False}
+    if not active:
+        return empty
+    start = datetime.combine(active[-1].session_date, MARKET_OPEN, tzinfo=MARKET_TIMEZONE)
+    end = start + timedelta(minutes=5)
+    window = [c for c in active if start <= c.opened_at.astimezone(MARKET_TIMEZONE) < end and not c.is_synthetic]
+    if not window or active[-1].closed_at.astimezone(MARKET_TIMEZONE) < end:
+        return empty
+    return {
+        "open": _decimal(window[0].open),
+        "high": _decimal(max(c.high for c in window)),
+        "low": _decimal(min(c.low for c in window)),
+        "close": _decimal(window[-1].close),
+        "rvol": session_relative_volume(window, baseline),
+        "complete": True,
+    }
+
+
 def session_relative_volume(
     active: list[CompletedCandle],
     baseline: dict[str, float] | None,
@@ -597,6 +617,8 @@ def indicator_snapshot(
         # opening 15-minute relative volume once 09:30 has completed.
         "session_high": _decimal(max(candle.high for candle in active)) if active else None,
         "opening_15m_rvol": opening_15m_relative_volume(active, time_of_day_volume_baseline),
+        # For gap-fade-5m-v1: the first 5-minute candle and its relative volume.
+        "opening_5m": opening_5m_candle(active, time_of_day_volume_baseline),
     }
     values["relative_strength"] = (
         {

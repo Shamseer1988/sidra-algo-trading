@@ -28,7 +28,7 @@ import { StrategyRulesForm } from "./rules-form";
 
 type Source = { kind: "template"; type: string } | { kind: "copy" | "edit"; id: string };
 
-const KNOWN_VETTED_TYPES = new Set(["gap-fade-vwap-v1", "results-orb-v1"]);
+const KNOWN_VETTED_TYPES = new Set(["gap-fade-vwap-v1", "results-orb-v1", "gap-fade-5m-v1"]);
 
 function isVettedTemplate(item: BuilderTemplate): boolean {
   if (item.status === "VETTED") return true;

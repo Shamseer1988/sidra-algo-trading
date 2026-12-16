@@ -75,6 +75,8 @@ DEFAULT_REQUIRED_INPUTS = {
     # checked inside the strategy; VWAP triggers the breakdown and ATR is
     # passed to plan_trade (pinned to 0.1x so the 1.5% floor governs).
     "gap-fade-vwap-v1": [ATR, VWAP],
+    # Checked inside the strategy. VWAP exists from the first candle. No ATR: the first decision is at 9:21, before 14 candles exist.
+    "gap-fade-5m-v1": [VWAP],
 }
 
 
