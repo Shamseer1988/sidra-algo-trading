@@ -27,6 +27,7 @@ from app.services.indicator_settings import IndicatorSettings, overlay
 from app.services.indicator_settings import load as load_indicators
 from app.services.infra_telemetry import publish_host_snapshot
 from app.services.paper_execution import PaperOrderManager
+from app.services.scanner_liveness import Liveness, keep_beating
 from app.services.scanner_orchestration import PaperScannerOrchestrator
 from app.services.trading_calendar import MARKET_TIMEZONE, TradingCalendar, load_trading_calendar
 from app.services.universe import ranking_is_on as universe_ranking_is_on
@@ -141,12 +142,14 @@ async def run() -> None:
         "scanner.worker_started", mode=settings.application_mode, live_trading_enabled=settings.live_trading_enabled
     )
     await _announce_start(redis, logger)
+    liveness = Liveness()
+    heartbeat_task = asyncio.create_task(keep_beating(redis, liveness, logger), name="scanner-heartbeat")
     try:
         while True:
             try:
                 now = time.monotonic()
+                liveness.progressed()
                 if now - last_heartbeat >= 30:
-                    await redis.set("scanner:heartbeat", datetime.now(UTC).isoformat(), ex=90)
                     await publish_host_snapshot(
                         redis, "compute-scanner", "Proxmox VM 161 · Scanner", commit=build_commit()
                     )
@@ -256,9 +259,10 @@ async def run() -> None:
                     if now - last_instrument_check >= 300:
                         last_instrument_check = now
                         try:
-                            if await refresh_is_due(settings):
-                                refreshed = await refresh_upstox_instruments(settings)
-                                logger.info("scanner.upstox_instruments_refreshed", missing_keys=refreshed.missing_keys)
+                            with liveness.long_step():
+                                if await refresh_is_due(settings):
+                                    refreshed = await refresh_upstox_instruments(settings)
+                                    logger.info("scanner.upstox_instruments_refreshed", missing_keys=refreshed.missing_keys)
                         except InstrumentRefreshError as exc:
                             logger.warning("scanner.upstox_instruments_refresh_failed", error=str(exc))
 
@@ -277,86 +281,87 @@ async def run() -> None:
                     and market_data_task is None
                     and market_data_backoff.ready(now)
                 ):
-                    benchmark = (
-                        settings.upstox_nifty_benchmark_key
-                        if selected_broker == "UPSTOX"
-                        else settings.nifty_benchmark_token
-                    )
-                    data_quality = MarketDataQualityService(settings, redis, calendar)
-                    scanner = PaperScannerOrchestrator(settings, redis, benchmark, settings_cache_ttl_seconds=2.0)
-                    persistence = MarketCalculationPersistenceService(
-                        settings,
-                        redis,
-                        scanner.on_completed_candle,
-                        benchmark,
-                        data_quality=data_quality,
-                        calendar=calendar,
-                    )
-                    aggregation = CandleAggregationService(
-                        settings.candle_timeframe_seconds,
-                        persistence.persist_completed,
-                        calendar=calendar,
-                        data_quality=data_quality,
-                    )
-
-                    # Daily candles first: the warm-up reads them once, and gaps and
-                    # prior-day levels come from what it read. Fetched after it, the
-                    # previous close stays a session old until the next restart.
-                    if selected_broker == "UPSTOX":
-                        try:
-                            await backfill_daily_history(
-                                settings, persistence, access_token=current_token, benchmark_key=benchmark
-                            )
-                        except Exception as exc:
-                            logger.warning("scanner.upstox_daily_backfill_failed", error=str(exc))
-
-                    # Warm up rolling indicator engine in 3 batched SQL queries before live ticks arrive.
-                    try:
-                        today_session = datetime.now(UTC).astimezone(MARKET_TIMEZONE).date()
-                        await persistence.warmup_session(today_session, feed_subscriptions(settings))
-                    except Exception as exc:
-                        logger.warning("scanner.rolling_warmup_failed", error=str(exc))
-
-                    if selected_broker == "UPSTOX":
-                        # Backfill today's intraday history so Opening Range & Indicators are ready immediately
-                        try:
-                            logger.info("scanner.starting_intraday_backfill", provider="UPSTOX")
-                            await backfill_today_candles(
-                                settings,
-                                persistence,
-                                access_token=current_token,
-                                benchmark_key=benchmark,
-                                calendar=calendar,
-                            )
-                        except Exception as exc:
-                            logger.warning("scanner.upstox_backfill_failed", error=str(exc))
-
-                        service = UpstoxMarketDataService(
-                            settings, redis, aggregation.consume, current_token, aggregation.observe_official
+                    with liveness.long_step():
+                        benchmark = (
+                            settings.upstox_nifty_benchmark_key
+                            if selected_broker == "UPSTOX"
+                            else settings.nifty_benchmark_token
                         )
-                        active_token = current_token
-                    else:
-                        service = FirstockMarketDataService(settings, redis, aggregation.consume)
-                        logger.warning(
-                            "scanner.no_intraday_backfill",
-                            provider=selected_broker,
-                            detail=(
-                                "This provider has no historical intraday backfill; the opening "
-                                "range and session indicators only become trustworthy once the live "
-                                "feed has covered the whole session. Until then the data-quality "
-                                "gate suppresses signals for instruments with missing candle buckets."
-                            ),
+                        data_quality = MarketDataQualityService(settings, redis, calendar)
+                        scanner = PaperScannerOrchestrator(settings, redis, benchmark, settings_cache_ttl_seconds=2.0)
+                        persistence = MarketCalculationPersistenceService(
+                            settings,
+                            redis,
+                            scanner.on_completed_candle,
+                            benchmark,
+                            data_quality=data_quality,
+                            calendar=calendar,
+                        )
+                        aggregation = CandleAggregationService(
+                            settings.candle_timeframe_seconds,
+                            persistence.persist_completed,
+                            calendar=calendar,
+                            data_quality=data_quality,
                         )
 
-                    market_data_task = asyncio.create_task(
-                        service.run_forever(), name=f"{selected_broker.lower()}-feed"
-                    )
-                    market_data_started_at = now
-                    market_data_catchup_done = selected_broker != "UPSTOX"
-                    active_persistence = persistence
-                    active_benchmark = benchmark
-                    active_broker = selected_broker
-                    logger.info("scanner.market_data_started", provider=selected_broker, benchmark=benchmark)
+                        # Daily candles first: the warm-up reads them once, and gaps and
+                        # prior-day levels come from what it read. Fetched after it, the
+                        # previous close stays a session old until the next restart.
+                        if selected_broker == "UPSTOX":
+                            try:
+                                await backfill_daily_history(
+                                    settings, persistence, access_token=current_token, benchmark_key=benchmark
+                                )
+                            except Exception as exc:
+                                logger.warning("scanner.upstox_daily_backfill_failed", error=str(exc))
+
+                        # Warm up rolling indicator engine in 3 batched SQL queries before live ticks arrive.
+                        try:
+                            today_session = datetime.now(UTC).astimezone(MARKET_TIMEZONE).date()
+                            await persistence.warmup_session(today_session, feed_subscriptions(settings))
+                        except Exception as exc:
+                            logger.warning("scanner.rolling_warmup_failed", error=str(exc))
+
+                        if selected_broker == "UPSTOX":
+                            # Backfill today's intraday history so Opening Range & Indicators are ready immediately
+                            try:
+                                logger.info("scanner.starting_intraday_backfill", provider="UPSTOX")
+                                await backfill_today_candles(
+                                    settings,
+                                    persistence,
+                                    access_token=current_token,
+                                    benchmark_key=benchmark,
+                                    calendar=calendar,
+                                )
+                            except Exception as exc:
+                                logger.warning("scanner.upstox_backfill_failed", error=str(exc))
+
+                            service = UpstoxMarketDataService(
+                                settings, redis, aggregation.consume, current_token, aggregation.observe_official
+                            )
+                            active_token = current_token
+                        else:
+                            service = FirstockMarketDataService(settings, redis, aggregation.consume)
+                            logger.warning(
+                                "scanner.no_intraday_backfill",
+                                provider=selected_broker,
+                                detail=(
+                                    "This provider has no historical intraday backfill; the opening "
+                                    "range and session indicators only become trustworthy once the live "
+                                    "feed has covered the whole session. Until then the data-quality "
+                                    "gate suppresses signals for instruments with missing candle buckets."
+                                ),
+                            )
+
+                        market_data_task = asyncio.create_task(
+                            service.run_forever(), name=f"{selected_broker.lower()}-feed"
+                        )
+                        market_data_started_at = now
+                        market_data_catchup_done = selected_broker != "UPSTOX"
+                        active_persistence = persistence
+                        active_benchmark = benchmark
+                        active_broker = selected_broker
+                        logger.info("scanner.market_data_started", provider=selected_broker, benchmark=benchmark)
                 elif requested_state != "RUNNING" and market_data_task and not market_data_task.done():
                     market_data_task.cancel()
                     await asyncio.gather(market_data_task, return_exceptions=True)
@@ -387,18 +392,19 @@ async def run() -> None:
                     # captures buckets after the websocket connects. Once the feed has
                     # been stable for a bit, re-run the (idempotent) intraday backfill
                     # to fill that gap before the data-quality gate locks the session.
-                    market_data_catchup_done = True
-                    try:
-                        filled = await backfill_today_candles(
-                            settings,
-                            active_persistence,
-                            access_token=current_token,
-                            benchmark_key=active_benchmark,
-                            calendar=calendar,
-                        )
-                        logger.info("scanner.market_data_catchup_backfill", candles=filled)
-                    except Exception as exc:
-                        logger.warning("scanner.market_data_catchup_failed", error=str(exc))
+                    with liveness.long_step():
+                        market_data_catchup_done = True
+                        try:
+                            filled = await backfill_today_candles(
+                                settings,
+                                active_persistence,
+                                access_token=current_token,
+                                benchmark_key=active_benchmark,
+                                calendar=calendar,
+                            )
+                            logger.info("scanner.market_data_catchup_backfill", candles=filled)
+                        except Exception as exc:
+                            logger.warning("scanner.market_data_catchup_failed", error=str(exc))
 
                 if (
                     requested_state == "RUNNING"
@@ -418,7 +424,8 @@ async def run() -> None:
                         and local_hhmm >= await universe_refresh_time(settings)
                     ):
                         try:
-                            summary = await refresh_universe(settings, today)
+                            with liveness.long_step():
+                                summary = await refresh_universe(settings, today)
                             last_universe_refresh = today
                             logger.info("scanner.universe_refreshed", **summary)
                         except Exception as exc:
@@ -515,6 +522,8 @@ async def run() -> None:
         if market_data_task and not market_data_task.done():
             market_data_task.cancel()
             await asyncio.gather(market_data_task, return_exceptions=True)
+        heartbeat_task.cancel()
+        await asyncio.gather(heartbeat_task, return_exceptions=True)
         await redis.aclose()
 
 
