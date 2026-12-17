@@ -1132,6 +1132,7 @@ const MOCK_HISTORY_TRADE_DETAIL = {
  * those terms rather than clicking a label and hoping it is still top-level.
  */
 const ADMIN_WORKSPACES = new Set([
+  "Diagnostics",
   "System health",
   "Audit log",
 ]);
@@ -3548,8 +3549,22 @@ test.describe("Diagnostics", () => {
         json: { name: "daily_review", command: "python scripts/daily_review.py --date 2026-11-20", exit_code: 0, output: "DAILY REVIEW 2026-11-20\n  trades: 2", started_at: "2026-11-21T10:00:00", seconds: 3.2, truncated: false },
       });
     });
+    await page.route("**/api/v1/diagnostics/today", async (route: Route) => {
+      await route.fulfill({
+        json: {
+          checked_at: "2026-11-21T04:00:00Z",
+          checks: [
+            { key: "workers", title: "Workers running", status: "ok", detail: "Scanner and swing worker are running." },
+            { key: "daily", title: "Previous day's candle", status: "fail", detail: "56 of 507 shares have the daily candle." },
+          ],
+        },
+      });
+    });
     await page.goto("/");
-    await go(page, "System health");
+    await go(page, "Diagnostics");
+    await page.getByRole("button", { name: "Check today" }).click();
+    await expect(page.getByTestId("today-checks")).toContainText("1 problem(s)");
+    await expect(page.getByTestId("check-daily")).toContainText("56 of 507");
     await page.getByLabel("Session date").fill("2026-11-20");
     await page.getByRole("button", { name: "Run Daily review" }).click();
     await expect(page.getByTestId("diagnostics-output")).toContainText("DAILY REVIEW 2026-11-20");

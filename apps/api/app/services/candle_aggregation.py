@@ -59,6 +59,10 @@ def normalize_market_timestamp(value: object, fallback: datetime) -> datetime:
         return fallback
 
 
+# Redis hash the scanner publishes: how many live candles were official, how many built.
+CANDLE_SOURCE_KEY = "scanner:candle_source"
+
+
 @dataclass(frozen=True)
 class MarketTick:
     instrument_token: str

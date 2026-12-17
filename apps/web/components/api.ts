@@ -554,6 +554,8 @@ export type ConnectionsView = {
   telegram: { fields: CredentialField[]; ready: boolean };
 };
 export type DiagnosticReport = { name: string; title: string; help: string; options: string[]; when: string };
+export type TodayCheck = { key: string; title: string; status: "ok" | "warn" | "fail" | "info"; detail: string };
+export type TodayChecks = { checked_at: string; checks: TodayCheck[] };
 export type DiagnosticRun = { name: string; command: string; exit_code: number; output: string; started_at: string; seconds: number; truncated: boolean };
 export type SwingJob = { id: string; status: "queued" | "running" | "done" | "failed"; started_at: string; finished_at: string | null; detail: string };
 export type SwingJobs = { market_hours: boolean; research_window_open?: boolean; jobs: Partial<Record<"backfill" | "backtest", SwingJob>> };
@@ -988,6 +990,7 @@ export const api = {
   changeUser: (id: string, body: { role?: ManagedUser["role"]; is_active?: boolean }) => request<ManagedUser>(`/users/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }),
   resetUserPassword: (id: string, password: string) => request<ManagedUser>(`/users/${encodeURIComponent(id)}/password`, { method: "POST", body: JSON.stringify({ password }) }),
   changeOwnPassword: (current_password: string, new_password: string) => request<void>("/account/password", { method: "POST", body: JSON.stringify({ current_password, new_password }) }),
+  checkToday: () => request<TodayChecks>("/diagnostics/today"),
   diagnosticReports: () => request<DiagnosticReport[]>("/diagnostics/reports"),
   runDiagnosticReport: (name: string, body: { session_date: string | null; from_date: string | null; to_date: string | null; after: string | null; no_broker: boolean }) =>
     request<DiagnosticRun>(`/diagnostics/reports/${encodeURIComponent(name)}`, { method: "POST", body: JSON.stringify(body) }),

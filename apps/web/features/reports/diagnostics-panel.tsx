@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { api, type DiagnosticReport, type DiagnosticRun } from "../../components/api";
 
 /**
- * Reports > Diagnostics: the read-only report scripts, one button each.
+ * Diagnostics: the read-only report scripts, one button each.
  *
  * What an operator used to run over SSH -- the daily review, why no trade,
  * the settings check -- picked from a list, with a date where the report takes

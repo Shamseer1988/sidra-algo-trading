@@ -22,6 +22,8 @@ import { SetupBanner } from "../features/settings/users-panel";
 import { SignalsPanel } from "../features/signals/signals-panel";
 import { SubscriptionsPanel } from "../features/strategies/subscriptions";
 import { ResultsCalendarPanel } from "../features/scanner/results-calendar-panel";
+import { DiagnosticsPanel } from "../features/reports/diagnostics-panel";
+import { TodayChecksPanel } from "../features/reports/today-checks-panel";
 import { SystemHealthPanel } from "../features/system/system-health-panel";
 import { WorkspaceTabs } from "./layout/workspace-tabs";
 import { deskState, deskVisible } from "../lib/desks";
@@ -112,7 +114,7 @@ export function AppShell() {
       } else if (wsPart === "reports" && tabPart === "pnl") {
         tabPart = "calendar";
       } else if (wsPart === "reports" && tabPart === "diagnostics") {
-        wsPart = "system";
+        wsPart = "diagnostics";
         tabPart = undefined;
       } else if (wsPart === "strategies" && tabPart === "subscriptions") {
         wsPart = "scanner";
@@ -344,6 +346,14 @@ export function AppShell() {
       break;
     case "research":
       content = <ResearchLab tab={showing ?? "studies"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
+      break;
+    case "diagnostics":
+      content = (
+        <>
+          <TodayChecksPanel onMessage={setMessage} />
+          <DiagnosticsPanel onMessage={setMessage} />
+        </>
+      );
       break;
     case "system":
       content = <SystemHealthPanel overview={overview} scanner={scanner} onMessage={setMessage} />;
