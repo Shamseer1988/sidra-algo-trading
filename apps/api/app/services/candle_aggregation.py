@@ -4,7 +4,7 @@ import contextlib
 import json
 import time
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
@@ -181,6 +181,50 @@ class CandleAggregationService:
         self._last_cumulative_volume: dict[str, tuple[date, int]] = {}
         # Last known valid close per instrument/session for quiet-minute carry-forward.
         self._last_close: dict[str, tuple[date, Decimal]] = {}
+        # The provider's own 1-minute candle for the latest minutes, from the feed.
+        self._official: dict[str, dict[datetime, tuple[Decimal, Decimal, Decimal, Decimal, int]]] = {}
+        self.official_count = 0
+        self.built_count = 0
+
+    def observe_official(
+        self,
+        instrument_token: str,
+        opened_at: datetime,
+        open_: Decimal,
+        high: Decimal,
+        low: Decimal,
+        close: Decimal,
+        volume: int,
+    ) -> None:
+        """Remember the feed's candle for a minute; a later one for it replaces this."""
+        if self._timeframe_seconds != 60 or low <= 0 or high < low:
+            return
+        minutes = self._official.setdefault(instrument_token, {})
+        minutes[_bucket_start(opened_at, 60)] = (open_, high, low, close, volume)
+        while len(minutes) > 3:
+            del minutes[min(minutes)]
+
+    def _completed(self, candle: _OpenCandle) -> CompletedCandle:
+        """The minute as the provider states it, else as built from price updates.
+
+        The feed sends a price now and then rather than every trade, so a built
+        candle misses the opening auction and the extremes between updates.
+        """
+        built = candle.complete()
+        official = self._official.get(built.instrument_token, {}).pop(built.opened_at, None)
+        if official is None:
+            self.built_count += 1
+            return built
+        self.official_count += 1
+        open_, high, low, close, volume = official
+        return replace(
+            built,
+            open=open_,
+            high=max(high, built.high),
+            low=min(low, built.low),
+            close=close,
+            volume=volume,
+        )
 
     def _volume_delta(self, tick: MarketTick) -> int:
         """Shares traded since the last tick, from the feed's cumulative day volume.
@@ -252,7 +296,7 @@ class CandleAggregationService:
                 volume=volume_delta,
                 tick_count=1,
             )
-            completed = current.complete()
+            completed = self._completed(current)
             self._last_close[completed.instrument_token] = (completed.session_date, completed.close)
             await self._on_completed(completed)
             return
@@ -267,7 +311,7 @@ class CandleAggregationService:
         ]
         for token in expired:
             candle = self._open.pop(token)
-            completed = candle.complete()
+            completed = self._completed(candle)
             self._last_close[completed.instrument_token] = (completed.session_date, completed.close)
             await self._on_completed(completed)
 

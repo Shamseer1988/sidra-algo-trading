@@ -59,6 +59,24 @@ def _volume(feed: dict[str, Any]) -> int | None:
         return None
 
 
+def _minute_candle(market: dict[str, Any]) -> tuple[datetime, Decimal, Decimal, Decimal, Decimal, int] | None:
+    """The feed's own 1-minute candle (marketOHLC, interval I1), if it sent one."""
+    block = market.get("marketOHLC")
+    for item in (block.get("ohlc") or []) if isinstance(block, dict) else []:
+        if not isinstance(item, dict) or item.get("interval") != "I1":
+            continue
+        values = [_number(item.get(name)) for name in ("open", "high", "low", "close")]
+        try:
+            opened_at = datetime.fromtimestamp(int(item["ts"]) / 1000, tz=UTC)
+            volume = int(item.get("vol") or 0)
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            return None
+        if any(value is None for value in values):
+            return None
+        return (opened_at, *values, volume)
+    return None
+
+
 def _ltpc(feed: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     if isinstance(feed.get("ltpc"), dict):
         return feed["ltpc"], feed
@@ -88,10 +106,12 @@ class UpstoxMarketDataService:
         redis: Redis,
         on_tick: Callable[[MarketTick], Awaitable[None]],
         access_token: str | None = None,
+        on_candle: Callable[..., None] | None = None,
     ) -> None:
         self._settings = settings
         self._redis = redis
         self._on_tick = on_tick
+        self._on_candle = on_candle
         self._access_token = access_token or settings.upstox_access_token
         self._logger = structlog.get_logger("upstox.market_data")
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -121,6 +141,11 @@ class UpstoxMarketDataService:
             if not isinstance(instrument_key, str) or not isinstance(raw_feed, dict):
                 continue
             ltpc, full_feed = _ltpc(raw_feed)
+            # Before the ticks below: the one that starts the next minute
+            # completes this one, and must find its candle already here.
+            minute = _minute_candle(full_feed)
+            if minute is not None and self._on_candle is not None:
+                self._on_candle(instrument_key, *minute)
             price = _number(ltpc.get("ltp"))
             if price is None:
                 continue

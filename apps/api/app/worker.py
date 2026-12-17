@@ -331,7 +331,9 @@ async def run() -> None:
                         except Exception as exc:
                             logger.warning("scanner.upstox_backfill_failed", error=str(exc))
 
-                        service = UpstoxMarketDataService(settings, redis, aggregation.consume, current_token)
+                        service = UpstoxMarketDataService(
+                            settings, redis, aggregation.consume, current_token, aggregation.observe_official
+                        )
                         active_token = current_token
                     else:
                         service = FirstockMarketDataService(settings, redis, aggregation.consume)
@@ -441,6 +443,12 @@ async def run() -> None:
 
                 if now - last_heartbeat_log >= 30:
                     logger.info("scanner.worker_heartbeat", status=requested_state, provider=active_broker)
+                    if aggregation is not None:
+                        logger.info(
+                            "scanner.candle_source",
+                            official=aggregation.official_count,
+                            built=aggregation.built_count,
+                        )
                     last_heartbeat_log = now
 
                 if loop_backoff.failures and market_data_backoff.failures == 0:
