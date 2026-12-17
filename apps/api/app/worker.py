@@ -299,6 +299,17 @@ async def run() -> None:
                         data_quality=data_quality,
                     )
 
+                    # Daily candles first: the warm-up reads them once, and gaps and
+                    # prior-day levels come from what it read. Fetched after it, the
+                    # previous close stays a session old until the next restart.
+                    if selected_broker == "UPSTOX":
+                        try:
+                            await backfill_daily_history(
+                                settings, persistence, access_token=current_token, benchmark_key=benchmark
+                            )
+                        except Exception as exc:
+                            logger.warning("scanner.upstox_daily_backfill_failed", error=str(exc))
+
                     # Warm up rolling indicator engine in 3 batched SQL queries before live ticks arrive.
                     try:
                         today_session = datetime.now(UTC).astimezone(MARKET_TIMEZONE).date()
@@ -319,13 +330,6 @@ async def run() -> None:
                             )
                         except Exception as exc:
                             logger.warning("scanner.upstox_backfill_failed", error=str(exc))
-
-                        try:
-                            await backfill_daily_history(
-                                settings, persistence, access_token=current_token, benchmark_key=benchmark
-                            )
-                        except Exception as exc:
-                            logger.warning("scanner.upstox_daily_backfill_failed", error=str(exc))
 
                         service = UpstoxMarketDataService(settings, redis, aggregation.consume, current_token)
                         active_token = current_token
