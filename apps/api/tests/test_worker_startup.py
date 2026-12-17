@@ -110,3 +110,17 @@ def test_the_announcement_sits_above_the_loop_on_purpose():
     assert '_publish_worker_state(redis, "RUNNING", "Scanner worker supervisor started"' not in source, (
         "the startup publish goes through _announce_start, which is the guarded path"
     )
+
+
+def test_daily_candles_are_fetched_before_the_warm_up_reads_them():
+    """On 2026-12-17 the warm-up ran first, so every gap was measured from the
+    close two sessions back and a share that opened down was shorted as a
+    gap up."""
+    import inspect
+
+    from app import worker
+
+    source = inspect.getsource(worker.run)
+    assert source.count("await backfill_daily_history(") == 1
+    assert source.index("await backfill_daily_history(") < source.index("await persistence.warmup_session(")
+    assert source.index("await persistence.warmup_session(") < source.index("await backfill_today_candles(")
