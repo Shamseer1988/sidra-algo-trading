@@ -830,6 +830,32 @@ def _make_watchlist_daily_job(settings: Settings, calendar: TradingCalendar):
     return _job
 
 
+def _make_official_candles_job(settings: Settings, calendar: TradingCalendar):
+    """Today's stored 1-minute candles rewritten from the official ones. Never raises."""
+
+    async def _job() -> None:
+        from app.services.official_candles import replace_with_official
+        from app.services.watchlist_store import effective, env_instruments
+
+        try:
+            status = (await _effective_calendar(settings, calendar)).status_at(datetime.now(UTC))
+            if not status.trading_day:
+                return
+            current = await effective(settings)
+            keys = list(dict.fromkeys([current.upstox_nifty_benchmark_key, *env_instruments(current)]))
+            today = datetime.now(MARKET_TIMEZONE).date()
+            report = await replace_with_official(keys, today, today)
+        except Exception as exc:  # noqa: BLE001 - a data job must not take the scheduler down
+            logger.warning("scheduler.official_candles_failed", error=f"{type(exc).__name__}: {exc}")
+            await _persist_audit("scheduler.official_candles_failed", {"error": type(exc).__name__})
+            return
+        outcome = {"shares": report.instruments, "candles": report.candles, "failed": len(report.failed)}
+        logger.info("scheduler.official_candles", **outcome)
+        await _persist_audit("scheduler.official_candles", outcome)
+
+    return _job
+
+
 def _make_reconciliation_refresh_job(settings: Settings, calendar: TradingCalendar):
     """Keep the reconciliation gate inside its fifteen-minute window all session.
 
@@ -1282,6 +1308,17 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         name="Watchlist daily candles (08:40 IST)",
         replace_existing=True,
         misfire_grace_time=1800,
+        max_instances=1,
+    )
+
+    # After the close: the day's candles as the exchange states them.
+    scheduler.add_job(
+        _make_official_candles_job(settings, calendar),
+        trigger=CronTrigger(day_of_week="mon-fri", hour=15, minute=50, timezone="Asia/Kolkata"),
+        id="official_candles",
+        name="Official 1-minute candles (15:50 IST)",
+        replace_existing=True,
+        misfire_grace_time=3600,
         max_instances=1,
     )
 
