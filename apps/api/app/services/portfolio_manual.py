@@ -529,7 +529,7 @@ async def replan(session: AsyncSession, settings, calendar, today: date, *, skip
     if book_value is None:
         await pl._put(session, pl.BOOK_KEY, pl.new_book(Decimal(str(cfg.capital)), today))
         book_value = await pl.book(session)
-    if not pl.month_due(book_value, calendar, today):
+    if not pl.month_due(book_value, calendar, today, cfg.plan_from_day):
         raise ValueError("This month's rebalance is already done (or has no attempts left).")
     plan = await pl.propose(session, settings, calendar, today, skip_broker_check=skip_broker_check)
     plan["made_by_hand"] = {"by": str(user_id) if user_id else None, "skip_broker_check": skip_broker_check}
@@ -707,7 +707,7 @@ async def manual_tick(settings, calendar, now: datetime) -> str:  # noqa: ANN001
             await pl._put(session, pl.BOOK_KEY, pl.new_book(Decimal(str(cfg.capital)), today))
             await session.commit()
             book_value = await pl.book(session)
-        if not (pl.PLAN_AT <= clock < pl.LAST_PLAN_AT) or not pl.month_due(book_value, calendar, today):
+        if not (pl.PLAN_AT <= clock < pl.LAST_PLAN_AT) or not pl.month_due(book_value, calendar, today, cfg.plan_from_day):
             return "idle"
         fresh = plan is None or plan["created_on"] != today.isoformat()
         retry = (
@@ -751,7 +751,11 @@ async def remind(settings, calendar, now: datetime | None = None) -> str:  # noq
         day += timedelta(days=1)
     else:
         return "no_session"
-    due = pl.month_due(book_value, calendar, day) if book_value else pl.first_trading_day(calendar, day) == day
+    due = (
+        pl.month_due(book_value, calendar, day, cfg.plan_from_day)
+        if book_value
+        else pl.first_trading_day(calendar, day, cfg.plan_from_day) == day
+    )
     if not due:
         return "not_due"
     open_note = (

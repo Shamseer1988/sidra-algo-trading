@@ -3,7 +3,7 @@
 import { ArrowRight, PieChart } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { api, type PortfolioAnalytics, type PortfolioLive, type PortfolioSleevePlan } from "../../components/api";
+import { api, planDayText, type PortfolioAnalytics, type PortfolioLive, type PortfolioSleevePlan } from "../../components/api";
 import { ExecutionStepper, pctOf, planStep, rupees, STEPS } from "../portfolio/portfolio-pro";
 
 /**
@@ -52,7 +52,7 @@ export function PortfolioHero({ live, onOpenPortfolio }: { live: PortfolioLive |
     : step === null
       ? "This month was skipped. The next plan comes with the next month."
       : step >= 5
-        ? "This month is booked. The next plan is made at 9:00 AM on the first trading day of next month."
+        ? `This month is booked. The next plan is made at 9:00 AM on ${planDayText(live.settings.plan_from_day)}, next month.`
         : `Next: ${STEPS[step]}${manual && step === 2 ? " on Kite" : ""}.`;
 
   return (

@@ -4357,7 +4357,7 @@ test.describe("Stage 3A UI bug fixes & live safety UI", () => {
 });
 
 const STAGE3C_LIVE = {
-  settings: { enabled: true, variant: "V3_SHARPE_MOM20", capital: 500000, limit_band_percent: 0.5, mode: "MANUAL", broker: "ZERODHA", monthly_sip: 100000, tax_regime: "NRI_TDS" },
+  settings: { enabled: true, variant: "V3_SHARPE_MOM20", capital: 500000, limit_band_percent: 0.5, mode: "MANUAL", broker: "ZERODHA", monthly_sip: 100000, tax_regime: "NRI_TDS", plan_from_day: 1 },
   book: { started_on: "2025-11-03", contributed: "1300000", cash: "20000", peak_value: "1500000", lots: [] },
   plan: {
     id: "plan-dec",

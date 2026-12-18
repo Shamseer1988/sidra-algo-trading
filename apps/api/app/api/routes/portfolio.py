@@ -109,6 +109,7 @@ class LiveSettingsRequest(BaseModel):
     broker: str = "ZERODHA"
     monthly_sip: float = 100_000
     tax_regime: str = "NRI_TDS"
+    plan_from_day: int = 1
     reason: str
 
 
@@ -171,6 +172,7 @@ async def save_portfolio_live_settings(
             broker=request.broker,
             monthly_sip=request.monthly_sip,
             tax_regime=request.tax_regime,
+            plan_from_day=request.plan_from_day,
         )
     except ValidationError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, exc.errors()[0]["msg"]) from exc
@@ -594,7 +596,7 @@ async def get_sleeves(session: DbSession, settings: AppSettings, _: CurrentUser)
         "applies_to_live": False,
         "note": (
             "Planner only. The live desk keeps running the single rule in Live settings "
-            f"({live.variant}) and rebalances on the first trading day of the month."
+            f"({live.variant}) and rebalances on the first trading day on or after day {live.plan_from_day} of the month."
         ),
     }
 
