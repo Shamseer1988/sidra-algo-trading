@@ -4,8 +4,9 @@ Design approved by Shamseer on 3 December 2026. The rule is the paper desk's
 (``portfolio_desk``, V1 Momentum 20 by default); this module only turns its
 monthly rebalance into live DELIVERY orders, under these rules:
 
-* **Plan at 9:00 AM** on the first trading day of the month, from the stored
-  closes of the month's signal day (the last session of the previous month).
+* **Plan at 9:00 AM** on the month's plan day: its first trading day on or after
+  ``plan_from_day`` (1 = the first trading day of the month), from the stored
+  closes of the signal day, the session before the plan day.
   Shown on the Portfolio screen and announced on Telegram.
 * **Nothing is sent until the operator presses Approve** on that exact plan.
   A plan not approved by 2:45 PM expires and a fresh one is proposed the next
@@ -113,6 +114,11 @@ class PortfolioLiveSettings(BaseModel):
     broker: str = "ZERODHA"
     monthly_sip: float = Field(default=100_000, ge=0, le=10_000_000)
     tax_regime: str = "NRI_TDS"
+    # The month's plan is made on the first trading day on or after this day of
+    # the month (18 Dec 2026: Shamseer's salary arrives on the 10th). 1 = the
+    # first trading day of the month, as before. Up to 20, so the five attempt
+    # days still fit in the month.
+    plan_from_day: int = Field(default=1, ge=1, le=20)
 
     @field_validator("variant")
     @classmethod
@@ -403,8 +409,9 @@ def build_plan(inputs: PlanInputs, costs) -> dict:  # noqa: ANN001 - swing_backt
 # ---------------------------------------------------------------- calendar
 
 
-def first_trading_day(calendar, today: date) -> date | None:  # noqa: ANN001
-    day = today.replace(day=1)
+def first_trading_day(calendar, today: date, from_day: int = 1) -> date | None:  # noqa: ANN001
+    """The month's plan day: its first session on or after ``from_day``, if that is not after today."""
+    day = today.replace(day=from_day)
     while day <= today:
         if calendar.session_for(day) is not None:
             return day
@@ -412,9 +419,9 @@ def first_trading_day(calendar, today: date) -> date | None:  # noqa: ANN001
     return None
 
 
-def month_due(book_value: dict, calendar, today: date) -> bool:  # noqa: ANN001
+def month_due(book_value: dict, calendar, today: date, from_day: int = 1) -> bool:  # noqa: ANN001
     """Is this month's rebalance still to be done today."""
-    first = first_trading_day(calendar, today)
+    first = first_trading_day(calendar, today, from_day)
     if first is None:
         return False
     started = date.fromisoformat(book_value["started_on"])
@@ -607,9 +614,9 @@ async def propose(session: AsyncSession, settings, calendar, today: date, *, ski
         if split_notes:
             plan["warnings"].extend(split_notes)
 
-        first_day = first_trading_day(calendar, today)
+        first_day = first_trading_day(calendar, today, cfg.plan_from_day)
         if first_day is None:
-            raise RuntimeError(f"Calendar has no trading session in {month}.")
+            raise RuntimeError(f"Calendar has no trading session in {month} from day {cfg.plan_from_day} to today.")
         signal_cutoff = first_day - timedelta(days=1)
         expected_signal = _previous_trading_day(calendar, first_day)
         market = await pr.load_market(
@@ -1052,7 +1059,11 @@ async def tick(settings, calendar, now: datetime | None = None) -> str:  # noqa:
             await _put(session, BOOK_KEY, new_book(Decimal(str(cfg.capital)), today))
             await session.commit()
             book_value = await book(session)
-        if (plan is None or stale) and PLAN_AT <= clock < LAST_PLAN_AT and month_due(book_value, calendar, today):
+        if (
+            (plan is None or stale)
+            and PLAN_AT <= clock < LAST_PLAN_AT
+            and month_due(book_value, calendar, today, cfg.plan_from_day)
+        ):
             plan = await propose(session, settings, calendar, today)
             await session.commit()
             await announce(settings, plan, "proposed")

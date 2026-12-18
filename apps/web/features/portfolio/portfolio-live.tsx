@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { ExecutionStepper } from "./portfolio-pro";
 import { SaveHint } from "./save-hint";
-import { api, type NseCalendar, type PortfolioLive, type PortfolioLivePlan, type PortfolioLiveSettings, type PortfolioVariantInfo } from "../../components/api";
+import { api, planDayText, type NseCalendar, type PortfolioLive, type PortfolioLivePlan, type PortfolioLiveSettings, type PortfolioVariantInfo } from "../../components/api";
 
 /**
  * The portfolio desk with real money.
@@ -209,7 +209,7 @@ export function PortfolioLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; o
           ) : null}
         </div>
       ) : (
-        <p className="text-sm text-slate-500">No plan yet. The first one is made at 9:00 AM on the first trading day of a month.</p>
+        <p className="text-sm text-slate-500">No plan yet. The next one is made at 9:00 AM on {planDayText(data.settings.plan_from_day)}.</p>
       )}
 
       {canPlan ? (
@@ -725,6 +725,19 @@ function LiveSettings({
             disabled={!isAdmin}
             onChange={(event) => setDraft({ ...draft, monthly_sip: Number(event.target.value) })}
           />
+        </label>
+        <label className="text-sm">
+          Plan from day of the month
+          <input
+            className="field-input mt-1"
+            type="number"
+            min={1}
+            max={20}
+            value={draft.plan_from_day ?? 1}
+            disabled={!isAdmin}
+            onChange={(event) => setDraft({ ...draft, plan_from_day: Number(event.target.value) })}
+          />
+          <span className="mt-1 block text-xs text-slate-500">The plan is made on the first trading day on or after this day (1 = start of the month).</span>
         </label>
         <label className="text-sm">
           Limit band (%)

@@ -589,7 +589,15 @@ export type MarketRegime = { enabled: boolean; available: boolean; regime: strin
 export type StrategyDefinition = { identifier: string; name: string; prerequisites: string[] };
 export type StrategyMetric = { strategy_id: string; strategy_name: string; strategy_version: number; evaluations: number; accepted: number; rejected: number; watching: number; acceptance_rate: number; sessions: number; first_session: string | null; last_session: string | null };
 export type StrategyDemotion = { rule: { fuse_trades: number; fuse_r: number; test_from: number; expected_r: number; rule_start: string }; since: Record<string, string>; last: Record<string, { trades: number; total_r: number; mean_r: number | null; upper_r: number | null; reason: string; demote: boolean; since: string; checked_on: string }> };
-export type PortfolioLiveSettings = { enabled: boolean; variant: string; capital: number; limit_band_percent: number; mode: "MANUAL" | "APPROVE_AND_SEND"; broker: "ZERODHA" | "ROUTED"; monthly_sip: number; tax_regime: "RESIDENT" | "NRI_TDS" };
+export type PortfolioLiveSettings = { enabled: boolean; variant: string; capital: number; limit_band_percent: number; mode: "MANUAL" | "APPROVE_AND_SEND"; broker: "ZERODHA" | "ROUTED"; monthly_sip: number; tax_regime: "RESIDENT" | "NRI_TDS"; plan_from_day?: number };
+
+/** When the month's plan is made, in words: "the first trading day of the month" or "... from the 10th". */
+export function planDayText(fromDay: number | undefined): string {
+  const day = fromDay ?? 1;
+  if (day <= 1) return "the first trading day of the month";
+  const suffix = day % 10 === 1 && day !== 11 ? "st" : day % 10 === 2 && day !== 12 ? "nd" : day % 10 === 3 && day !== 13 ? "rd" : "th";
+  return `the first trading day from the ${day}${suffix} of the month`;
+}
 export type PortfolioLiveLine = { n: number; side: "BUY" | "SELL"; token: string; symbol: string; quantity: number; ref_price: string; limit_price: string; reason: string; status: string; filled: number; average_price: string | null; detail: string; applied?: number; fill_source?: string };
 export type FillReading = { source: "KITE" | "CSV" | "MANUAL"; read_at: string; filename?: string; lines: { n: number; filled: number; average_price: string | null }[]; outside: { symbol: string; side: string; quantity: number; average_price: string | null; note: string }[]; warnings: string[] };
 export type PortfolioLivePlan = { id: string; created_on: string; month: string; variant: string; mode?: string; status: string; lines: PortfolioLiveLine[]; warnings: string[]; refused: string | null; value?: string; peak_value?: string; drawdown?: string; buys_halted?: boolean; cash?: string; signal_date?: string; reading?: FillReading | null; confirmations?: { at: string; tds: string; cash_change: string }[] };

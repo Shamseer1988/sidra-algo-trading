@@ -96,7 +96,7 @@ async def test_sleeves_route_reports_planner_only_and_rejects_bad_splits(monkeyp
     )
     from app.services import portfolio_live as pl
 
-    monkeypatch.setattr(pl, "live_settings", AsyncMock(return_value=SimpleNamespace(variant="V3_SHARPE_MOM20")))
+    monkeypatch.setattr(pl, "live_settings", AsyncMock(return_value=SimpleNamespace(variant="V3_SHARPE_MOM20", plan_from_day=1)))
     out = await portfolio_routes.get_sleeves(session, SimpleNamespace(upstox_nifty_benchmark_key="NIFTY"), None)
     assert out["preset"] == "V3_100"
     assert out["applies_to_live"] is False
