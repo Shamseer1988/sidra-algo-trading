@@ -1,0 +1,19 @@
+sessions 4333 2008-01-01..2025-06-30, shares 3586
+==============================================================================================================
+T6 RSI(2) PORTFOLIO  Rs 500,000  2010-01-01..2025-06-30  intervals 99.375%  (report line 'Rs 10L' = this capital)
+==============================================================================================================
+T6_RSI2_PORTFOLIO   2010-01-04..2025-06-30
+  after-tax CAGR -1.18% (pre-tax -1.13%; 1.5x costs -16.60%)  vs NIFTY 10.12%
+  max DD -46.5% on 2022-12-23 (NIFTY -38.4%); longest underwater 2551 sessions
+  Rs 10L -> 416,245 after tax; costs Rs 1,112,642, tax Rs 89,299
+  trades 4045  win 60.0%  PF 1.00  avg win +2.6% / loss -3.9%  hold 5 sessions  exits {'10 sessions': 78, 'close above SMA5': 3729, 'delisted': 1, 'disaster stop': 237}
+  Sharpe -0.00 Sortino -0.00 vol 14.8%  exposure avg 0.48x max 1.00x  profitable months 44%  positive years 9/16
+  monthly excess -0.990% [-1.946%, +0.022%]  periods 2010-14 -0.367%  2015-19 -1.263%  2020-Jun25 -1.308%
+  lead over random entry +2.46% [+1.74%, +3.28%] (n 4045); control CAGR median -37.58%
+  years 2010:+9% 2011:-7% 2012:+5% 2013:-11% 2014:+38% 2015:-15% 2016:+1% 2017:+21% 2018:-22% 2019:-15% 2020:+0% 2021:+5% 2022:-13% 2023:+28% 2024:-24% 2025:+4%
+  [x] 1 trades >= 150  [ ] 2 after-tax CAGR >= NIFTY + 4 pts  [ ] 3 max DD no worse than NIFTY and >= -30%  [ ] 4 monthly excess CI low > 0  [x] 5 lead over random entry CI low > 0 and CAGR > control median  [ ] 6 excess > 0 in >= 2 of 3 periods  [ ] 7 1.5x costs: after-tax CAGR >= NIFTY + 2 pts
+  => FAIL
+  per trade: gross (no costs, no tax) +0.465% over 4045; after costs +0.030%
+  info: no costs, no tax  CAGR 14.89%
+NIFTY 50 buy-and-hold: after-tax CAGR 10.12%  max DD -38.4% on 2020-03-23
+==============================================================================================================
