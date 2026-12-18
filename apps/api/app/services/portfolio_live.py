@@ -1059,7 +1059,11 @@ async def tick(settings, calendar, now: datetime | None = None) -> str:  # noqa:
             await _put(session, BOOK_KEY, new_book(Decimal(str(cfg.capital)), today))
             await session.commit()
             book_value = await book(session)
-        if (plan is None or stale) and PLAN_AT <= clock < LAST_PLAN_AT and month_due(book_value, calendar, today, cfg.plan_from_day):
+        if (
+            (plan is None or stale)
+            and PLAN_AT <= clock < LAST_PLAN_AT
+            and month_due(book_value, calendar, today, cfg.plan_from_day)
+        ):
             plan = await propose(session, settings, calendar, today)
             await session.commit()
             await announce(settings, plan, "proposed")

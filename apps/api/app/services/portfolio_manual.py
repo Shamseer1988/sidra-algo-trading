@@ -707,7 +707,9 @@ async def manual_tick(settings, calendar, now: datetime) -> str:  # noqa: ANN001
             await pl._put(session, pl.BOOK_KEY, pl.new_book(Decimal(str(cfg.capital)), today))
             await session.commit()
             book_value = await pl.book(session)
-        if not (pl.PLAN_AT <= clock < pl.LAST_PLAN_AT) or not pl.month_due(book_value, calendar, today, cfg.plan_from_day):
+        if not (pl.PLAN_AT <= clock < pl.LAST_PLAN_AT) or not pl.month_due(
+            book_value, calendar, today, cfg.plan_from_day
+        ):
             return "idle"
         fresh = plan is None or plan["created_on"] != today.isoformat()
         retry = (
