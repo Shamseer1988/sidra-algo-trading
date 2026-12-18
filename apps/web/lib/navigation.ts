@@ -12,6 +12,7 @@ import {
   Settings2,
   ShieldAlert,
   SlidersHorizontal,
+  Stethoscope,
   type LucideIcon,
 } from "lucide-react";
 
@@ -36,6 +37,7 @@ export type WorkspaceId =
   | "research"
   | "swing"
   | "settings"
+  | "diagnostics"
   | "system"
   | "audit";
 
@@ -71,6 +73,7 @@ export const navigationSections: NavigationSection[] = [
     label: "Admin & diagnostics",
     collapsible: true,
     items: [
+      { id: "diagnostics", label: "Diagnostics", icon: Stethoscope },
       { id: "system", label: "System health", icon: DatabaseZap },
       { id: "audit", label: "Audit log", icon: ScrollText },
     ],
@@ -89,6 +92,7 @@ export const workspaceMeta: Record<WorkspaceId, { eyebrow: string; title: string
   research: { eyebrow: "Evidence before money", title: "Research Lab" },
   swing: { eyebrow: "Daily trades held 3-12 days — paper only, no real orders", title: "Swing desk" },
   settings: { eyebrow: "Configuration", title: "Settings" },
+  diagnostics: { eyebrow: "Read-only checks", title: "Diagnostics" },
   system: { eyebrow: "Infrastructure & live jobs", title: "System health" },
   audit: { eyebrow: "Security & operations", title: "Audit log" },
 };

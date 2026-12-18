@@ -1,14 +1,16 @@
 """Reports > Diagnostics: list the read-only reports, and run one. See ``app.services.report_runner``."""
 
-from datetime import date, datetime
+from dataclasses import asdict
+from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 
 from app.api.deps import AppSettings, CurrentUser
+from app.core.request_redis import request_redis
 from app.db.models import AuditLog
 from app.db.session import SessionLocal
-from app.services import report_runner
+from app.services import report_runner, today_checks
 
 router = APIRouter(prefix="/diagnostics", tags=["Diagnostics"])
 
@@ -37,6 +39,31 @@ class RunView(BaseModel):
     started_at: datetime
     seconds: float
     truncated: bool
+
+
+class CheckView(BaseModel):
+    key: str
+    title: str
+    status: str
+    detail: str
+
+
+class TodayView(BaseModel):
+    checked_at: datetime
+    checks: list[CheckView]
+
+
+@router.get("/today", response_model=TodayView)
+async def today(settings: AppSettings, _: CurrentUser) -> TodayView:
+    """Check today: read-only, and safe at any time of the session."""
+    now = datetime.now(UTC)
+    redis = request_redis(settings.redis_url)
+    try:
+        async with SessionLocal() as session:
+            facts = await today_checks.gather(session, redis, settings, now)
+    finally:
+        await redis.aclose()
+    return TodayView(checked_at=now, checks=[CheckView(**asdict(c)) for c in today_checks.evaluate(facts)])
 
 
 @router.get("/reports", response_model=list[ReportInfo])

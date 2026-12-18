@@ -30,7 +30,6 @@ import {
   type SystemInfrastructure,
 } from "../../components/api";
 import { formatIstTimestamp, statusTone, titleCase } from "../../lib/formatting";
-import { DiagnosticsPanel } from "../reports/diagnostics-panel";
 
 const serviceIcons = {
   api: Wifi,
@@ -436,8 +435,6 @@ export function SystemHealthPanel({
           <p className="p-5 text-xs text-slate-500">No active APScheduler jobs reported by this API process.</p>
         )}
       </article>
-
-      <DiagnosticsPanel onMessage={onMessage ?? (() => {})} />
     </section>
   );
 }

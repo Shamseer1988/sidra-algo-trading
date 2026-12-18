@@ -18,6 +18,7 @@ from app.services import exit_sweep_watch, watchlist_store
 from app.services.broker_controls import load_broker_controls
 from app.services.build_info import build_commit
 from app.services.candle_aggregation import (
+    CANDLE_SOURCE_KEY,
     CandleAggregationService,
     MarketCalculationPersistenceService,
 )
@@ -456,6 +457,12 @@ async def run() -> None:
                             official=aggregation.official_count,
                             built=aggregation.built_count,
                         )
+                        # For Diagnostics > Check today; gone soon after the feed stops.
+                        await redis.hset(
+                            CANDLE_SOURCE_KEY,
+                            mapping={"official": aggregation.official_count, "built": aggregation.built_count},
+                        )
+                        await redis.expire(CANDLE_SOURCE_KEY, 120)
                     last_heartbeat_log = now
 
                 if loop_backoff.failures and market_data_backoff.failures == 0:
