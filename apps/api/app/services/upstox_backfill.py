@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import structlog
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.core.config import Settings
@@ -48,6 +49,42 @@ INSERT_BATCH = 1_000
 # job is the least urgent thing in the system -- there is nothing to win by
 # being close to them.
 REQUEST_PAUSE_SECONDS = 0.25
+# The live startup fetches a candle history for every share, about a thousand
+# requests, and Upstox answers 429 when they come too fast or too many in half an
+# hour. A refused request used to be skipped for good, leaving that share without
+# candles until the next restart. Now it waits and asks again, and a pause
+# between requests keeps the burst under the per-second ceiling.
+LIVE_REQUEST_PAUSE_SECONDS = 0.05
+RATE_LIMIT_WAITS_SECONDS = (2.0, 5.0, 10.0)
+
+
+async def _get(client: httpx.AsyncClient, url: str) -> httpx.Response:
+    """``client.get`` that waits out a 429 instead of giving the share up."""
+    response = await client.get(url)
+    for wait in RATE_LIMIT_WAITS_SECONDS:
+        if response.status_code != 429:
+            break
+        await asyncio.sleep(wait)
+        response = await client.get(url)
+    await asyncio.sleep(LIVE_REQUEST_PAUSE_SECONDS)
+    return response
+
+
+def previous_weekday(today: date) -> date:
+    day = today - timedelta(days=1)
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    return day
+
+
+def needs_daily_fetch(instruments: list[str], latest: dict[str, date], today: date) -> list[str]:
+    """The shares whose newest stored daily candle is older than the last weekday.
+
+    A holiday makes the last weekday one that never had a candle, so that day
+    nothing is skipped -- the old behaviour, never less than it.
+    """
+    wanted = previous_weekday(today)
+    return [key for key in instruments if latest.get(key) is None or latest[key] < wanted]
 
 
 async def backfill_today_candles(
@@ -72,13 +109,20 @@ async def backfill_today_candles(
     }
 
     total_backfilled = 0
-    today_date = datetime.now(MARKET_TIMEZONE).date()
+    now_local = datetime.now(MARKET_TIMEZONE)
+    today_date = now_local.date()
+    session = (calendar or DEFAULT_TRADING_CALENDAR).session_for(today_date)
+    if session is None or now_local.time().replace(tzinfo=None) < session.regular_open:
+        # Nothing has traded yet today. Asking for a thousand empty answers
+        # only spends the quota the real startup needs.
+        logger.info("upstox.backfill_skipped_before_open")
+        return 0
 
     async with httpx.AsyncClient(timeout=30.0, headers=headers) as client:
         for instrument_key in instruments:
             url = UPSTOX_HISTORICAL_URL.format(instrument_key=instrument_key)
             try:
-                response = await client.get(url)
+                response = await _get(client, url)
                 if response.status_code != 200:
                     logger.warning(
                         "upstox.backfill_failed_status", instrument=instrument_key, status=response.status_code
@@ -178,6 +222,21 @@ async def backfill_daily_history(
     }
 
     total = 0
+    async with SessionLocal() as session:
+        newest = dict(
+            (
+                await session.execute(
+                    select(MarketCandle.instrument_token, func.max(MarketCandle.session_date))
+                    .where(
+                        MarketCandle.timeframe_seconds == DAILY_TIMEFRAME_SECONDS,
+                        MarketCandle.instrument_token.in_(instruments),
+                    )
+                    .group_by(MarketCandle.instrument_token)
+                )
+            ).all()
+        )
+    instruments = needs_daily_fetch(instruments, newest, today_ist)
+    logger.info("upstox.daily_backfill_needed", instruments=len(instruments))
     async with httpx.AsyncClient(timeout=30.0, headers=headers) as client:
         for instrument_key in instruments:
             url = UPSTOX_DAILY_HISTORICAL_URL.format(
@@ -186,7 +245,7 @@ async def backfill_daily_history(
                 from_date=from_date.isoformat(),
             )
             try:
-                response = await client.get(url)
+                response = await _get(client, url)
                 if response.status_code != 200:
                     logger.warning(
                         "upstox.daily_backfill_failed_status", instrument=instrument_key, status=response.status_code
