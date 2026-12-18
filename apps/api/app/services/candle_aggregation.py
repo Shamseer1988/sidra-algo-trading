@@ -164,6 +164,12 @@ def fold_to_timeframe(candles: Iterable[CompletedCandle], timeframe_seconds: int
     return folded
 
 
+# A minute is closed by the share's own first tick of the next one when it trades,
+# which also carries the feed's official candle for it. The sweep waits this long
+# past the minute before closing the quiet ones itself.
+FLUSH_GRACE_SECONDS = 2
+
+
 class CandleAggregationService:
     """Produces only closed candles and tolerates feed reconnects/volume resets."""
 
@@ -308,13 +314,20 @@ class CandleAggregationService:
 
     async def flush_expired(self, now: datetime | None = None) -> None:
         current_time = (now or datetime.now(UTC)).astimezone(UTC)
-        expired = [
-            token
-            for token, candle in self._open.items()
-            if candle.opened_at + timedelta(seconds=self._timeframe_seconds) <= current_time
-        ]
+        due = timedelta(seconds=self._timeframe_seconds + FLUSH_GRACE_SECONDS)
+        expired = [token for token, candle in self._open.items() if candle.opened_at + due <= current_time]
         for token in expired:
-            candle = self._open.pop(token)
+            # Looked up again, because the list above was taken before the awaits
+            # below. Storing a candle takes a moment, five hundred of them most of a
+            # minute, and the feed keeps running meanwhile: a share's first tick of
+            # the new minute replaces its candle here. Popping by token alone then
+            # closed that new candle seconds after it opened, with a tick or two,
+            # and the real one was refused as a duplicate. On 18 December 2026 that
+            # was three quarters of the day's minutes, most of their volume lost.
+            candle = self._open.get(token)
+            if candle is None or candle.opened_at + due > current_time:
+                continue
+            del self._open[token]
             completed = self._completed(candle)
             self._last_close[completed.instrument_token] = (completed.session_date, completed.close)
             await self._on_completed(completed)
