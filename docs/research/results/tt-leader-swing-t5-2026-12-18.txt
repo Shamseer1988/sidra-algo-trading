@@ -1,0 +1,19 @@
+sessions 4333 2008-01-01..2025-06-30, shares 3586
+==============================================================================================================
+T5 LEADER SWING  Rs 500,000  2010-01-01..2025-06-30  intervals 99.29%  (report line 'Rs 10L' = this capital)
+==============================================================================================================
+T5_TT_LEADER   2010-01-04..2025-06-30
+  after-tax CAGR 9.63% (pre-tax 9.74%; 1.5x costs 7.92%)  vs NIFTY 10.12%
+  max DD -34.2% on 2019-08-13 (NIFTY -38.4%); longest underwater 740 sessions
+  Rs 10L -> 2,077,464 after tax; costs Rs 448,537, tax Rs 419,136
+  trades 659  win 43.1%  PF 1.45  avg win +17.9% / loss -9.0%  hold 38 sessions  exits {'breakeven': 15, 'delisted': 8, 'stop': 375, 'trail EMA20': 261}
+  Sharpe 0.79 Sortino 1.08 vol 13.1%  exposure avg 0.64x max 1.00x  profitable months 53%  positive years 9/16
+  monthly excess -0.101% [-1.035%, +0.884%]  periods 2010-14 +0.411%  2015-19 -0.696%  2020-Jun25 -0.026%
+  lead over random entry +1.40% [-0.15%, +3.11%] (n 659); control CAGR median 2.65%
+  years 2010:+22% 2011:-11% 2012:+29% 2013:+21% 2014:+23% 2015:-1% 2016:-6% 2017:+33% 2018:-22% 2019:-2% 2020:+24% 2021:+56% 2022:-13% 2023:+29% 2024:+7% 2025:-8%
+  [x] 1 trades >= 150  [ ] 2 after-tax CAGR >= NIFTY + 4 pts  [ ] 3 max DD no worse than NIFTY and >= -30%  [ ] 4 monthly excess CI low > 0  [ ] 5 lead over random entry CI low > 0 and CAGR > control median  [ ] 6 excess > 0 in >= 2 of 3 periods  [ ] 7 1.5x costs: after-tax CAGR >= NIFTY + 2 pts
+  => FAIL
+  info: no NIFTY regime filter  CAGR after tax 10.66%  DD -24.7%  trades 747
+  info: Rs 10 lakh  CAGR after tax 9.84%  DD -34.0%
+NIFTY 50 buy-and-hold: after-tax CAGR 10.12%  max DD -38.4% on 2020-03-23
+==============================================================================================================
