@@ -281,3 +281,62 @@ A2 and B2 are reported without gates. The report period is reported only.
   - pass or fail for each gate, for A1 and B1.
 
 A pass is not a claim of profit: it would earn forward paper evidence first.
+
+---
+
+## Results (run 22 Dec 2026, after this prereg and the code were committed)
+
+The run took 196 s in a throwaway container, with no network and the lake
+read-only. The full log is in `research_notes/smv1-tsr1/smv1.txt` (main
+checkout, not committed).
+
+### Part 1: loader fix and B0 (₹5L, repo simulator, month-end NAV)
+
+| B0 run | Window | CAGR | Max DD | Sharpe | NIFTY |
+| --- | --- | --- | --- | --- | --- |
+| old keying | 2010-01 .. 2025-06 | 18.57% | −31.20% | 0.884 | 10.81% |
+| stitched | 2010-01 .. 2025-06 | 17.97% | −31.85% | 0.870 | 10.81% |
+| stitched | 2009-01 .. 2019-12 | 17.97% | −26.07% | 0.946 | 13.72% |
+
+- The old keying reproduces the 8 Dec record exactly.
+- Stitching joined 2,438 runs to Jun 2025 and 2,604 to Nov 2026, leaving
+  3,119 and 3,748 instruments. The old keying had 5,097.
+- The fix moves B0 by −0.6 points of CAGR and −0.65 points of DD. B0 survives
+  the bug.
+
+### Part 2 (₹5L, after costs and tax; daily-NAV DD)
+
+| Variant | Selection CAGR / DD / MAR / trades | Validation CAGR / DD | Report CAGR / DD |
+| --- | --- | --- | --- |
+| A1 | 11.13% / −26.26% / 0.42 / 381 | 16.56% / −20.43% | 16.19% / −9.26% |
+| A2 | 12.43% / −27.05% / 0.46 / 365 | 16.69% / −20.43% | 16.52% / −9.26% |
+| B1 | 11.18% / −17.62% / 0.63 / 360 | 16.96% / −16.12% | 20.81% / −11.02% |
+| B2 | 9.73% / −18.40% / 0.53 / 360 | 13.55% / −14.27% | 12.62% / −6.72% |
+| NIFTY | 13.72% | 14.43% | 1.26% |
+
+₹2L, ₹50k and 1.5×/2× costs are in the log (for example, A1 selection: ₹50k
+6.88%, 2× costs 9.89%).
+
+**Gates:**
+- **A1 FAIL, 5/19.** Passed 8, 9, 10, 11, 15.
+- **B1 FAIL, 9/19.** Passed 3, 5, 7, 8, 9, 10, 11, 15, 17.
+
+**Statistics:**
+- PBO 0.394 over 13 trials (251 splits).
+- DSR: A1 0.829, B1 0.969.
+- MC p95 DD: A1 −44.3%, B1 −28.3%.
+
+**Selection sub-periods against NIFTY:**
+- A1: 2009-14 16.19% vs 18.73%; 2015-19 5.48% vs 8.00%.
+- B1: 2009-14 15.31% vs 18.73%; 2015-19 6.96% vs 8.00%.
+
+**Reading.**
+- Both variants trail NIFTY over 2009-19 by about 2.5 points. They trail B0 on the
+  same window by about 6.5 points (A1's B0-basis CAGR is 11.25% against 17.97%).
+- The volatility control lowers drawdown (B1 −17.6%) but costs more return than it
+  saves. The vol-target neighbours point the same way: 12% → 10.46%, 15% → 11.13%,
+  18% → 12.09%.
+- 2020-Nov 2026 look good (B1 17.0% and 20.8%), but the gates are set on
+  2009-19, and the strategy lost there.
+
+**Verdict:** **FAIL.** Not to be traded, papered or tuned further on these periods.
