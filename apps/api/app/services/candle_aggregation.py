@@ -164,6 +164,9 @@ def fold_to_timeframe(candles: Iterable[CompletedCandle], timeframe_seconds: int
     return folded
 
 
+# Official candles held per share while the price queue catches up with them.
+OFFICIAL_MINUTES_KEPT = 15
+
 # A minute is closed by the share's own first tick of the next one when it trades,
 # which also carries the feed's official candle for it. The sweep waits this long
 # past the minute before closing the quiet ones itself.
@@ -211,7 +214,8 @@ class CandleAggregationService:
             return
         minutes = self._official.setdefault(instrument_token, {})
         minutes[_bucket_start(opened_at, 60)] = (open_, high, low, close, volume)
-        while len(minutes) > 3:
+        # Candles arrive ahead of the queued prices, so keep more than the queue can lag.
+        while len(minutes) > OFFICIAL_MINUTES_KEPT:
             del minutes[min(minutes)]
 
     def _completed(self, candle: _OpenCandle) -> CompletedCandle:
@@ -227,11 +231,13 @@ class CandleAggregationService:
             return built
         self.official_count += 1
         open_, high, low, close, volume = official
+        # The feed's 09:15 candle opens at the auction price but leaves that price out
+        # of its high and low; the exchange's own candle includes it.
         return replace(
             built,
             open=open_,
-            high=max(high, built.high),
-            low=min(low, built.low),
+            high=max(high, open_, close, built.high),
+            low=min(low, open_, close, built.low),
             close=close,
             volume=volume,
         )

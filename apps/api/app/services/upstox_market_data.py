@@ -142,11 +142,6 @@ class UpstoxMarketDataService:
             if not isinstance(instrument_key, str) or not isinstance(raw_feed, dict):
                 continue
             ltpc, full_feed = _ltpc(raw_feed)
-            # Before the ticks below: the one that starts the next minute
-            # completes this one, and must find its candle already here.
-            minute = _minute_candle(full_feed)
-            if minute is not None and self._on_candle is not None:
-                self._on_candle(instrument_key, *minute)
             price = _number(ltpc.get("ltp"))
             if price is None:
                 continue
@@ -185,9 +180,30 @@ class UpstoxMarketDataService:
             for tick in normalized_ticks:
                 await self._on_tick(tick)
 
+    def _observe_minutes(self, payload: dict[str, Any]) -> None:
+        """Hand over the feed's own minute candles the moment a message arrives.
+
+        Not when its turn in the queue comes. Storing a minute's candles keeps the
+        queue waiting for many seconds, and the sweep meanwhile closed busy shares
+        from sampled prices while their official candle sat in that queue.
+        """
+        feeds = payload.get("feeds")
+        if self._on_candle is None or not isinstance(feeds, dict):
+            return
+        for instrument_key, raw_feed in feeds.items():
+            if not isinstance(instrument_key, str) or not isinstance(raw_feed, dict):
+                continue
+            minute = _minute_candle(_ltpc(raw_feed)[1])
+            if minute is not None:
+                self._on_candle(instrument_key, *minute)
+
     def _enqueue(self, payload: dict[str, Any]) -> None:
         if self._queue is None:
             return
+        try:
+            self._observe_minutes(payload)
+        except Exception:  # noqa: BLE001 - a malformed candle must not cost the prices with it
+            self._logger.exception("upstox.minute_candle_failed")
         try:
             self._queue.put_nowait(payload)
         except asyncio.QueueFull:
