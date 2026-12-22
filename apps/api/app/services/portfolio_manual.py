@@ -50,6 +50,7 @@ OPEN = "OPEN"
 STCG_TDS = Decimal("0.2392")  # 20% + 15% surcharge + 4% cess
 LTCG_TDS = Decimal("0.1495")  # 12.5% + 15% surcharge + 4% cess
 PROVISIONAL_TDS = STCG_TDS  # of the sale amount, blocked until T+2
+SALE_DAY_HELD = Decimal("0.25")  # Zerodha lets a Non-PIS account reuse only 75% of a sale the same day
 AUTO_READ_AT = time(15, 35)
 RETRY_REFUSED_MINUTES = 15
 NO_PLAN_AFTER = time(15, 15)  # a plan made by hand later than this could not be traded today

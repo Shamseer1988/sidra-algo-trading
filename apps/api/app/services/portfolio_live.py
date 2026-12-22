@@ -299,7 +299,7 @@ class PlanInputs:
     band: Decimal  # fraction, 0.005 = 0.5%
     broker_holdings: dict[str, int]
     # Fraction of the day's sale value not usable for buys the same day
-    # (Zerodha's NRI provisional TDS, released at T+2). 0 for a resident.
+    # (Zerodha frees 75% of an NRI sale on the day, the rest by T+2). 0 for a resident.
     sale_reserve: Decimal = Decimal("0")
     # Sale money from an earlier day the broker still holds (T+2 not reached).
     held_back: Decimal = Decimal("0")
@@ -763,7 +763,7 @@ async def propose(
                 held_back=pm.still_blocked(book_value, calendar, today)
                 if cfg.tax_regime == pm.NRI_TDS
                 else Decimal("0"),
-                sale_reserve=pm.PROVISIONAL_TDS if cfg.tax_regime == pm.NRI_TDS else Decimal("0"),
+                sale_reserve=pm.SALE_DAY_HELD if cfg.tax_regime == pm.NRI_TDS else Decimal("0"),
                 ticks=ticks or None,
             ),
             await pm.desk_costs(session, cfg),

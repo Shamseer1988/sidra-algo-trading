@@ -338,3 +338,15 @@ async def test_the_evening_reminder_asks_for_a_morning_login(desk):
     now = datetime(2027, 1, 10, 19, 30, tzinfo=MARKET_TIMEZONE)
     assert await pm.remind(desk.settings, CAL, now) == "reminded"
     assert "between 6:00 and 9:00 AM" in desk.sent[-1]
+
+
+def test_the_sale_day_reserve_is_what_zerodha_holds_that_day():
+    """Zerodha frees 75% of a Non-PIS sale on the day itself, less than the 76.08% left after provisional TDS."""
+    import inspect
+
+    from app.services import portfolio_live as pl
+    from app.services import portfolio_manual as pm
+
+    assert pm.SALE_DAY_HELD == Decimal("0.25")
+    assert pm.SALE_DAY_HELD > pm.PROVISIONAL_TDS
+    assert "sale_reserve=pm.SALE_DAY_HELD" in inspect.getsource(pl.propose)
