@@ -783,7 +783,8 @@ async def rehearse(
     if plan is not None and plan["status"] in (*pl.ACTIVE, pl.CLOSING, pl.PROPOSED, OPEN):
         raise ValueError("A plan is still open. Confirm its fills and close it first.")
     book_value = await pl.book(session)
-    if book_value is not None and not book_value.get("rehearsal"):
+    # Switching the desk on makes an empty book at once; nothing is lost by rehearsing on top of it.
+    if book_value is not None and not book_value.get("rehearsal") and not pl.book_unused(book_value):
         raise ValueError("The desk's real book has started, so a rehearsal is no longer possible.")
     lots = (book_value or {}).get("lots") or []
     if lots:
