@@ -229,4 +229,4 @@ Each cell: after-tax CAGR / max DD (daily NAV) / MAR / share sales. NIFTY: selec
 - QMOM did not improve V3: 16.29% against 18.26% in selection, with a deeper drawdown.
 - The turn-of-month switch lowered CAGR in selection (14.12% against 14.35%) and validation (14.72% against 15.33%).
 - Small accounts do poorly: at ₹50,000 whole shares leave cash idle (M1 selection 85% invested) and M1-M3 trail NIFTY.
-- Against the 25-29% CAGR and under 15% DD target: no variant reaches it in any period.
+- Against the 25-29% CAGR and under 15% DD target: no variant reaches it in selection or validation. Only B0 does in the 17-month report period (₹5L: 26.84%, −13.97%), after drawdowns of −35% and −37% in the two longer periods.
