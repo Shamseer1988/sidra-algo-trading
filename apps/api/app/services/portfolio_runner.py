@@ -435,7 +435,11 @@ async def run_due(session_factory, index_token: str, members, final_day: date, c
 
 async def overview(session: AsyncSession, index_token: str, members, today: date) -> dict:  # noqa: ANN001
     """What each book holds, worth at the last stored close, against the NIFTY SIP."""
+    from app.services import portfolio_gold as pg
+    from app.services import portfolio_gold_runner as pgr
+
     settings = await portfolio_settings(session)
+    v3g = await pgr.book_view(session)
     books = list((await session.scalars(select(PortfolioBook).order_by(PortfolioBook.id))).all())
     symbols = {m.instrument_token: m.symbol for m in members}
     out = []
@@ -501,13 +505,14 @@ async def overview(session: AsyncSession, index_token: str, members, today: date
             ).all()
         )
         variant = pd.VARIANTS.get(book.id)
+        gold_book = book.id == pg.BOOK_ID
         out.append(
             {
                 "id": book.id,
-                "name": variant.name if variant else book.id,
-                "evidence": variant.evidence if variant else "",
-                "evidence_note": variant.note if variant else "",
-                "active": book.id in settings.variants and settings.enabled,
+                "name": v3g["name"] if gold_book else variant.name if variant else book.id,
+                "evidence": v3g["evidence"] if gold_book else variant.evidence if variant else "",
+                "evidence_note": v3g["note"] if gold_book else variant.note if variant else "",
+                "active": v3g["active"] if gold_book else book.id in settings.variants and settings.enabled,
                 "started_on": book.started_on.isoformat(),
                 "months_run": len(runs),
                 "contributed": float(book.contributed),
