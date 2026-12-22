@@ -65,3 +65,11 @@ async def test_a_failure_still_needs_attention(sent) -> None:
     item = PositionExit("RVNL", False, "cancel_failed", "Close this by hand.")
     await scheduler._send_exit_alert(SimpleNamespace(), result(item))
     assert "EXIT NEEDS ATTENTION" in sent[0]
+
+
+@pytest.mark.asyncio
+async def test_a_position_bought_by_hand_is_not_called_a_failed_exit(sent) -> None:
+    item = PositionExit("HAL", False, "no_signal", "LONG 15 open with no app trade behind it.")
+    assert await scheduler._send_exit_alert(SimpleNamespace(), result(item)) is True
+    assert "POSITION THE APP IS NOT MANAGING" in sent[0]
+    assert "EXIT NEEDS ATTENTION" not in sent[0]
