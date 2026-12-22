@@ -118,6 +118,7 @@ class UpstoxMarketDataService:
         self._streamer: Any | None = None
         self._queue: asyncio.Queue[dict[str, Any]] | None = None
         self._dropped_messages: int = 0
+        self._retired = False
 
     async def _state(self, status: str, detail: str) -> None:
         await self._redis.hset(
@@ -195,6 +196,8 @@ class UpstoxMarketDataService:
                 self._logger.warning("upstox.message_queue_full", dropped=self._dropped_messages)
 
     def _on_message(self, payload: dict[str, Any]) -> None:
+        if self._retired:
+            return  # A newer service has the feed; two of them would share out the candles.
         if self._loop and not self._loop.is_closed():
             if self._queue is not None:
                 self._loop.call_soon_threadsafe(self._enqueue, payload)
@@ -216,6 +219,8 @@ class UpstoxMarketDataService:
                 self._queue.task_done()
 
     def _on_open(self) -> None:
+        if self._retired:
+            return
         if self._loop and not self._loop.is_closed():
             asyncio.run_coroutine_threadsafe(
                 self._state("LIVE", f"Receiving Upstox data for {len(feed_subscriptions(self._settings))} instruments"),
@@ -251,6 +256,14 @@ class UpstoxMarketDataService:
         self._streamer = upstox_client.MarketDataStreamerV3(
             upstox_client.ApiClient(configuration), feed_subscriptions(self._settings), "full"
         )
+        # The worker replaces this service whenever the connection drops. The SDK's own
+        # reconnect starts in another thread at the same moment, and disconnect() below
+        # does nothing to a socket still being opened, so the old feed came back beside
+        # the new one. Its candles were checked against a data-quality record that
+        # nobody fills for quiet minutes, and shares were refused for the rest of the
+        # day (22 December 2026, from 10:29 AM). Set before the listeners are attached,
+        # because it announces itself as "autoReconnectStopped".
+        self._streamer.auto_reconnect(False)
         self._streamer.on("open", self._on_open)
         self._streamer.on("message", self._on_message)
         self._streamer.on("close", _on_close)
@@ -266,6 +279,7 @@ class UpstoxMarketDataService:
             self._logger.warning("upstox.connection_ended")
             await self._state("DEGRADED", "Upstox market-data connection ended")
         finally:
+            self._retired = True
             stop_event.set()
             consumer.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):

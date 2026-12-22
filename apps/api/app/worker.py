@@ -96,6 +96,22 @@ async def _announce_start(redis: Redis, logger) -> None:  # noqa: ANN001 - a str
         logger.warning("scanner.worker_state_announce_failed", error=f"{type(exc).__name__}: {exc}")
 
 
+async def _catch_up_today(settings, persistence, **kwargs) -> None:  # noqa: ANN001, ANN003
+    """Fetch today's candles once more beside the loop. Logs a failure, never raises it."""
+    logger = structlog.get_logger("scanner")
+    try:
+        filled = await backfill_today_candles(settings, persistence, **kwargs)
+        logger.info("scanner.market_data_catchup_backfill", candles=filled)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("scanner.market_data_catchup_failed", error=str(exc))
+
+
+async def _cancel(task: asyncio.Task[None] | None) -> None:
+    if task is not None and not task.done():
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 async def run() -> None:
     # ``settings`` is rebound each session to an overlay carrying the stored
     # indicator periods; ``base_settings`` stays the environment underneath it.
@@ -110,6 +126,7 @@ async def run() -> None:
     active_token: str | None = None
     market_data_started_at: float | None = None
     market_data_catchup_done = False
+    catchup_task: asyncio.Task[None] | None = None
     active_persistence: MarketCalculationPersistenceService | None = None
     active_benchmark: str | None = None
     last_heartbeat = 0.0
@@ -283,6 +300,8 @@ async def run() -> None:
                     and market_data_backoff.ready(now)
                 ):
                     with liveness.long_step():
+                        await _cancel(catchup_task)  # It belongs to the feed being replaced.
+                        catchup_task = None
                         benchmark = (
                             settings.upstox_nifty_benchmark_key
                             if selected_broker == "UPSTOX"
@@ -393,19 +412,19 @@ async def run() -> None:
                     # captures buckets after the websocket connects. Once the feed has
                     # been stable for a bit, re-run the (idempotent) intraday backfill
                     # to fill that gap before the data-quality gate locks the session.
-                    with liveness.long_step():
-                        market_data_catchup_done = True
-                        try:
-                            filled = await backfill_today_candles(
-                                settings,
-                                active_persistence,
-                                access_token=current_token,
-                                benchmark_key=active_benchmark,
-                                calendar=calendar,
-                            )
-                            logger.info("scanner.market_data_catchup_backfill", candles=filled)
-                        except Exception as exc:
-                            logger.warning("scanner.market_data_catchup_failed", error=str(exc))
+                    # In its own task: five hundred requests take minutes, and this loop
+                    # has to keep recording the quiet minutes that pass meanwhile.
+                    market_data_catchup_done = True
+                    catchup_task = asyncio.create_task(
+                        _catch_up_today(
+                            settings,
+                            active_persistence,
+                            access_token=current_token,
+                            benchmark_key=active_benchmark,
+                            calendar=calendar,
+                        ),
+                        name="intraday-catchup",
+                    )
 
                 if (
                     requested_state == "RUNNING"
@@ -529,6 +548,7 @@ async def run() -> None:
         if market_data_task and not market_data_task.done():
             market_data_task.cancel()
             await asyncio.gather(market_data_task, return_exceptions=True)
+        await _cancel(catchup_task)
         heartbeat_task.cancel()
         await asyncio.gather(heartbeat_task, return_exceptions=True)
         await redis.aclose()
