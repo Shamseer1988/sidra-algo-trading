@@ -1,8 +1,9 @@
 # sidra-algo-trading
 
-A live intraday trading system for NSE equities. It places **real orders with
-real money** through Upstox, automatically, with no human approval step
-(`execution_approval_mode: AUTOMATIC`). Treat every change as safety-critical.
+A trading system for NSE equities. Any intraday strategy switched to LIVE places
+**real orders with real money** through Upstox, automatically, with no human
+approval step (`execution_approval_mode: AUTOMATIC`). Treat every change as
+safety-critical, even while nothing is live.
 
 ## Running things on the NAS
 
@@ -37,6 +38,7 @@ Postgres and Redis, and every host is built from the same commit:
 - `caddy` (LAN TLS) comes from `docker-compose.lan-https.yml` via `COMPOSE_FILE`.
 - The scanner is `scanner-worker`, not `worker`.
 - The Proxmox host itself is `ssh z2` (192.168.150.35).
+- `pgrep` does not work on the NAS: wait on a log file's content instead.
 
 ## What may be run, and when
 
@@ -52,8 +54,11 @@ snapshot.py            audit_deployment.py    universe_applied.py
 
 **Heavy. Read-only, but only after 15:30 IST.** `run_sweep.py` loads ~630k
 candles (~400 MB) and runs for an hour; `backfill_history.py` hammers the
-Upstox API. Either during market hours competes with the scanner for the RAM
-and CPU it needs to place orders. Run them with `nohup ... &` and a log file.
+Upstox API. Either during market hours competes with the live path for RAM,
+CPU, the database and the broker's rate limit. Run them on the research VM, never
+on the NAS, with `nohup ... &` and a log file. A standalone study script on the
+research VM host that reads only local bhavcopy files (no app, no database, no
+broker) may run at any time.
 
 **Never run without asking first.** These change live trading control values,
 saved settings, or history:
@@ -80,8 +85,8 @@ run without a prompt. Anything else still asks.
 ## Deploying a code change
 
 ```
-ssh nas "cd /volume1/docker/sidra-algo-trading && git pull origin <branch> && scripts/run-tests.sh"
-# only once the suite is green:
+ssh nas "cd /volume1/docker/sidra-algo-trading && git pull --ff-only origin main && scripts/run-tests.sh"
+# read the result; only once the suite is green (never chain tests && up):
 ssh nas 'cd /volume1/docker/sidra-algo-trading && SIDRA_BUILD_COMMIT=$(git rev-parse HEAD) /usr/local/bin/docker compose up -d --build --no-deps api web'
 # the same commit to both VMs, from the NAS checkout:
 ssh nas "cd /volume1/docker/sidra-algo-trading && git archive --format=tar HEAD" > /tmp/sidra.tar
@@ -126,7 +131,8 @@ Single quotes on the NAS `ssh` line, so `$(git rev-parse HEAD)` runs on the NAS.
 
 Deploys are coordinated between sessions through `~/sidra-deploy/LOCK` and
 `~/sidra-deploy/log.txt` on the NAS (protocol in `~/sidra-deploy/README.txt`):
-deploy only from `main` (the shared line since 9 Dec 2026), never between
+deploy only from `main` (the shared line since 9 Dec 2026; merge the PR into it
+first), never between
 8:15 AM and 3:40 PM IST on a trading day, never while a job runs in `api`, and
 only with Shamseer's approval.
 
@@ -146,6 +152,10 @@ Settings live in Postgres, so a setting changes without a deploy; code does not.
 writes to the same tables the live account's history lives in; pointed at
 production it would pass and take the record of every trade with it. The script
 resolves its own `_test` database and refuses if that equals the real one.
+Before a merge, run it on the research VM in a separate directory with its own
+`COMPOSE_PROJECT_NAME` and its own test Postgres, so it never collides with
+another session's run. `tests/test_entry_race.py::test_without_the_lock_both_entries_go_through`
+is flaky (fails about one run in three on `main` too).
 
 Load tests are off the default path (`scripts/run-tests.sh tests/load/ -q` runs
 them). They measure the NAS, not the code, and answered differently to the same
@@ -156,8 +166,8 @@ lake runs on VM 160, so on the NAS the two Parquet/DuckDB tests in
 `test_phase6_quant_research.py` report as skipped, not failed. CI installs
 `apps/api[dev,research]` and runs them.
 
-There is no local Python or Node on the Windows workstation. For lint and
-typecheck use a throwaway container on VM 160:
+The Windows workstation has Python 3.12 and Node 26, not the project's
+versions. For lint and typecheck use a throwaway container on VM 160:
 - `python:3.12-slim` with `ruff>=0.6,<1`
 - `node:20` with `npm ci && npx tsc --noEmit && npx eslint .`
 
@@ -182,32 +192,41 @@ Python 3.8, so it keeps `typing.List`/`Optional` and `timezone.utc` with
 
 ## Context worth having
 
-- Capital ₹50,000 (raised from ₹25,000 in Nov 2026), risk 0.5% (₹250) a
-  trade, 3 trades a day, daily loss limit ₹750, 1:2, window 09:45-11:30,
+- Capital ₹50,000 (raised from ₹25,000 in Nov 2026), risk 0.75% (₹375) a
+  trade, 3 trades a day, daily loss limit ₹1,125, 1:2, window 09:45-11:30,
   flat by 15:00. These live in Postgres; `check_settings.py` is the source
   of truth if this line drifts again.
-- **Live since 9 Dec 2026, as an app-workflow test, losses accepted.** The
-  scanner on VM 161 runs `APPLICATION_MODE=LIVE`, `LIVE_TRADING_ENABLED=true`
-  (`.env`-only master locks; the UI shows them read-only and must never be
-  able to change them). `execution_approval_mode` is `TELEGRAM_APPROVAL`:
-  every entry waits for a tap, which needs the Telegram webhook registered
-  (the `approval_delivery` readiness gate says whether it is). One strategy
-  sends real orders: **Gap-Up Fade VWAP** (`gap-fade-vwap-v1`, SHORT only),
-  despite "(paper)" in its stored name. Shamseer's decision (9 Dec): it stays
-  live to test the real order, stop and exit path, not as a proven edge --
-  its holdout was +0.0087R, t 0.27, and that holdout window (Jul 2025 - Nov
-  2026) is spent; only forward results count now. Results-day ORB
-  (`results-orb-v1`) is paper. Swing Trend Pullback and Base Breakout are
-  paper. `live_orders: false` on a strategy skips the broker entirely and
-  keeps its paper fills out of the live daily ceilings. `check_settings.py`
-  section 0 lists the desks and every strategy's mode.
+- **As of 22 Dec 2026 no strategy trades live**; the last live trade was on
+  15 Dec. `check_settings.py` section 0 shows the current modes.
+  - Intraday: **My Gap-Up Fade 5-minute low** (`gap-fade-5m-v1`, SHORT only)
+    runs on PAPER. Gap-Up Fade VWAP, My VWAP Pullback and My Results-day Opening
+    Range Breakout are OFF. RS Pullback, ORB Retest, EMA Momentum and CPR
+    Breakout no longer run.
+  - Swing: Trend Pullback and Base Breakout on PAPER. Live swing orders need
+    manual approval and are off.
+  - A PAPER strategy never reaches the broker and its fills stay out of the live
+    daily ceilings.
+- **Switching an intraday strategy to LIVE sends real orders once the risk gates
+  pass, with nobody asked per order.**
+  The scanner on VM 161 runs `APPLICATION_MODE=LIVE`, `LIVE_TRADING_ENABLED=true`
+  (`.env`-only master locks; the UI shows them read-only and must never be able
+  to change them), and `execution_approval_mode` is `AUTOMATIC`: no Telegram tap.
+- No strategy here has a proven edge. Gap-Up Fade VWAP's holdout was +0.0087R,
+  t 0.27, and that holdout window (Jul 2025 - Nov 2026) is spent; only forward
+  results count now.
+- Active broker account: Upstox Account 1 (`check_settings.py` section 0). An
+  intraday position the app did not open there blocks new live entries.
 - **To end live exposure now:** Trading card › *Close all positions* (`POST /safety/close-all`, typed CLOSE ALL). It engages the emergency stop, cancels working intraday orders and market-closes every INTRADAY position; delivery is never touched. The emergency stop alone does not close anything.
 - **Monthly portfolio desk** (`app/services/portfolio_live.py`, UI: Monthly
   portfolio):
-  - Settings: ₹1L a month SIP, NRI TDS, `MANUAL` mode on Zerodha Kite (read-only Kite: Claude plans, Shamseer places the orders and books the fills).
-  - Target: 1 Jan 2027 with 100% `V3_SHARPE_MOM20`. On 8 Dec 2026 the desk was still `enabled: false` with variant `V1_MOM20`.
-  - The sleeve planner (60% V3 + 40% `V2_MOMLV20`, rebalance day) is a planner only. `propose()` still plans one variant on the first trading day. Wiring sleeves into it changes order planning and needs Shamseer's go.
-  - A January plan needs the 2027 NSE holiday calendar confirmed in Settings › Brokers & Data Hub › Data Hub.
+  - Settings: ₹1 lakh a month SIP, NRI TDS, `V3_SHARPE_MOM20`, `MANUAL` mode on Zerodha Kite (read-only Kite: the app plans, Shamseer places the orders and books the fills).
+  - OFF until January 2027. The plan is made on the first trading day on or after `plan_from_day` (10; Shamseer's salary arrives on the 10th).
+  - The sleeve planner (60% V3 + 40% `V2_MOMLV20`) is a planner only: `propose()` plans one variant. Wiring sleeves into it changes order planning and needs Shamseer's go.
+  - The V3G 70/30 book (`portfolio_gold.py`) is paper only and OFF until he enables it.
+- `trading_calendar.py` fails closed for a year with no confirmed NSE holiday
+  list: without the 2027 list the scanner will not trade from 1 Jan 2027 and no
+  January portfolio plan is made. Once NSE publishes it, Shamseer confirms it in
+  Monthly portfolio › Live, or Settings › Brokers & Data Hub › Data Hub.
 - **Settings UI** has six tabs:
   - Setup & Status
   - Desks & Trading
