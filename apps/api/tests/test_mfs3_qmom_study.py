@@ -223,3 +223,12 @@ def test_m3_holds_niftybees_only_inside_the_window(world):
 def test_parallel_runs_equal_serial_runs(world):
     jobs = [(p, "selection", c, 1.0) for p in (F.Q1, F.M3) for c in (500_000.0, 50_000.0)]
     assert F.run_jobs(world, jobs, 2) == F.run_jobs(world, jobs, 1)
+
+
+def test_pruning_unused_instruments_changes_nothing():
+    a, b = make_world(), make_world()
+    b.m.px["INE_UNUSED"] = b.m.px["INE000"]
+    b.m.series["INE_UNUSED"] = b.m.series["INE000"]
+    F.prune(b.m, {k for mo in b.m.months.values() for k in mo.order} | {b.m.gold, b.nifty_etf})
+    assert "INE_UNUSED" not in b.m.px
+    assert F.simulate(a, F.M3, "selection", 500_000.0) == F.simulate(b, F.M3, "selection", 500_000.0)

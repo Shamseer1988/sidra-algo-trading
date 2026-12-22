@@ -567,6 +567,19 @@ def run_alpha_family(parquet_dir: Path, nifty_json: Path, data_dir: Path) -> tup
     return out, series
 
 
+def in_child(fn, *args):
+    """Run ``fn`` in a forked child, so the memory of its market load goes back to the machine."""
+    with multiprocessing.get_context("fork").Pool(1) as pool:
+        return pool.apply(fn, args)
+
+
+def prune(m: S.Market, keep: set[str]) -> None:
+    """Drop instruments that were in no month-end universe: they can never be held."""
+    for key in [k for k in m.px if k not in keep]:
+        del m.px[key], m.series[key]
+    gc.collect()
+
+
 def series_from_json(path: Path) -> dict[str, list[float]]:
     data = json.loads(path.read_text())
     return {r["variant"]: r["monthly_rets"] for r in data["runs"] + data["neighbours"]
@@ -616,7 +629,7 @@ def main(argv: list[str] | None = None) -> int:
     if len(family) != 21:
         raise SystemExit(f"expected 13 + 8 earlier series, got {len(family)}: {sorted(family)}")
 
-    b0, alpha = run_alpha_family(a.parquet_dir, a.nifty_json, a.data_dir)
+    b0, alpha = in_child(run_alpha_family, a.parquet_dir, a.nifty_json, a.data_dir)
     for label, r, want in zip(("2010-01..2025-06", "2009-01..2019-12"), b0, ((17.97, 31.85), (17.97, 26.07)),
                               strict=True):
         p = r["portfolio"]
@@ -634,7 +647,8 @@ def main(argv: list[str] | None = None) -> int:
     if m.dates[m.px[nb].di[0]] > date(2008, 1, 31):
         raise SystemExit("NIFTYBEES does not start in January 2008: stopping, as pre-registered")
     w = World(m, build_lists(m), nb, *turn_sessions(m.dates))
-    print(f"loaded {len(m.px)} instruments, {m.dates[0]}..{m.dates[-1]}, {len(w.lists)} month-ends "
+    prune(m, {k for mo in m.months.values() for k in mo.order} | {m.gold, nb})
+    print(f"kept {len(m.px)} instruments, {m.dates[0]}..{m.dates[-1]}, {len(w.lists)} month-ends "
           f"({time.time() - t0:.0f}s)", flush=True)
 
     jobs = [(prm, period, c, cm) for prm in VARIANTS for period in S.PERIODS
