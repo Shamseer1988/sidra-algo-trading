@@ -17,8 +17,10 @@ import gc
 import json
 import math
 import multiprocessing
+import pickle
 import sys
 import time
+from array import array
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date
@@ -574,10 +576,29 @@ def in_child(fn, *args):
 
 
 def prune(m: S.Market, keep: set[str]) -> None:
-    """Drop instruments that were in no month-end universe: they can never be held."""
+    """Drop instruments that were in no month-end universe (they can never be held); compact the rest."""
     for key in [k for k in m.px if k not in keep]:
         del m.px[key], m.series[key]
+    for p in m.px.values():
+        p.di = array("l", p.di)
+        for name in ("o", "c", "ao", "ac", "v"):
+            setattr(p, name, array("d", getattr(p, name)))
+        m.series[p.key].ac = p.ac
     gc.collect()
+
+
+def prepare_world(parquet_dir: Path, nifty_json: Path, data_dir: Path, cache: Path) -> None:
+    m = S.load_market(parquet_dir, nifty_json, data_dir)
+    etfs = [k for k, p in m.px.items() if p.symbol == "NIFTYBEES"]
+    if not etfs:
+        raise SystemExit("NIFTYBEES missing from the lake: stopping, as pre-registered")
+    nb = max(etfs, key=lambda k: len(m.px[k].di))
+    if m.dates[m.px[nb].di[0]] > date(2008, 1, 31):
+        raise SystemExit("NIFTYBEES does not start in January 2008: stopping, as pre-registered")
+    lists = build_lists(m)
+    prune(m, {k for mo in m.months.values() for k in mo.order} | {m.gold, nb})
+    with cache.open("wb") as fh:
+        pickle.dump(World(m, lists, nb, *turn_sessions(m.dates)), fh, protocol=5)
 
 
 def series_from_json(path: Path) -> dict[str, list[float]]:
@@ -639,16 +660,18 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit("B0 does not reproduce: stopping, as pre-registered")
     family |= {f"ALPHA:{k}": v for k, v in alpha.items()}
 
-    m = S.load_market(a.parquet_dir, a.nifty_json, a.data_dir)
-    etfs = [k for k, p in m.px.items() if p.symbol == "NIFTYBEES"]
-    if not etfs:
-        raise SystemExit("NIFTYBEES missing from the lake: stopping, as pre-registered")
-    nb = max(etfs, key=lambda k: len(m.px[k].di))
-    if m.dates[m.px[nb].di[0]] > date(2008, 1, 31):
-        raise SystemExit("NIFTYBEES does not start in January 2008: stopping, as pre-registered")
-    w = World(m, build_lists(m), nb, *turn_sessions(m.dates))
-    prune(m, {k for mo in m.months.values() for k in mo.order} | {m.gold, nb})
-    print(f"kept {len(m.px)} instruments, {m.dates[0]}..{m.dates[-1]}, {len(w.lists)} month-ends "
+    cache = a.out.with_suffix(".world.pkl")  # this script's own file
+    if not cache.is_file():
+        child = multiprocessing.get_context("fork").Process(
+            target=prepare_world, args=(a.parquet_dir, a.nifty_json, a.data_dir, cache.with_suffix(".tmp")))
+        child.start()
+        child.join()
+        if child.exitcode != 0:
+            raise SystemExit(f"market load failed ({child.exitcode})")
+        cache.with_suffix(".tmp").rename(cache)
+    with cache.open("rb") as fh:
+        w = pickle.load(fh)
+    print(f"{len(w.m.px)} instruments ever in a universe, {w.m.dates[0]}..{w.m.dates[-1]}, {len(w.lists)} month-ends "
           f"({time.time() - t0:.0f}s)", flush=True)
 
     jobs = [(prm, period, c, cm) for prm in VARIANTS for period in S.PERIODS
