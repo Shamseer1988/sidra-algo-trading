@@ -17,6 +17,8 @@ from pydantic import BaseModel, Field, ValidationError
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
 from app.db.models import ApplicationSetting, AuditLog, User, UserRole
 from app.services import portfolio_desk as pd
+from app.services import portfolio_gold as pg
+from app.services import portfolio_gold_runner as pgr
 from app.services import portfolio_runner as pr
 from app.services.market_calculations import MARKET_TIMEZONE
 from app.services.settings_history import record_revision, summarise
@@ -44,7 +46,7 @@ async def portfolio_overview(session: DbSession, settings: AppSettings, _: Curre
 
 @router.get("/runs/{book_id}")
 async def portfolio_runs(book_id: str, session: DbSession, _: CurrentUser) -> list[dict]:
-    if book_id not in pd.VARIANTS:
+    if book_id not in pd.VARIANTS and book_id != pg.BOOK_ID:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No portfolio rule with that id.")
     return await pr.runs(session, book_id)
 
@@ -91,6 +93,50 @@ async def save_portfolio_settings(
         AuditLog(
             user_id=user.id,
             event_type="settings.portfolio_desk_changed",
+            metadata_json={"from": before, "to": after, "reason": request.reason},
+        )
+    )
+    await session.commit()
+    return after
+
+
+# ---------------------------------------------------------------- V3G 70/30 (paper only)
+
+
+class V3GSettingsRequest(BaseModel):
+    enabled: bool
+    capital: float
+    reason: str | None = None
+
+
+@router.get("/v3g/settings")
+async def get_v3g_settings(session: DbSession, _: CurrentUser) -> dict:
+    return (await pgr.v3g_settings(session)).model_dump() | {"name": pg.NAME, "note": pg.NOTE, "paper_only": True}
+
+
+@router.put("/v3g/settings")
+async def save_v3g_settings(
+    request: V3GSettingsRequest,
+    session: DbSession,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """On/off and the lump sum of the V3G 70/30 paper book. Paper only: no order, no live setting."""
+    try:
+        new = pg.V3GSettings(enabled=request.enabled, capital=request.capital)
+    except ValidationError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, exc.errors()[0]["msg"]) from exc
+    before = (await pgr.v3g_settings(session)).model_dump()
+    after = new.model_dump()
+    row = await session.get(ApplicationSetting, pg.SETTINGS_KEY)
+    if row is None:
+        session.add(ApplicationSetting(key=pg.SETTINGS_KEY, value=after, updated_by_user_id=user.id))
+    else:
+        row.value, row.updated_by_user_id = after, user.id
+    await record_revision(session, pg.SETTINGS_KEY, after, summarise(before, after), changed_by_user_id=user.id)
+    session.add(
+        AuditLog(
+            user_id=user.id,
+            event_type="settings.portfolio_v3g_changed",
             metadata_json={"from": before, "to": after, "reason": request.reason},
         )
     )

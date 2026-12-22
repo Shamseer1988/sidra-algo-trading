@@ -113,6 +113,10 @@ async def refresh(settings, logger, now: datetime) -> bool:  # noqa: ANN001
         return False
     to_date = last_final_day(now)
     tokens = [settings.upstox_nifty_benchmark_key] + [member.instrument_token for member in nifty200()]
+    if await v3g_enabled():
+        from app.services.portfolio_gold import GOLD_TOKEN
+
+        tokens.append(GOLD_TOKEN)
     report = await backfill_daily_range(tokens, to_date - timedelta(days=10), to_date, access_token=token)
     logger.info("swing.refreshed", stored=report.total_stored, failures=len(report.failures))
     return True
@@ -281,14 +285,34 @@ async def live_evening(settings, now: datetime, day, *, seen, index, sectors, sy
 
 
 async def portfolio_enabled() -> bool:
-    """The paper desk or the live desk needs the daily candles."""
+    """The paper desk, the V3G paper book or the live desk needs the daily candles."""
     from app.services.portfolio_live import live_settings
     from app.services.portfolio_runner import portfolio_settings
 
     async with SessionLocal() as session:
         if (await portfolio_settings(session)).enabled:
             return True
+        if await v3g_enabled():
+            return True
         return (await live_settings(session)).enabled
+
+
+async def v3g_enabled() -> bool:
+    from app.services.portfolio_gold_runner import v3g_settings
+
+    async with SessionLocal() as session:
+        return (await v3g_settings(session)).enabled
+
+
+async def run_v3g(settings, now: datetime) -> dict:  # noqa: ANN001
+    """The V3G 70/30 paper book's due month, paper only (``app.services.portfolio_gold_runner``)."""
+    from app.services.portfolio_gold_runner import run_due
+
+    async with SessionLocal() as session:
+        costs = await swing_cost_model(session)
+    return await run_due(
+        SessionLocal, settings.upstox_nifty_benchmark_key, nifty200(), last_final_day(now), costs, now.date()
+    )
 
 
 async def paper_portfolio_enabled() -> bool:
@@ -422,6 +446,15 @@ async def run() -> None:
                     except Exception:
                         # A portfolio failure never stops the swing desk's evening.
                         logger.exception("portfolio.cycle_failed")
+                if portfolio_active and await v3g_enabled():
+                    try:
+                        outcome = await run_v3g(settings, now)
+                        if outcome.get("waiting"):
+                            logger.warning("portfolio.v3g_waiting", **outcome["waiting"])
+                            last_fetch = None
+                    except Exception:
+                        # Its own try: a V3G failure never stops the swing desk or the paper desk.
+                        logger.exception("portfolio.v3g_cycle_failed")
         except Exception:
             logger.exception("swing.worker_cycle_failed")
         await asyncio.sleep(POLL_SECONDS)
