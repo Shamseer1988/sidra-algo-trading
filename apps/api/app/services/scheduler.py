@@ -12,6 +12,7 @@ API container and shuts down cleanly.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import structlog
@@ -941,6 +942,7 @@ def _make_exit_sweep_job(settings: Settings, calendar: TradingCalendar):
     """
 
     async def _job() -> None:
+        from app.services import outside_positions
         from app.services.live_exit_manager import sweep_live_exits
 
         # Proof of life for the watcher on VM 161 (exit_sweep_watch): written
@@ -958,8 +960,11 @@ def _make_exit_sweep_job(settings: Settings, calendar: TradingCalendar):
             await _persist_audit(
                 "scheduler.live_exit", {"symbol": item.symbol, "step": item.step, "detail": item.detail}
             )
-        if result.noteworthy:
-            await _send_exit_alert(settings, result)
+        # Asked even when nothing is noteworthy, so a position that has gone is
+        # forgotten and the same share bought again is announced again.
+        telling = await outside_positions.untold(settings, result.noteworthy)
+        if telling and await _send_exit_alert(settings, replace(result, exits=telling)):
+            await outside_positions.remember(settings, telling)
         # Every trade that ended, however it ended. Sent after the sweep's own
         # report because they answer different questions: that one says what the
         # system did, this one says what the account is now worth.
@@ -1004,15 +1009,15 @@ async def _announce_closed_trades(settings: Settings, result) -> None:
         logger.exception("scheduler.closed_trade_announce_failed")
 
 
-async def _send_exit_alert(settings: Settings, result) -> None:
-    """Only what the operator needs to read. A sweep that held everything is silent."""
+async def _send_exit_alert(settings: Settings, result) -> bool:
+    """Only what the operator needs to read. A sweep that held everything is silent. True once sent."""
     try:
         from app.services.telegram import TelegramNotificationService
         from app.services.telegram_config import configured_settings
 
         effective = await configured_settings(settings)
         if not effective.telegram_is_configured:
-            return
+            return False
         ist = datetime.now(UTC).astimezone(MARKET_TIMEZONE).strftime("%d-%b-%Y %I:%M %p")
         lines = []
         for item in result.noteworthy:
@@ -1026,7 +1031,9 @@ async def _send_exit_alert(settings: Settings, result) -> None:
         body = "\n".join(lines)
         steps = {item.step for item in result.noteworthy}
         problems = [item for item in result.noteworthy if not item.acted]
-        if problems:
+        if steps == {"no_signal"}:
+            heading = "\u26a0\ufe0f <b>POSITION THE APP IS NOT MANAGING</b>"
+        elif problems:
             heading = "\U0001f6a8 <b>EXIT NEEDS ATTENTION</b>"
         elif "stops_rejected_closing" in steps:
             heading = "\U0001f6a8 <b>STOPS REJECTED \u2014 CLOSED AT MARKET</b>"
@@ -1039,8 +1046,10 @@ async def _send_exit_alert(settings: Settings, result) -> None:
         await TelegramNotificationService(effective).send_message(
             f"{heading}\n\n\U0001f550 {ist} IST\n{body}", parse_mode="HTML"
         )
+        return True
     except Exception as exc:
         logger.warning("scheduler.exit_alert_failed", error=str(exc))
+        return False
 
 
 def _make_results_calendar_job(settings: Settings):

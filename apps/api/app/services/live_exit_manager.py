@@ -989,6 +989,19 @@ async def _trail_stop(
     )
 
 
+def _outside_detail(position, net: Decimal, deadline: str | None) -> str:  # noqa: ANN001
+    """What the operator is told about a position with no trade of ours behind it."""
+    ending = (
+        f"it will try to close it at market at {deadline}"
+        if position.is_intraday and deadline
+        else "it will not close it"
+    )
+    return (
+        f"{'LONG' if net > 0 else 'SHORT'} {int(abs(net))} open with no app trade behind it "
+        f"(placed by hand, or its record was lost). The app manages no target or stop for it; {ending}."
+    )
+
+
 def _orphan_due(position, now: datetime, deadline: str | None) -> bool:  # noqa: ANN001
     """An INTRADAY position with no trade of ours behind it, at or past the account deadline.
 
@@ -1117,7 +1130,7 @@ async def _consider(
             symbol,
             False,
             "no_signal",
-            f"{quantity} open with no entry of ours behind it; target and square-off are unknown.",
+            _outside_detail(position, net, deadline),
             quantity=quantity,
         )
 
