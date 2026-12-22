@@ -169,6 +169,34 @@ PASS needs all twelve. C2 and the other capitals are reported with the same
 figures, not gated. Jul 2025 - Nov 2026 is reported only. A rule changed after a
 run is a new variant, and its result counts as in-sample.
 
+## Amendment 1 (22 Dec 2026, before any result was seen)
+
+The first launch stopped at the pre-registered data check: GOLDBEES (keyed by
+ISIN) began on 2011-06-22. The lake does hold it from 2008-01-01, under three keys:
+- an empty ISIN until 2011-06-21 (the older bhavcopies carry none);
+- `INF732E01102` from 2011-06-22;
+- `INF204KB17I5` from 2019-12-20 (AMC change).
+
+The closes and previous closes join without a gap. The same keying
+(`isin if isin else symbol` in `load_19y_market`) breaks **every** share's
+history at 2011-06-22 and at every ISIN change (face-value splits). A share then
+has fewer than 252 sessions and drops out of a 252-session universe for a year.
+
+Change: before `load_19y_market` sees the rows, each (symbol, ISIN) run is joined
+into one instrument when either:
+- it shares a non-empty ISIN with another run; or
+- the same symbol continues within 15 calendar days of the previous run's last
+  session, without overlapping it.
+
+The instrument's key is its latest non-empty ISIN, or `SYM:<symbol>` if it never
+had one. If two rows of one instrument fall on the same day, the one with the
+larger traded value is kept. `load_19y_market` itself (adjustment and price
+logic) is unchanged. No rule, period, cost or gate changes. The run reports how
+many instruments were joined.
+
+The earlier alpha campaign (`alpha_discovery_19y.py`) used the unstitched keys;
+its results may carry this break. That is noted here, not re-run.
+
 ## Results
 
 (Appended here unchanged after the run.)
