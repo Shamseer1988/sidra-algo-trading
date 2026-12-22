@@ -4475,7 +4475,8 @@ test.describe("Stage 3C flagship dashboard & Monthly portfolio pro", () => {
     await setupMockRoutes(page, "ADMIN");
     await mockStage3cPortfolio(page);
     const calls: string[] = [];
-    let live: Record<string, unknown> = { ...STAGE3C_LIVE, book: null, plan: null, next_plan_day: "2027-01-11", calendar_missing_year: 2027 };
+    // The desk was on for a minute, so an empty, unused book is already there.
+    let live: Record<string, unknown> = { ...STAGE3C_LIVE, book: { ...STAGE3C_LIVE.book, lots: [] }, can_rehearse: true, plan: null, next_plan_day: "2027-01-11", calendar_missing_year: 2027 };
     await page.route("**/api/v1/portfolio/live", async (route: Route) => { await route.fulfill({ json: live }); });
     await page.route("**/api/v1/portfolio/live/manual/rehearse", async (route: Route) => {
       calls.push("rehearse");
