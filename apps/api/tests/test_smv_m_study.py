@@ -87,3 +87,26 @@ def test_liquid_etf_accrues_and_sells_back_to_cash():
 def test_drawdown_and_cagr():
     assert S.max_drawdown([100, 120, 90, 130, 117]) == pytest.approx(-0.25)
     assert S.cagr(100, 121, int(365.25 * 2)) == pytest.approx(0.10, abs=1e-3)
+
+
+def test_stitch_joins_isin_changes_symbol_renames_and_pre_2011_rows():
+    runs = {
+        ("GOLDBEES", ""): ("2008-01-01", "2011-06-21"),
+        ("GOLDBEES", "INF732E01102"): ("2011-06-22", "2019-12-19"),
+        ("GOLDBEES", "INF204KB17I5"): ("2019-12-20", "2026-11-30"),
+        ("OLDNAME", "INE000A01011"): ("2010-01-01", "2015-05-01"),
+        ("NEWNAME", "INE000A01011"): ("2015-05-04", "2026-11-30"),
+        ("REUSED", "INE111A01011"): ("2009-01-01", "2010-01-01"),
+        ("REUSED", "INE222A01011"): ("2014-01-01", "2020-01-01"),
+    }
+    m = S.stitch(runs)
+    assert len({m[k] for k in runs if k[0] == "GOLDBEES"}) == 1
+    assert m[("GOLDBEES", "")] == "INF204KB17I5"
+    assert m[("OLDNAME", "INE000A01011")] == m[("NEWNAME", "INE000A01011")]
+    assert m[("REUSED", "INE111A01011")] != m[("REUSED", "INE222A01011")]  # years apart: not joined
+
+
+def test_stitch_does_not_join_overlapping_runs_of_one_symbol():
+    runs = {("X", "INE1"): ("2010-01-01", "2012-01-01"), ("X", "INE2"): ("2011-06-01", "2013-01-01")}
+    m = S.stitch(runs)
+    assert m[("X", "INE1")] != m[("X", "INE2")]

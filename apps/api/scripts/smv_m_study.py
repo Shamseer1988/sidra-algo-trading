@@ -183,6 +183,93 @@ def cagr(start: float, end: float, days: int) -> float:
     return (end / start) ** (365.25 / days) - 1.0
 
 
+# --------------------------------------------------------------------------- instrument identity
+
+
+def stitch(runs: dict[tuple[str, str], tuple[str, str]], gap_days: int = 15) -> dict[tuple[str, str], str]:
+    """Join (symbol, ISIN) runs into instruments (prereg amendment 1).
+
+    ``runs`` maps (symbol, isin) -> (first session, last session) as ISO dates. Runs share an
+    instrument when they share a non-empty ISIN, or when the same symbol continues within
+    ``gap_days`` calendar days after the previous run ends without overlapping it. The key is
+    the instrument's latest non-empty ISIN, else ``SYM:<symbol>``.
+    """
+    keys = list(runs)
+    parent = list(range(len(keys)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    by_isin: dict[str, int] = {}
+    by_symbol: dict[str, list[int]] = defaultdict(list)
+    for i, (sym, isin) in enumerate(keys):
+        if isin:
+            if isin in by_isin:
+                union(by_isin[isin], i)
+            else:
+                by_isin[isin] = i
+        by_symbol[sym].append(i)
+    for idxs in by_symbol.values():
+        idxs.sort(key=lambda i: runs[keys[i]][0])
+        for a, b in zip(idxs, idxs[1:], strict=False):
+            gap = (date.fromisoformat(runs[keys[b]][0]) - date.fromisoformat(runs[keys[a]][1])).days
+            if 0 < gap <= gap_days:
+                union(a, b)
+    groups: dict[int, list[int]] = defaultdict(list)
+    for i in range(len(keys)):
+        groups[find(i)].append(i)
+    out = {}
+    for members in groups.values():
+        latest = sorted(members, key=lambda i: runs[keys[i]][1])
+        named = [i for i in latest if keys[i][1]]
+        name = keys[named[-1]][1] if named else f"SYM:{keys[latest[-1]][0]}"
+        for i in members:
+            out[keys[i]] = name
+    return out
+
+
+class StitchedEngine:
+    """The lake engine, with bhavcopy rows re-keyed to stitched instruments before the loader sees them."""
+
+    def __init__(self, engine) -> None:  # noqa: ANN001
+        self._e = engine
+        self.root = engine.root
+        self.joined = 0
+
+    def __getattr__(self, name: str):  # noqa: ANN204
+        return getattr(self._e, name)
+
+    def query_bhavcopy(self, *args, **kwargs):  # noqa: ANN002, ANN003, ANN201
+        rows = self._e.query_bhavcopy(*args, **kwargs)
+        runs: dict[tuple[str, str], list[str]] = {}
+        for r in rows:
+            k = (r[1], r[2] or "")
+            span = runs.get(k)
+            if span is None:
+                runs[k] = [r[0], r[0]]
+            elif r[0] > span[1]:
+                span[1] = r[0]
+        mapping = stitch({k: (v[0], v[1]) for k, v in runs.items()})
+        self.joined = len(runs) - len(set(mapping.values()))
+        best: dict[tuple[str, str], tuple] = {}
+        for r in rows:
+            key = mapping[(r[1], r[2] or "")]
+            row = (r[0], r[1], key, *r[3:])
+            seen = best.get((r[0], key))
+            if seen is None or (row[8] or 0) > (seen[8] or 0):
+                best[(r[0], key)] = row
+        del rows
+        return sorted(best.values(), key=lambda x: (x[0], x[2]))
+
+
 # --------------------------------------------------------------------------- market
 
 
@@ -273,9 +360,11 @@ class Market:
 
 
 def load_market(parquet_dir: Path, nifty_json: Path, data_dir: Path) -> Market:
-    with A.DuckDBResearchEngine(parquet_dir, memory_limit="4GB", threads=4) as engine:
+    with A.DuckDBResearchEngine(parquet_dir, memory_limit="3GB", threads=4) as raw_engine:
+        engine = StitchedEngine(raw_engine)
         dates, px = A.load_19y_market(engine, DATA_END)
         nifty_by_day, _ = A.load_nifty_19y(nifty_json, engine, data_dir, DATA_END)
+    print(f"instrument stitching: {engine.joined} (symbol, ISIN) runs joined into longer histories", flush=True)
     nd = sorted(nifty_by_day)
     nclose = []
     for d in dates:
