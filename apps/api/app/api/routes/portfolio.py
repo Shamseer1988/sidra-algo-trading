@@ -188,6 +188,7 @@ async def portfolio_live(session: DbSession, settings: AppSettings, _: CurrentUs
     return {
         "settings": cfg.model_dump(),
         "book": book,
+        "can_rehearse": manual and (book is None or bool(book.get("rehearsal")) or pl.book_unused(book)),
         "plan": plan,
         "today": today.isoformat(),
         "next_plan_day": next_day.isoformat() if next_day else None,

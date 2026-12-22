@@ -219,6 +219,12 @@ def new_book(capital: Decimal, today: date) -> dict:
     }
 
 
+def book_unused(book_value: dict) -> bool:
+    """The empty book made the moment the desk is switched on: no share, plan, month or cash entry yet."""
+    fresh = new_book(Decimal(str(book_value["contributed"])), date.fromisoformat(book_value["started_on"]))
+    return book_value == fresh
+
+
 async def book(session: AsyncSession) -> dict | None:
     return await _get(session, BOOK_KEY)
 

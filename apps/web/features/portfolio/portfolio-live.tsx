@@ -247,7 +247,7 @@ export function PortfolioLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; o
 
       {manual && plan && planOpen && isAdmin ? <FillsPanel plan={plan} today={data.today} busy={busy} act={act} /> : null}
 
-      {manual && isAdmin && (!data.book || rehearsing) ? <RehearsalPanel data={data} busy={busy} act={act} /> : null}
+      {manual && isAdmin && (data.can_rehearse ?? (!data.book || rehearsing)) ? <RehearsalPanel data={data} busy={busy} act={act} /> : null}
 
       {data.book ? <BookPanel data={data} isAdmin={isAdmin} busy={busy} act={act} /> : null}
 

@@ -324,9 +324,33 @@ async def test_a_rehearsal_buys_one_share_sells_it_and_leaves_an_empty_desk(desk
     assert len(real["lines"]) == 20 and book["cash"] == "100000.0" and book["first_month"] == "2027-01"
 
 
-async def test_a_real_book_cannot_be_rehearsed_on_or_cleared(desk):
+async def test_a_desk_switched_on_and_off_again_can_still_be_rehearsed(desk):
+    """22 Dec 2026: a minute with the desk on left an empty book, and the rehearsal was gone."""
     async with SessionLocal() as session:
         await pl._put(session, pl.BOOK_KEY, pl.new_book(Decimal("100000"), MON))
+        await session.commit()
+        plan = await pm.rehearse(session, desk.settings, CAL, MON, None, MORNING)
+        assert plan["rehearsal"] is True
+        assert (await pl.book(session))["rehearsal"] is True
+
+
+def test_a_book_with_anything_in_it_is_not_unused():
+    fresh = pl.new_book(Decimal("100000.0"), MON)
+    assert pl.book_unused(fresh)
+    for change in (
+        {"cash": "99999"},
+        {"months": {"2027-01": {"attempts": 1}}},
+        {"lots": [{"token": "T", "symbol": "X", "quantity": 1, "buy_date": "2027-01-11", "price": "10"}]},
+        {"cash_adjustments": [{"amount": "0"}]},
+        {"first_month": "2027-01"},
+        {"rehearsal": True},
+    ):
+        assert not pl.book_unused({**fresh, **change}), change
+
+
+async def test_a_real_book_cannot_be_rehearsed_on_or_cleared(desk):
+    async with SessionLocal() as session:
+        await pl._put(session, pl.BOOK_KEY, {**pl.new_book(Decimal("100000"), MON), "first_month": "2027-01"})
         await session.commit()
         with pytest.raises(ValueError, match="real book"):
             await pm.rehearse(session, desk.settings, CAL, MON, None, MORNING)
