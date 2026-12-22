@@ -164,3 +164,69 @@ The other studies cannot join the PBO: they have other periods or are per-trade.
 Results are added below in a new commit. Any change after a run is a new variant, and its
 result counts as in-sample. A pass is not a claim of profit: it would only earn a
 forward paper test.
+
+---
+
+## Results (22 Dec 2026)
+
+Run from 922805f. Two earlier attempts were killed at the container's 7 GB memory cap after the B0 check
+and before any variant result; only memory handling changed between them. The full log is in
+`research_notes/mfs3-qmom/` (main checkout, not committed).
+
+**B0 reproduces exactly:** 17.97% / −31.85% (2010-01 .. 2025-06) and 17.97% / −26.07% (2009-01 .. 2019-12).
+
+**Verdict: M1 FAIL (6/8), M2 FAIL (5/8), M3 FAIL (5/8).** Not to be traded, papered or tuned further on these periods.
+
+Each cell: after-tax CAGR / max DD (daily NAV) / MAR / share sales. NIFTY: selection 13.72%, validation 14.43%, report 1.26%.
+
+| Variant | Capital, costs | Selection | Validation | Report |
+| --- | --- | --- | --- | --- |
+| B0 | ₹5L | 18.26% / -35.06% / 0.52 / 388 | 23.74% / -36.53% / 0.65 / 230 | 26.84% / -13.97% / 1.92 / 64 |
+| B0 | ₹2L | 18.42% / -34.59% / 0.53 / 389 | 23.47% / -36.39% / 0.65 / 229 | 24.70% / -14.17% / 1.74 / 64 |
+| B0 | ₹50k | 15.46% / -36.75% / 0.42 / 390 | 21.29% / -31.93% / 0.67 / 219 | 11.84% / -11.66% / 1.02 / 52 |
+| B0 | ₹5L, 1.5× | 18.08% / -34.36% / 0.53 / 387 | 23.76% / -36.38% / 0.65 / 229 | 26.36% / -13.93% / 1.89 / 64 |
+| B0 | ₹5L, 2× | 17.00% / -35.60% / 0.48 / 387 | 22.76% / -36.42% / 0.62 / 230 | 25.60% / -13.98% / 1.83 / 64 |
+| Q1 | ₹5L | 16.29% / -37.85% / 0.43 / 455 | 24.62% / -35.77% / 0.69 / 242 | 21.19% / -15.37% / 1.38 / 75 |
+| Q1 | ₹2L | 16.06% / -38.10% / 0.42 / 453 | 23.47% / -35.77% / 0.66 / 239 | 19.75% / -15.53% / 1.27 / 73 |
+| Q1 | ₹50k | 12.49% / -39.44% / 0.32 / 453 | 19.27% / -33.36% / 0.58 / 230 | 11.92% / -13.69% / 0.87 / 57 |
+| Q1 | ₹5L, 1.5× | 15.92% / -38.30% / 0.42 / 456 | 23.69% / -35.58% / 0.67 / 244 | 20.42% / -15.37% / 1.33 / 75 |
+| Q1 | ₹5L, 2× | 15.23% / -38.08% / 0.40 / 457 | 23.27% / -35.63% / 0.65 / 242 | 19.49% / -15.38% / 1.27 / 75 |
+| M1 | ₹5L | 14.70% / -16.69% / 0.88 / 790 | 15.61% / -22.61% / 0.69 / 419 | 16.45% / -12.49% / 1.32 / 127 |
+| M1 | ₹2L | 13.92% / -17.25% / 0.81 / 644 | 13.98% / -19.96% / 0.70 / 337 | 13.58% / -10.96% / 1.24 / 93 |
+| M1 | ₹50k | 8.03% / -13.69% / 0.59 / 502 | 9.36% / -11.36% / 0.82 / 206 | 5.88% / -8.16% / 0.72 / 46 |
+| M1 | ₹5L, 1.5× | 14.12% / -16.87% / 0.84 / 777 | 14.97% / -22.52% / 0.66 / 415 | 15.66% / -12.57% / 1.25 / 127 |
+| M1 | ₹5L, 2× | 13.80% / -16.89% / 0.82 / 767 | 14.61% / -22.56% / 0.65 / 414 | 14.69% / -12.62% / 1.16 / 127 |
+| M2 | ₹5L | 14.35% / -15.10% / 0.95 / 935 | 15.33% / -22.32% / 0.69 / 423 | 15.64% / -12.89% / 1.21 / 133 |
+| M2 | ₹2L | 13.26% / -15.27% / 0.87 / 741 | 13.24% / -18.31% / 0.72 / 353 | 13.25% / -11.58% / 1.14 / 109 |
+| M2 | ₹50k | 7.02% / -14.68% / 0.48 / 554 | 7.73% / -11.10% / 0.70 / 201 | 7.12% / -8.35% / 0.85 / 46 |
+| M2 | ₹5L, 1.5× | 13.57% / -15.20% / 0.89 / 873 | 14.54% / -22.39% / 0.65 / 427 | 14.63% / -12.96% / 1.13 / 134 |
+| M2 | ₹5L, 2× | 13.06% / -16.67% / 0.78 / 848 | 14.01% / -22.41% / 0.63 / 433 | 13.72% / -12.96% / 1.06 / 134 |
+| M3 | ₹5L | 14.12% / -15.10% / 0.93 / 914 | 14.72% / -22.32% / 0.66 / 428 | 15.83% / -12.89% / 1.23 / 133 |
+| M3 | ₹2L | 12.97% / -15.27% / 0.85 / 739 | 12.73% / -18.31% / 0.70 / 357 | 13.43% / -11.58% / 1.16 / 109 |
+| M3 | ₹50k | 6.50% / -14.68% / 0.44 / 547 | 7.07% / -11.04% / 0.64 / 196 | 7.24% / -8.35% / 0.87 / 46 |
+| M3 | ₹5L, 1.5× | 13.42% / -15.20% / 0.88 / 911 | 13.86% / -22.39% / 0.62 / 428 | 14.81% / -12.96% / 1.14 / 134 |
+| M3 | ₹5L, 2× | 12.57% / -16.67% / 0.75 / 871 | 12.85% / -22.41% / 0.57 / 413 | 13.88% / -12.96% / 1.07 / 134 |
+| M3, full STT on NIFTYBEES | ₹5L | 13.88% / -15.10% / 0.92 / 916 | 14.41% / -22.32% / 0.65 / 422 | 15.80% / -12.89% / 1.23 / 133 |
+
+| Gate | M1 | M2 | M3 |
+| --- | --- | --- | --- |
+| 1 sel CAGR >= NIFTY+3 | **FAIL** 14.70% vs 16.72% | **FAIL** 14.35% vs 16.72% | **FAIL** 14.12% vs 16.72% |
+| 2 sel DD <= 18% | PASS -16.69% | PASS -15.10% | PASS -15.10% |
+| 3 sel MAR >= 0.8 | PASS 0.88 | PASS 0.95 | PASS 0.93 |
+| 4 val CAGR > NIFTY | PASS 15.61% vs 14.43% | PASS 15.33% vs 14.43% | PASS 14.72% vs 14.43% |
+| 5 val DD <= 20% | **FAIL** -22.61% | **FAIL** -22.32% | **FAIL** -22.32% |
+| 6 1.5x costs > NIFTY | PASS 14.12% vs 13.72% | **FAIL** 13.57% vs 13.72% | **FAIL** 13.42% vs 13.72% |
+| 7 DSR >= 0.90 | PASS 0.9538 | PASS 0.9595 | PASS 0.9455 |
+| 8 PBO < 0.35 | PASS 0.1315 | PASS 0.1315 | PASS 0.1315 |
+
+- PBO 0.1315 over 32 series; 0.4542 over this study's 4 alone.
+- DSR tests the return against zero, not against NIFTY. It says nothing about beating the index.
+- DSR at 158 trials: B0 0.657, Q1 0.624 (no gates).
+
+**Reading.**
+- The three sleeves cut the 2009-19 drawdown from −35% (B0) to −15..−17%, and cost 3.6-4.1 points of CAGR.
+- M1 beats NIFTY by only 1.0 point in selection and 1.2 in validation, before counting NIFTY dividends (the index is price-only; share dividends are left out too).
+- QMOM did not improve V3: 16.29% against 18.26% in selection, with a deeper drawdown.
+- The turn-of-month switch lowered CAGR in selection (14.12% against 14.35%) and validation (14.72% against 15.33%).
+- Small accounts do poorly: at ₹50,000 whole shares leave cash idle (M1 selection 85% invested) and M1-M3 trail NIFTY.
+- Against the 25-29% CAGR and under 15% DD target: no variant reaches it in any period.
