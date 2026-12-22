@@ -5,13 +5,16 @@ ones for 09:15-09:20: volume was off by a median 37% and 74 candles had the
 opposite colour. A short stop sat 2.55 rupees under the real high.
 """
 
+import asyncio
 from datetime import date, datetime
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from app.services import official_candles
 from app.services.candle_aggregation import CandleAggregationService, MarketTick
 from app.services.market_calculations import MARKET_TIMEZONE
-from app.services.upstox_market_data import _minute_candle
+from app.services.upstox_market_data import UpstoxMarketDataService, _minute_candle
 
 TOKEN = "NSE_EQ|INE619A01035"
 
@@ -131,3 +134,68 @@ def test_a_range_ending_today_uses_history_then_the_intraday_endpoint():
     assert urls[0].endswith("2026-12-10/2026-11-16")
     assert urls[1].endswith("2026-12-16/2026-12-11")
     assert "intraday" in urls[2]
+
+
+async def test_the_opening_auction_price_is_inside_the_first_candle():
+    # 22 December 2026, INE180C01042: opened at 235.1, the feed's high said 233.17.
+    done = []
+
+    async def on_completed(candle):
+        done.append(candle)
+
+    service = CandleAggregationService(60, on_completed)
+    await service.consume(tick("232", at(9, 15, 2), 1000))
+    service.observe_official(
+        TOKEN, at(9, 15), Decimal("235.1"), Decimal("233.17"), Decimal("230"), Decimal("231"), 9000
+    )
+    await service.consume(tick("231", at(9, 16, 1), 2100))
+    assert (done[0].open, done[0].high, done[0].low) == (Decimal("235.1"), Decimal("235.1"), Decimal("230"))
+
+
+async def test_the_sweep_uses_an_official_candle_still_waiting_in_the_queue():
+    """22 December 2026: three first 5-minute candles had the wrong colour at 9:20."""
+    done = []
+
+    async def on_completed(candle):
+        done.append(candle)
+
+    service = CandleAggregationService(60, on_completed)
+    feed = UpstoxMarketDataService(
+        SimpleNamespace(upstox_access_token="t"), AsyncMock(), service.consume, "t", service.observe_official
+    )
+    feed._queue = asyncio.Queue()
+    await service.consume(tick("433.85", at(9, 19, 40), 1000))
+    # The share trades on at 09:20:00, but the consumer is busy storing other candles.
+    candle = {"interval": "I1", "open": 434.5, "high": 434.75, "low": 433.85, "close": 434.15, "vol": "20192"}
+    candle["ts"] = str(int(at(9, 19).timestamp() * 1000))
+    feed._enqueue({"feeds": {TOKEN: {"fullFeed": {"marketFF": {"marketOHLC": {"ohlc": [candle]}}}}}})
+    assert feed._queue.qsize() == 1
+
+    await service.flush_expired(at(9, 20, 2))
+    assert [(item.close, item.volume) for item in done] == [(Decimal("434.15"), 20192)]
+
+
+async def test_a_malformed_candle_does_not_cost_the_message():
+    def refuse(*_):
+        raise ValueError("bad candle")
+
+    feed = UpstoxMarketDataService(SimpleNamespace(upstox_access_token="t"), AsyncMock(), AsyncMock(), "t", refuse)
+    feed._queue = asyncio.Queue()
+    candle = {"interval": "I1", "open": 1, "high": 1, "low": 1, "close": 1, "vol": "1", "ts": "1797501540000"}
+    feed._enqueue({"feeds": {TOKEN: {"fullFeed": {"marketFF": {"marketOHLC": {"ohlc": [candle]}}}}}})
+    assert feed._queue.qsize() == 1
+
+
+async def test_an_official_candle_survives_a_queue_minutes_behind():
+    done = []
+
+    async def on_completed(candle):
+        done.append(candle)
+
+    service = CandleAggregationService(60, on_completed)
+    await service.consume(tick("100", at(9, 15, 5), 1000))
+    for minute in range(15, 21):
+        price = Decimal(100 + minute)
+        service.observe_official(TOKEN, at(9, minute), price, price, price, price, minute)
+    await service.consume(tick("100", at(9, 16, 1), 1100))
+    assert (done[0].open, done[0].volume) == (Decimal("115"), 15)
