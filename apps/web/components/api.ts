@@ -802,6 +802,7 @@ export type DataInventory = {
 };
 export type ResultsUpload = { parsed: { rows: number; kind: string | null; nifty200: number; other: number }; event_days_added: string[]; calendar: ResultsCalendar };
 export type PortfolioSettings = { enabled: boolean; monthly_contribution: number; variants: string[] };
+export type V3GSettings = { enabled: boolean; capital: number; name?: string; note?: string; paper_only?: boolean };
 export type PortfolioTrade = { side: "BUY" | "SELL"; symbol: string; token: string; quantity: number; price: number; value: number; charges: number; reason: string };
 export type PortfolioRankRow = { rank: number; symbol: string; mom_pct: number; vol_pct: number };
 export type PortfolioRun = {
@@ -972,6 +973,9 @@ export const api = {
   saveNseCalendar: (value: { confirmed_years: number[]; holidays: { day: string; label: string }[]; reason: string }) =>
     request<unknown>("/portfolio/calendar", { method: "PUT", body: JSON.stringify(value) }),
   portfolioSettings: () => request<PortfolioSettings>("/portfolio/settings"),
+  v3gSettings: () => request<V3GSettings>("/portfolio/v3g/settings"),
+  saveV3GSettings: (value: { enabled: boolean; capital: number; reason: string | null }) =>
+    request<V3GSettings>("/portfolio/v3g/settings", { method: "PUT", body: JSON.stringify(value) }),
   savePortfolioSettings: (value: PortfolioSettings & { reason: string | null }) =>
     request<PortfolioSettings>("/portfolio/settings", { method: "PUT", body: JSON.stringify(value) }),
   swingLive: () => request<SwingLiveView>("/swing/live"),

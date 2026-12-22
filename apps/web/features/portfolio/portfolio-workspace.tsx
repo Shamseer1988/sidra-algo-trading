@@ -10,6 +10,7 @@ import {
   type PortfolioPreview,
   type PortfolioRun,
   type PortfolioSettings,
+  type V3GSettings,
 } from "../../components/api";
 import { PortfolioBacktestPanel } from "./portfolio-backtest";
 import { PortfolioLivePanel } from "./portfolio-live";
@@ -40,6 +41,7 @@ const tone = (value: number | null | undefined) =>
 const EVIDENCE: Record<string, { label: string; className: string }> = {
   VALIDATED: { label: "Validated on unseen data", className: "border-emerald-500/40 text-emerald-300" },
   PROMISING: { label: "Promising, not proven", className: "border-amber-500/40 text-amber-300" },
+  "PAPER TEST": { label: "Forward paper test (failed one study gate)", className: "border-sky-500/40 text-sky-300" },
 };
 
 function Banner({ overview, onRefresh }: { overview: PortfolioOverview | null; onRefresh: () => void }) {
@@ -305,6 +307,67 @@ function SettingsTab({
   );
 }
 
+/** V3G 70/30: its own paper book, its own switch and lump sum. Paper only. */
+function V3GSettingsCard({ isAdmin, onSaved, onMessage }: { isAdmin: boolean; onSaved: () => void; onMessage: (m: string) => void }) {
+  const [draft, setDraft] = useState<V3GSettings | null>(null);
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    api
+      .v3gSettings()
+      .then(setDraft)
+      .catch((e) => onMessage(e instanceof Error ? e.message : "Could not load the V3G settings"));
+  }, [onMessage]);
+  if (!draft) return null;
+  const save = async () => {
+    setSaving(true);
+    try {
+      await api.saveV3GSettings({ enabled: draft.enabled, capital: draft.capital, reason: reason.trim() || null });
+      onMessage("V3G 70/30 paper settings saved");
+      onSaved();
+    } catch (e) {
+      onMessage(e instanceof Error ? e.message : "Could not save");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="panel max-w-2xl space-y-4 rounded-md p-4" data-testid="portfolio-v3g-settings">
+      <p className="text-sm font-semibold">{draft.name ?? "V3G 70/30 (paper)"}</p>
+      <p className="text-xs text-slate-400">
+        70% Risk-Adjusted Momentum 20 (top 20, 4 a sector, kept while in the top 40), 30% GOLDBEES always held. Back to
+        70/30 at a month-end only when gold is more than 7 points off. One lump sum, no monthly contribution. Paper only:
+        no order is ever sent.
+      </p>
+      {draft.note ? <p className="text-xs text-amber-300">{draft.note}</p> : null}
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={draft.enabled} disabled={!isAdmin} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} />
+        Run V3G 70/30 on paper
+      </label>
+      <label className="block text-sm">
+        Paper capital (₹, paid in once at the first month)
+        <input
+          type="number"
+          className="field-input mt-1"
+          min={50000}
+          step={10000}
+          value={draft.capital}
+          disabled={!isAdmin}
+          onChange={(e) => setDraft({ ...draft, capital: Number(e.target.value) })}
+        />
+      </label>
+      <label className="block text-sm">
+        Reason for the change
+        <input className="field-input mt-1" value={reason} disabled={!isAdmin} onChange={(e) => setReason(e.target.value)} />
+      </label>
+      <button className="primary-button" disabled={!isAdmin || saving} onClick={() => void save()}>
+        <Save className="h-4 w-4" />
+        Save V3G
+      </button>
+    </div>
+  );
+}
+
 export function PortfolioWorkspace({ tab, isAdmin = false, onMessage }: { tab: string; isAdmin?: boolean; onMessage: (message: string) => void }) {
   const [overview, setOverview] = useState<PortfolioOverview | null>(null);
   const load = useCallback(async () => {
@@ -336,7 +399,10 @@ export function PortfolioWorkspace({ tab, isAdmin = false, onMessage }: { tab: s
       ) : tab === "history" ? (
         <HistoryPanel books={overview.books} onMessage={onMessage} />
       ) : tab === "settings" ? (
-        <SettingsTab overview={overview} isAdmin={isAdmin} onSaved={() => void load()} onMessage={onMessage} />
+        <>
+          <SettingsTab overview={overview} isAdmin={isAdmin} onSaved={() => void load()} onMessage={onMessage} />
+          <V3GSettingsCard isAdmin={isAdmin} onSaved={() => void load()} onMessage={onMessage} />
+        </>
       ) : overview.books.length ? (
         overview.books.map((book) => <BookCard key={book.id} book={book} />)
       ) : (
