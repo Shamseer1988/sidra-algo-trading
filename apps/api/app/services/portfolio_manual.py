@@ -28,7 +28,7 @@ import csv
 import io
 import re
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -38,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services import portfolio_desk as pd
 from app.services.broker_adapter import BUY, SELL
 from app.services.swing_backtest import CostModel
+from app.services.trading_calendar import MARKET_TIMEZONE
 
 logger = structlog.get_logger("portfolio_manual")
 
@@ -51,6 +52,8 @@ LTCG_TDS = Decimal("0.1495")  # 12.5% + 15% surcharge + 4% cess
 PROVISIONAL_TDS = STCG_TDS  # of the sale amount, blocked until T+2
 AUTO_READ_AT = time(15, 35)
 RETRY_REFUSED_MINUTES = 15
+NO_PLAN_AFTER = time(15, 15)  # a plan made by hand later than this could not be traded today
+REHEARSAL_LEFT = "The rehearsal is not cleared yet, so no plan can be made. Clear it: Portfolio > Live > Rehearsal."
 MAX_CSV_BYTES = 1_000_000
 MAX_CSV_ROWS = 5_000
 PAISA = Decimal("0.01")
@@ -333,15 +336,16 @@ def _tax(book_value: dict) -> dict:
 
 def book_confirmed(book_value: dict, plan: dict, costs: CostModel, today: date, regime: str) -> dict[str, Any]:
     """Book every line's new fills into lots and cash, with the day's estimated TDS. Returns what was booked."""
-    from app.services.portfolio_live import apply_fills
+    from app.services.portfolio_live import apply_fills, new_fill
 
-    short = long = ZERO
+    short = long = sold = ZERO
     lots = [dict(lot) for lot in book_value["lots"]]
     for line in sorted(plan["lines"], key=lambda x: int(x["n"])):
-        new = int(line.get("filled") or 0) - int(line.get("applied") or 0)
-        if new <= 0 or line["side"] != SELL or not line.get("average_price"):
+        fill = new_fill(line)
+        if fill is None or line["side"] != SELL:
             continue
-        value = Decimal(line["average_price"]) * new
+        new, _price, value = fill
+        sold += value
         net = (value - costs.sell(value)) / new
         st, lt = realised_gains(lots, line["token"], new, net, today)
         short, long = short + st, long + lt
@@ -387,8 +391,42 @@ def book_confirmed(book_value: dict, plan: dict, costs: CostModel, today: date, 
                 "regime": RESIDENT,
             }
         )
+    if regime == NRI_TDS and sold > 0:
+        # Zerodha blocks 23.92% of the sale until T+2; the estimate above is already out of cash.
+        blocked = max(sold * PROVISIONAL_TDS - Decimal(booked["tds"]), ZERO).quantize(PAISA)
+        book_value.setdefault("blocked_sales", []).append({"date": today.isoformat(), "amount": str(blocked)})
     booked["cash_change"] = str((Decimal(book_value["cash"]) - cash_before).quantize(PAISA))
     return booked
+
+
+def still_blocked(book_value: dict, calendar, today: date) -> Decimal:  # noqa: ANN001
+    """Provisional TDS of recent sales that Zerodha has not released by ``today`` (released at T+2)."""
+    total = ZERO
+    for sale in book_value.get("blocked_sales") or []:
+        day, sessions = date.fromisoformat(sale["date"]), 0
+        while day < today and sessions < 2:
+            day += timedelta(days=1)
+            if calendar.session_for(day) is not None:
+                sessions += 1
+        if sessions < 2:
+            total += Decimal(sale["amount"])
+    return total
+
+
+def merge_buys(lines: list[dict]) -> list[dict]:
+    """One BUY a share: an entry and its top-up have the same limit, and he places each line by hand."""
+    out: list[dict] = []
+    first: dict[str, dict] = {}
+    for line in lines:
+        seen = first.get(line["token"]) if line["side"] == BUY else None
+        if seen is not None and seen["limit_price"] == line["limit_price"]:
+            seen["quantity"] = int(seen["quantity"]) + int(line["quantity"])
+            continue
+        line = {**line, "n": len(out) + 1}
+        if line["side"] == BUY:
+            first.setdefault(line["token"], line)
+        out.append(line)
+    return out
 
 
 def set_actual_tds(book_value: dict, day: date, amount: Decimal) -> Decimal:
@@ -439,6 +477,7 @@ def apply_reading(plan: dict, edits: list[dict]) -> list[str]:
     reading = {int(row["n"]): row for row in (plan.get("reading") or {}).get("lines", [])}
     problems: list[str] = []
     staged: dict[int, tuple[int, str | None, str]] = {}
+    notes: list[str] = []
     for edit in edits:
         n = int(edit["n"])
         line = lines.get(n)
@@ -460,6 +499,13 @@ def apply_reading(plan: dict, edits: list[dict]) -> list[str]:
                 continue
         else:
             price = None
+        if filled and filled == int(line.get("applied") or 0) and price != line.get("average_price"):
+            # Booked already: the line keeps the price its cash and lot were booked at.
+            notes.append(
+                f"{line['symbol']}: already booked at {line['average_price']}; {price} was not applied. "
+                "Record the difference as a cash correction."
+            )
+            price = line["average_price"]
         read = reading.get(n)
         same = read is not None and int(read["filled"]) == filled and (read.get("average_price") == price or not filled)
         source = (plan.get("reading") or {}).get("source", "MANUAL") if same else "MANUAL"
@@ -473,6 +519,9 @@ def apply_reading(plan: dict, edits: list[dict]) -> list[str]:
     for n, (filled, price, source) in staged.items():
         line = lines[n]
         line["filled"], line["average_price"], line["fill_source"] = filled, price, source
+    for note in notes:
+        if note not in plan["warnings"]:
+            plan["warnings"].append(note)
     return []
 
 
@@ -513,7 +562,21 @@ def _check_plan(plan: dict | None, plan_id: str) -> dict:
     return plan
 
 
-async def replan(session: AsyncSession, settings, calendar, today: date, *, skip_broker_check: bool, user_id) -> dict:  # noqa: ANN001
+def _still_time(clock: time | None) -> None:
+    if (clock or datetime.now(MARKET_TIMEZONE).time()) >= NO_PLAN_AFTER:
+        raise ValueError("It is too late to place orders today. The next plan is made at 9:00 AM on a trading day.")
+
+
+async def replan(
+    session: AsyncSession,
+    settings,  # noqa: ANN001
+    calendar,  # noqa: ANN001
+    today: date,
+    *,
+    skip_broker_check: bool,
+    user_id,  # noqa: ANN001
+    clock: time | None = None,
+) -> dict:
     """Make today's plan now, by hand: after a refusal, or without the Zerodha holdings check."""
     from app.services import portfolio_live as pl
 
@@ -522,6 +585,8 @@ async def replan(session: AsyncSession, settings, calendar, today: date, *, skip
         raise ValueError("The desk must be switched on and in manual mode.")
     if calendar.session_for(today) is None:
         raise ValueError("Today is not a trading day.")
+    _still_time(clock)
+    await pl.lock_desk(session)
     plan = await pl.current_plan(session)
     if plan is not None and plan["status"] in (*pl.ACTIVE, pl.CLOSING, OPEN):
         raise ValueError("A plan is still open. Confirm its fills and close it first.")
@@ -529,8 +594,11 @@ async def replan(session: AsyncSession, settings, calendar, today: date, *, skip
     if book_value is None:
         await pl._put(session, pl.BOOK_KEY, pl.new_book(Decimal(str(cfg.capital)), today))
         book_value = await pl.book(session)
-    if not pl.month_due(book_value, calendar, today, cfg.plan_from_day):
-        raise ValueError("This month's rebalance is already done (or has no attempts left).")
+    if book_value.get("rehearsal"):
+        raise ValueError("The rehearsal's book is still here. Clear it first.")
+    reason = pl.not_due_reason(book_value, calendar, today, cfg.plan_from_day)
+    if reason:
+        raise ValueError(reason)
     plan = await pl.propose(session, settings, calendar, today, skip_broker_check=skip_broker_check)
     plan["made_by_hand"] = {"by": str(user_id) if user_id else None, "skip_broker_check": skip_broker_check}
     await pl.save_plan(session, plan, "manual_replan", user_id)
@@ -552,7 +620,12 @@ async def read_from_kite(session: AsyncSession, settings, plan_id: str, today: d
             f"{plan['created_on']}. Upload that day's tradebook CSV instead."
         )
     reader = await zr.KiteReader.connect(await effective_settings(settings))
-    reading = match_fills(plan["lines"], zr.normalise_trades(await reader.trades()), "KITE")
+    trades = zr.normalise_trades(await reader.trades())
+    # Only now, so Zerodha's answer is not waited for with the desk held; and the
+    # plan is read again, because it may have been confirmed or closed meanwhile.
+    await pl.lock_desk(session)
+    plan = _check_plan(await pl.current_plan(session), plan_id)
+    reading = match_fills(plan["lines"], trades, "KITE")
     plan["reading"] = reading
     await pl.save_plan(session, plan, "fills_read")
     await session.commit()
@@ -563,6 +636,7 @@ async def read_from_csv(session: AsyncSession, plan_id: str, filename: str, text
     """A tradebook exported from Kite or Console, matched to the plan (not booked)."""
     from app.services import portfolio_live as pl
 
+    await pl.lock_desk(session)
     plan = _check_plan(await pl.current_plan(session), plan_id)
     trades, warnings = parse_tradebook(text, date.fromisoformat(plan["created_on"]))
     reading = match_fills(plan["lines"], trades, "CSV")
@@ -578,6 +652,7 @@ async def confirm(session: AsyncSession, plan_id: str, edits: list[dict], user_i
     """Book the figures he confirmed. Lines left out keep what they had."""
     from app.services import portfolio_live as pl
 
+    await pl.lock_desk(session)
     plan = _check_plan(await pl.current_plan(session), plan_id)
     problems = apply_reading(plan, edits)
     if problems:
@@ -590,6 +665,9 @@ async def confirm(session: AsyncSession, plan_id: str, edits: list[dict], user_i
     plan.setdefault("confirmations", []).append(
         {"at": datetime.now(UTC).isoformat(), "by": str(user_id) if user_id else None, **booked}
     )
+    short_by = "The desk's cash is below zero: more was bought than the plan had money for. Check it against Kite."
+    if Decimal(book_value["cash"]) < 0 and short_by not in plan["warnings"]:
+        plan["warnings"].append(short_by)
     await pl._put(session, pl.BOOK_KEY, book_value)
     await pl.save_plan(session, plan, "fills_confirmed", user_id)
     await session.commit()
@@ -600,6 +678,7 @@ async def close_day(session: AsyncSession, plan_id: str, finish_month: bool, use
     """End this plan. What is unfilled is planned again next trading day, unless the month is finished."""
     from app.services import portfolio_live as pl
 
+    await pl.lock_desk(session)
     plan = _check_plan(await pl.current_plan(session), plan_id)
     unbooked = [
         line["symbol"] for line in plan["lines"] if int(line.get("filled") or 0) > int(line.get("applied") or 0)
@@ -621,6 +700,11 @@ async def close_day(session: AsyncSession, plan_id: str, finish_month: bool, use
         month["done"] = "FILLED"
     elif finish_month:
         month["done"] = "FINISHED_BY_HAND"
+    elif int(month.get("attempts", 0)) >= pl.MAX_ATTEMPTS:
+        month["done"] = "GAVE_UP"
+        plan["warnings"].append(
+            f"That was the month's last of {pl.MAX_ATTEMPTS} plan days. What did not fill waits for next month's plan."
+        )
     await pl._put(session, pl.BOOK_KEY, book_value)
     await pl.save_plan(session, plan, "closed", user_id)
     await session.commit()
@@ -631,6 +715,7 @@ async def record_tds(session: AsyncSession, day: date, amount: Decimal, user_id)
     from app.db.models import AuditLog
     from app.services import portfolio_live as pl
 
+    await pl.lock_desk(session)
     book_value = await pl.book(session)
     if book_value is None:
         raise ValueError("The desk has no book yet.")
@@ -651,6 +736,7 @@ async def record_refund(session: AsyncSession, day: date, amount: Decimal, note:
     from app.db.models import AuditLog
     from app.services import portfolio_live as pl
 
+    await pl.lock_desk(session)
     book_value = await pl.book(session)
     if book_value is None:
         raise ValueError("The desk has no book yet.")
@@ -667,6 +753,141 @@ async def record_refund(session: AsyncSession, day: date, amount: Decimal, note:
     return book_value
 
 
+async def rehearse(
+    session: AsyncSession,
+    settings,  # noqa: ANN001
+    calendar,  # noqa: ANN001
+    today: date,
+    user_id,  # noqa: ANN001
+    clock: time | None = None,
+) -> dict:
+    """A one-share plan to try the whole manual day with real trades, on a book of its own.
+
+    The first call makes the real plan as if today were the plan day (candles,
+    ranking, Zerodha holdings) and keeps one share of its cheapest buy. Once
+    that share is booked, the next call, on a later trading day, is a plan to
+    sell it. ``clear_rehearsal`` then removes the book, so the real desk starts
+    empty with its own starting capital and first month. Nothing is sent.
+    """
+    from app.services import portfolio_live as pl
+
+    cfg = await pl.live_settings(session)
+    if cfg.mode != MANUAL:
+        raise ValueError("A rehearsal needs manual mode.")
+    if calendar.session_for(today) is None:
+        raise ValueError("Today is not a trading day.")
+    _still_time(clock)
+    await pl.lock_desk(session)
+    plan = await pl.current_plan(session)
+    if plan is not None and plan["status"] in (*pl.ACTIVE, pl.CLOSING, pl.PROPOSED, OPEN):
+        raise ValueError("A plan is still open. Confirm its fills and close it first.")
+    book_value = await pl.book(session)
+    if book_value is not None and not book_value.get("rehearsal"):
+        raise ValueError("The desk's real book has started, so a rehearsal is no longer possible.")
+    lots = (book_value or {}).get("lots") or []
+    if lots:
+        plan = await _rehearsal_sale(session, settings, cfg, lots, calendar, today)
+    else:
+        await pl._put(session, pl.BOOK_KEY, {**pl.new_book(Decimal(str(cfg.capital)), today), "rehearsal": True})
+        plan = await pl.propose(session, settings, calendar, today, rehearsal=True)
+        buys = [line for line in plan["lines"] if line["side"] == BUY]
+        if plan["status"] == OPEN and buys:
+            line = min(buys, key=lambda x: (Decimal(x["limit_price"]), x["symbol"]))
+            plan["lines"] = [{**line, "n": 1, "quantity": 1, "reason": "rehearsal: one share"}]
+            plan["warnings"] = [w for w in plan["warnings"] if line["symbol"] in w]
+        elif not plan["refused"]:
+            plan["status"], plan["refused"] = pl.REJECTED, "The rule has nothing to buy today, so there is no share."
+    plan["rehearsal"] = True
+    await pl.save_plan(session, plan, "rehearsal", user_id)
+    await session.commit()
+    await announce(settings, plan, "proposed")
+    return plan
+
+
+async def _rehearsal_sale(session: AsyncSession, settings, cfg, lots: list[dict], calendar, today: date) -> dict:  # noqa: ANN001
+    from uuid import uuid4
+
+    from app.services import portfolio_live as pl
+    from app.services.price_ticks import TICK, round_to_tick
+    from app.services.swing_data import load_daily
+    from app.services.trading_symbols import instrument_tick_size
+
+    lot = lots[0]
+    token, held = lot["token"], pl.holdings(lots)[lot["token"]]
+    if date.fromisoformat(lot["buy_date"]) >= today:
+        raise ValueError("Bought today. A Non-PIS account is delivery only: sell it from the next trading day.")
+    broker, note = await pl._manual_broker_holdings(settings, lots, cfg.broker != ZERODHA)
+    if broker.get(token, 0) < held:
+        raise ValueError(f"Zerodha shows {broker.get(token, 0)} {lot['symbol']}, the book {held}. Check Kite first.")
+    bars = await load_daily(session, token, from_date=today - timedelta(days=15), to_date=today - timedelta(days=1))
+    if not bars:
+        raise ValueError(f"No recent daily candle for {lot['symbol']}.")
+    close = bars[-1].close
+    band = Decimal(str(cfg.limit_band_percent)) / 100
+    tick = await instrument_tick_size(session, token) or TICK
+    return {
+        "id": uuid4().hex,
+        "created_on": today.isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
+        "month": pl.month_key(today),
+        "variant": cfg.variant,
+        "mode": MANUAL,
+        "status": OPEN,
+        "lines": [
+            {
+                "n": 1,
+                "side": SELL,
+                "token": token,
+                "symbol": lot["symbol"],
+                "quantity": held,
+                "ref_price": str(close),
+                "limit_price": str(round_to_tick(close * (1 - band), SELL, tick=tick)),
+                "reason": "rehearsal: sell it again",
+                "status": pl.L_PENDING,
+                "submission_id": None,
+                "filled": 0,
+                "average_price": None,
+                "applied": 0,
+                "detail": "",
+            }
+        ],
+        "warnings": [note] if note else [],
+        "refused": None,
+        "sell_limits": {token: held},
+    }
+
+
+async def clear_rehearsal(session: AsyncSession, user_id, reason: str, discard_shares: bool = False) -> None:  # noqa: ANN001
+    """Remove a rehearsal's book and plan (kept in the audit log). Never touches a real book."""
+    from app.db.models import ApplicationSetting, AuditLog
+    from app.services import portfolio_live as pl
+
+    await pl.lock_desk(session)
+    book_value = await pl.book(session)
+    plan = await pl.current_plan(session)
+    if not (book_value or {}).get("rehearsal"):
+        raise ValueError("There is no rehearsal to clear; the desk's real book is never removed here.")
+    if plan is not None and plan["status"] == OPEN:
+        raise ValueError("The rehearsal plan is still open. Confirm its fills and close it first.")
+    if book_value["lots"] and not discard_shares:
+        names = ", ".join(f"{lot['symbol']} x {lot['quantity']}" for lot in book_value["lots"])
+        raise ValueError(
+            f"The rehearsal still holds {names}. Sell and book it, or confirm you will handle it yourself."
+        )
+    session.add(
+        AuditLog(
+            user_id=user_id,
+            event_type="portfolio_live.rehearsal_cleared",
+            metadata_json={"reason": reason[:300], "book": book_value, "plan": plan},
+        )
+    )
+    for key in (pl.BOOK_KEY, pl.PLAN_KEY):
+        row = await session.get(ApplicationSetting, key)
+        if row is not None:
+            await session.delete(row)
+    await session.commit()
+
+
 async def manual_tick(settings, calendar, now: datetime) -> str:  # noqa: ANN001
     """Every two minutes in market hours. Plans, and reads fills at 3:35 PM. Never sends anything."""
     from app.db.session import SessionLocal
@@ -676,6 +897,7 @@ async def manual_tick(settings, calendar, now: datetime) -> str:  # noqa: ANN001
     if calendar.session_for(today) is None:
         return "closed"
     async with SessionLocal() as session:
+        await pl.lock_desk(session)
         cfg = await pl.live_settings(session)
         plan = await pl.current_plan(session)
         if plan is not None and plan["status"] == OPEN:
@@ -706,7 +928,17 @@ async def manual_tick(settings, calendar, now: datetime) -> str:  # noqa: ANN001
         if book_value is None:
             await pl._put(session, pl.BOOK_KEY, pl.new_book(Decimal(str(cfg.capital)), today))
             await session.commit()
+            await pl.lock_desk(session)
             book_value = await pl.book(session)
+        if book_value.get("rehearsal"):
+            due = pl.first_trading_day(calendar, today, cfg.plan_from_day) == today
+            if due and clock >= pl.PLAN_AT and book_value.get("blocked_on") != today.isoformat():
+                book_value["blocked_on"] = today.isoformat()
+                await pl._put(session, pl.BOOK_KEY, book_value)
+                await session.commit()
+                await _send(settings, f"⛔ <b>SIP PLAN NOT MADE</b>\n\n{REHEARSAL_LEFT}")
+                return "rehearsal"
+            return "idle"
         if not (pl.PLAN_AT <= clock < pl.LAST_PLAN_AT) or not pl.month_due(
             book_value, calendar, today, cfg.plan_from_day
         ):
@@ -732,12 +964,9 @@ async def manual_tick(settings, calendar, now: datetime) -> str:  # noqa: ANN001
 
 
 async def remind(settings, calendar, now: datetime | None = None) -> str:  # noqa: ANN001
-    """7:30 PM: if the next trading day makes a plan, say so, and ask for the Zerodha login before 9:00 AM."""
-    from datetime import timedelta
-
+    """7:30 PM: if the next trading day makes a plan, say so, and ask for the Zerodha login that morning."""
     from app.db.session import SessionLocal
     from app.services import portfolio_live as pl
-    from app.services.trading_calendar import MARKET_TIMEZONE
 
     local = (now or datetime.now(UTC)).astimezone(MARKET_TIMEZONE)
     async with SessionLocal() as session:
@@ -746,6 +975,9 @@ async def remind(settings, calendar, now: datetime | None = None) -> str:  # noq
         plan = await pl.current_plan(session)
     if not cfg.enabled or cfg.mode not in (MANUAL, APPROVE_AND_SEND):
         return "disabled"
+    rehearsing = bool((book_value or {}).get("rehearsal"))
+    if rehearsing:
+        book_value = None
     day = local.date() + timedelta(days=1)
     for _ in range(10):
         if calendar.session_for(day) is not None:
@@ -765,8 +997,13 @@ async def remind(settings, calendar, now: datetime | None = None) -> str:  # noq
         if plan and plan["status"] == OPEN
         else ""
     )
+    if rehearsing:
+        open_note += f"\n⚠️ {REHEARSAL_LEFT}"
     if cfg.mode == MANUAL and cfg.broker == ZERODHA:
-        action = "Log in to Zerodha in the app before 9:00 AM (Portfolio > Live), so the plan can check your holdings."
+        action = (
+            "Log in to Zerodha in the app between 6:00 and 9:00 AM that morning (Portfolio > Live). "
+            "A login made tonight ends at 6:00 AM, before the plan reads your holdings."
+        )
     elif cfg.mode == MANUAL:
         action = "The plan is made at 9:00 AM. Place the orders yourself, then upload the tradebook CSV to book them."
     else:
@@ -806,7 +1043,8 @@ async def announce(settings, plan: dict, what: str, detail: str = "") -> None:  
             for line in plan["lines"]
         ]
         text = (
-            f"\U0001f4cb <b>SIP PLAN {plan['month']}</b> ({plan['variant']}) — place these on Kite, sells first\n\n"
+            ("\U0001f9ea <b>REHEARSAL, one share</b>\n" if plan.get("rehearsal") else "")
+            + f"\U0001f4cb <b>SIP PLAN {plan['month']}</b> ({plan['variant']}) — place these on Kite, sells first\n\n"
             + "\n".join(rows[:40])
             + (f"\n… and {len(rows) - 40} more" if len(rows) > 40 else "")
             + "".join(f"\n⚠️ {escape(w)}" for w in plan["warnings"][:5])

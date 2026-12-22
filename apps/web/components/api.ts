@@ -600,12 +600,12 @@ export function planDayText(fromDay: number | undefined): string {
 }
 export type PortfolioLiveLine = { n: number; side: "BUY" | "SELL"; token: string; symbol: string; quantity: number; ref_price: string; limit_price: string; reason: string; status: string; filled: number; average_price: string | null; detail: string; applied?: number; fill_source?: string };
 export type FillReading = { source: "KITE" | "CSV" | "MANUAL"; read_at: string; filename?: string; lines: { n: number; filled: number; average_price: string | null }[]; outside: { symbol: string; side: string; quantity: number; average_price: string | null; note: string }[]; warnings: string[] };
-export type PortfolioLivePlan = { id: string; created_on: string; month: string; variant: string; mode?: string; status: string; lines: PortfolioLiveLine[]; warnings: string[]; refused: string | null; value?: string; peak_value?: string; drawdown?: string; buys_halted?: boolean; cash?: string; signal_date?: string; reading?: FillReading | null; confirmations?: { at: string; tds: string; cash_change: string }[] };
-export type PortfolioLive = { settings: PortfolioLiveSettings; book: { started_on: string; contributed: string; cash: string; peak_value: string; sip_total?: string; lots: { token: string; symbol: string; quantity: number; buy_date: string; price: string }[] } | null; plan: PortfolioLivePlan | null; today: string; disclaimer: string; tax: { tds_estimated: string; tds_actual: string; refunds: string }; zerodha: { token_valid_until: string | null }; order_text: string; variants?: PortfolioVariantInfo[] };
+export type PortfolioLivePlan = { id: string; created_on: string; month: string; variant: string; mode?: string; rehearsal?: boolean; status: string; lines: PortfolioLiveLine[]; warnings: string[]; refused: string | null; value?: string; peak_value?: string; drawdown?: string; buys_halted?: boolean; cash?: string; signal_date?: string; reading?: FillReading | null; confirmations?: { at: string; tds: string; cash_change: string }[] };
+export type PortfolioLive = { settings: PortfolioLiveSettings; book: { started_on: string; contributed: string; cash: string; peak_value: string; sip_total?: string; rehearsal?: boolean; lots: { token: string; symbol: string; quantity: number; buy_date: string; price: string }[] } | null; plan: PortfolioLivePlan | null; today: string; next_plan_day?: string | null; calendar_missing_year?: number | null; disclaimer: string; tax: { tds_estimated: string; tds_actual: string; refunds: string }; zerodha: { token_valid_until: string | null }; order_text: string; variants?: PortfolioVariantInfo[] };
 export type PortfolioHoldingRow = { token: string; symbol: string; sector: string; quantity: number; buy_date: string; buy_price: number; cost: number; last_close: number | null; value: number | null; pnl: number | null; pnl_pct: number | null; weight_pct: number | null; days_held: number; term: "STCG" | "LTCG"; days_to_ltcg: number };
 export type PortfolioCurvePoint = { month: string; contributed: number; value: number; benchmark_value: number; nav_index: number; benchmark_index: number; drawdown_pct: number; benchmark_drawdown_pct: number };
 export type PortfolioSectorSlice = { sector: string; value: number; weight_pct: number; symbols: string[] };
-export type PortfolioLedgerEntry = { kind: "CASH" | "TAX_REFUND"; date: string; amount: string; note: string };
+export type PortfolioLedgerEntry = { kind: "CASH" | "TAX_REFUND"; type?: "TRANSFER" | "CORRECTION"; date: string; amount: string; note: string };
 export type PortfolioAnalytics = {
   today: string;
   variant: string;
@@ -963,8 +963,11 @@ export const api = {
     request<unknown>("/portfolio/live/manual/tds", { method: "POST", body: JSON.stringify({ day, amount }) }),
   manualRefund: (day: string, amount: number, note: string) =>
     request<unknown>("/portfolio/live/manual/refund", { method: "POST", body: JSON.stringify({ day, amount, note }) }),
-  portfolioLiveCash: (day: string, amount: number, note: string) =>
-    request<unknown>("/portfolio/live/cash", { method: "POST", body: JSON.stringify({ day, amount, note }) }),
+  portfolioLiveCash: (day: string, amount: number, note: string, kind: "TRANSFER" | "CORRECTION") =>
+    request<unknown>("/portfolio/live/cash", { method: "POST", body: JSON.stringify({ day, amount, note, kind }) }),
+  manualRehearse: () => request<PortfolioLivePlan>("/portfolio/live/manual/rehearse", { method: "POST" }),
+  manualClearRehearsal: (reason: string, discardShares: boolean) =>
+    request<unknown>("/portfolio/live/manual/rehearse/clear", { method: "POST", body: JSON.stringify({ reason, discard_shares: discardShares }) }),
   nseCalendar: () => request<NseCalendar>("/portfolio/calendar"),
   saveNseCalendar: (value: { confirmed_years: number[]; holidays: { day: string; label: string }[]; reason: string }) =>
     request<unknown>("/portfolio/calendar", { method: "PUT", body: JSON.stringify(value) }),

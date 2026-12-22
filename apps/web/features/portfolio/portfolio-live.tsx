@@ -72,7 +72,8 @@ export function PortfolioLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; o
   const buys = plan?.lines.filter((line) => line.side === "BUY") ?? [];
   const buyValue = buys.reduce((sum, line) => sum + Number(line.limit_price) * line.quantity, 0);
   const planOpen = plan?.status === "OPEN";
-  const canPlan = isAdmin && manual && data.settings.enabled && !(plan && ["OPEN", "APPROVED", "SENDING", "CLOSING"].includes(plan.status));
+  const rehearsing = Boolean(data.book?.rehearsal);
+  const canPlan = isAdmin && manual && !rehearsing && data.settings.enabled && !(plan && ["OPEN", "APPROVED", "SENDING", "CLOSING"].includes(plan.status));
 
   return (
     <div className="space-y-5" data-testid="portfolio-live">
@@ -86,6 +87,23 @@ export function PortfolioLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; o
         </p>
       </div>
 
+      <p className="panel rounded-md p-4 text-sm" data-testid="next-plan-day">
+        <b>Next plan:</b>{" "}
+        {data.next_plan_day ? (
+          <span>
+            {planDate(data.next_plan_day)}, 9:00 AM{data.settings.enabled ? "" : ", if the desk is switched on today"}
+            {planOpen ? " (only if today's plan is closed with something unfilled, otherwise next month)" : ""}
+          </span>
+        ) : (
+          <span className="text-amber-300">none can be made yet.</span>
+        )}
+        {data.calendar_missing_year ? (
+          <span className="mt-1 block text-amber-300">
+            The NSE calendar for {data.calendar_missing_year} is not confirmed. No plan is made in {data.calendar_missing_year} until it is entered below.
+          </span>
+        ) : null}
+      </p>
+
       {data.settings.enabled ? <ExecutionStepper plan={plan} manual={manual} /> : null}
 
       {manual ? (
@@ -95,7 +113,7 @@ export function PortfolioLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; o
             {data.zerodha.token_valid_until ? (
               <span className="text-emerald-300">logged in until {istTime(data.zerodha.token_valid_until)}</span>
             ) : (
-              <span className="text-amber-300">not logged in today. Log in before 9:00 AM on a plan day.</span>
+              <span className="text-amber-300">not logged in. On a plan day log in between 6:00 and 9:00 AM; a login ends at 6:00 AM.</span>
             )}
           </p>
           {isAdmin ? (
@@ -120,7 +138,7 @@ export function PortfolioLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; o
         <div className="panel space-y-3 rounded-md p-4">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-base font-semibold">
-              Plan for {plan.month} ({plan.variant})
+              {plan.rehearsal ? "Rehearsal, " : ""}Plan for {plan.month} ({plan.variant})
             </h3>
             <span className="rounded border border-slate-600 px-2 py-0.5 text-xs">{plan.status}</span>
             <span className="text-xs text-slate-500">made {plan.created_on}{plan.signal_date ? `, ranked on the close of ${plan.signal_date}` : ""}</span>
@@ -229,11 +247,61 @@ export function PortfolioLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; o
 
       {manual && plan && planOpen && isAdmin ? <FillsPanel plan={plan} today={data.today} busy={busy} act={act} /> : null}
 
+      {manual && isAdmin && (!data.book || rehearsing) ? <RehearsalPanel data={data} busy={busy} act={act} /> : null}
+
       {data.book ? <BookPanel data={data} isAdmin={isAdmin} busy={busy} act={act} /> : null}
 
       <LiveSettings value={data.settings} variants={data.variants ?? []} isAdmin={isAdmin} onSaved={() => void load()} onMessage={onMessage} />
 
       <NseCalendarPanel isAdmin={isAdmin} onMessage={onMessage} />
+    </div>
+  );
+}
+
+const planDate = (iso: string) =>
+  new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-IN", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "numeric" });
+
+/** One real share through the whole manual day, on a book that is cleared before the real desk starts. */
+function RehearsalPanel({ data, busy, act }: { data: PortfolioLive; busy: boolean; act: Act }) {
+  const [reason, setReason] = useState("");
+  const [discard, setDiscard] = useState(false);
+  const started = Boolean(data.book?.rehearsal);
+  const holds = data.book?.lots ?? [];
+  const open = data.plan?.status === "OPEN";
+  return (
+    <div className="panel space-y-3 rounded-md p-4 text-sm" data-testid="rehearsal">
+      <h3 className="text-base font-semibold">Rehearsal: one share</h3>
+      <p className="text-slate-300">
+        Try the whole day with one real share before the first month. Log in to Zerodha, make the rehearsal plan, buy the share on Kite, read the
+        fills, confirm and close. On a later trading day make it again: that plan sells the share. Then clear the rehearsal. The app sends no order.
+      </p>
+      <button className="secondary-button" disabled={busy || open} onClick={() => void act(() => api.manualRehearse(), "Rehearsal plan made.")}>
+        {holds.length ? "Make the plan to sell the share" : "Make a one-share plan"}
+      </button>
+      {started && !open ? (
+        <div className="flex flex-col gap-2 border-t border-slate-800 pt-3 sm:flex-row sm:items-center">
+          <input
+            className="field-input flex-1"
+            placeholder="Reason (at least 10 characters)"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            aria-label="Reason to clear the rehearsal"
+          />
+          {holds.length ? (
+            <label className="flex items-center gap-2 text-xs">
+              <input type="checkbox" checked={discard} onChange={(event) => setDiscard(event.target.checked)} />
+              I will handle {holds.map((lot) => `${lot.symbol} × ${lot.quantity}`).join(", ")} on Kite myself
+            </label>
+          ) : null}
+          <button
+            className="secondary-button"
+            disabled={busy || reason.trim().length < 10 || (holds.length > 0 && !discard)}
+            onClick={() => void act(() => api.manualClearRehearsal(reason.trim(), discard), "Rehearsal cleared.")}
+          >
+            Clear the rehearsal
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -520,7 +588,7 @@ function BookPanel({ data, isAdmin, busy, act }: { data: PortfolioLive; isAdmin:
   const paidIn = Number(book.contributed) + Number(book.sip_total ?? 0);
   return (
     <div className="panel space-y-3 rounded-md p-4" data-testid="portfolio-book">
-      <h3 className="text-base font-semibold">Desk book</h3>
+      <h3 className="text-base font-semibold">{book.rehearsal ? "Rehearsal book" : "Desk book"}</h3>
       <p className="text-xs text-slate-400">
         Paid in {money(paidIn)} (start {money(book.contributed)} + SIPs {money(book.sip_total ?? 0)}), cash {money(book.cash)}. Only these shares are ever
         sold by the desk.
@@ -574,17 +642,22 @@ function CashAdjust({ today, busy, act }: { today: string; busy: boolean; act: A
   const [day, setDay] = useState(today);
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
+  const [kind, setKind] = useState<"TRANSFER" | "CORRECTION">("TRANSFER");
   return (
     <details className="border-t border-slate-800 pt-3 text-xs text-slate-300">
-      <summary className="cursor-pointer">Cash adjustment (deposit +, withdrawal −, or match broker cash)</summary>
+      <summary className="cursor-pointer">Cash adjustment (money moved in or out, or a correction to match broker cash)</summary>
       <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
+        <select className="field-input sm:w-64" value={kind} onChange={(event) => setKind(event.target.value as typeof kind)} aria-label="Cash kind">
+          <option value="TRANSFER">Deposit (+) / withdrawal (−)</option>
+          <option value="CORRECTION">Correction: charges, dividend (+/−)</option>
+        </select>
         <input className="field-input sm:w-40" type="date" value={day} onChange={(event) => setDay(event.target.value)} aria-label="Cash date" />
         <input className="field-input sm:w-32" inputMode="decimal" placeholder="₹ (+/−)" value={amount} onChange={(event) => setAmount(event.target.value)} aria-label="Cash amount" />
         <input className="field-input flex-1" placeholder="Note (at least 10 characters)" value={note} onChange={(event) => setNote(event.target.value)} aria-label="Cash note" />
         <button
           className="secondary-button"
           disabled={busy || !Number(amount) || note.trim().length < 10}
-          onClick={() => void act(() => api.portfolioLiveCash(day, Number(amount), note.trim()), "Cash adjustment recorded.")}
+          onClick={() => void act(() => api.portfolioLiveCash(day, Number(amount), note.trim(), kind), "Cash adjustment recorded.")}
         >
           Record cash
         </button>

@@ -7,8 +7,9 @@ gate, and the desk's output is the mechanical result of the chosen rule, not
 investment advice.
 """
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, ValidationError
@@ -119,21 +120,34 @@ class PlanDecision(BaseModel):
 
 
 @router.get("/live")
-async def portfolio_live(session: DbSession, _: CurrentUser) -> dict:
+async def portfolio_live(session: DbSession, settings: AppSettings, _: CurrentUser) -> dict:
     """The live desk: its settings, its book, and today's plan with every line's state."""
     from app.services import portfolio_live as pl
     from app.services import portfolio_manual as pm
     from app.services import zerodha_read
+    from app.services.trading_calendar import load_trading_calendar
 
     cfg = await pl.live_settings(session)
     plan = await pl.current_plan(session)
     book = await pl.book(session)
     manual = cfg.mode == pm.MANUAL
+    today = _today()
+    calendar = await load_trading_calendar(session, settings)
+    # A rehearsal's book is cleared before the real desk starts, so it is not counted.
+    real_book = None if (book or {}).get("rehearsal") else book
+    planned_today = plan is not None and plan["created_on"] == today.isoformat() and not plan.get("refused")
+    next_day = pl.next_plan_day(
+        real_book, calendar, today + timedelta(days=1) if planned_today else today, cfg.plan_from_day
+    )
     return {
         "settings": cfg.model_dump(),
         "book": book,
         "plan": plan,
-        "today": _today().isoformat(),
+        "today": today.isoformat(),
+        "next_plan_day": next_day.isoformat() if next_day else None,
+        "calendar_missing_year": next(
+            (y for y in (today.year, (today + timedelta(days=45)).year) if not calendar.year_is_usable(y)), None
+        ),
         "tax": pm.tax_summary(book),
         "zerodha": {"token_valid_until": await zerodha_read.valid_until()},
         "order_text": pm.copy_text(plan) if plan and plan.get("lines") else "",
@@ -185,6 +199,8 @@ async def save_portfolio_live_settings(
                 status.HTTP_409_CONFLICT,
                 f"The mode or broker cannot change while a plan is {plan['status']}. Close or finish it first.",
             )
+        if ((await pl.book(session)) or {}).get("rehearsal"):
+            raise HTTPException(status.HTTP_409_CONFLICT, "Clear the rehearsal before changing the mode or broker.")
     row = await session.get(ApplicationSetting, pl.SETTINGS_KEY)
     if row is None:
         session.add(ApplicationSetting(key=pl.SETTINGS_KEY, value=after, updated_by_user_id=user.id))
@@ -294,6 +310,40 @@ async def manual_replan(
         raise _conflict(exc) from exc
 
 
+class RehearsalClear(BaseModel):
+    reason: str = Field(min_length=10, max_length=300)
+    discard_shares: bool = False
+
+
+@router.post("/live/manual/rehearse")
+async def manual_rehearse(
+    session: DbSession, settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> dict:
+    """A one-share plan (buy, then on a later day sell) on a book of its own. Nothing is sent."""
+    from app.services import portfolio_manual as pm
+    from app.services.trading_calendar import load_trading_calendar
+    from app.services.zerodha_read import ZerodhaError
+
+    try:
+        return await pm.rehearse(session, settings, await load_trading_calendar(session, settings), _today(), user.id)
+    except (ValueError, ZerodhaError) as exc:
+        raise _conflict(exc) from exc
+
+
+@router.post("/live/manual/rehearse/clear")
+async def manual_rehearsal_clear(
+    request: RehearsalClear, session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> dict:
+    """Remove the rehearsal's book and plan so the real desk starts empty. Never removes a real book."""
+    from app.services import portfolio_manual as pm
+
+    try:
+        await pm.clear_rehearsal(session, user.id, request.reason, request.discard_shares)
+    except ValueError as exc:
+        raise _conflict(exc) from exc
+    return {"cleared": True}
+
+
 @router.post("/live/manual/read")
 async def manual_read(
     request: PlanDecision,
@@ -369,17 +419,18 @@ class CashAdjustmentRequest(BaseModel):
     day: date
     amount: Decimal = Field(ge=-100_000_000, le=100_000_000)
     note: str = Field(min_length=10, max_length=200)
+    kind: Literal["TRANSFER", "CORRECTION"] = "TRANSFER"
 
 
 @router.post("/live/cash")
 async def live_cash_adjustment(
     request: CashAdjustmentRequest, session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))
 ) -> dict:
-    """A deposit (+), withdrawal (-) or broker-cash reconciliation on the live desk's book. Audited."""
+    """A deposit (+) or withdrawal (-), or a correction to match the broker's cash. Audited."""
     from app.services import portfolio_live as pl
 
     try:
-        return await pl.adjust_cash(session, request.day, request.amount, request.note, user.id)
+        return await pl.adjust_cash(session, request.day, request.amount, request.note, user.id, request.kind)
     except ValueError as exc:
         raise _conflict(exc) from exc
 
@@ -434,6 +485,16 @@ async def save_calendar(
     holidays_by_year: dict[int, int] = {}
     for item in request.holidays:
         holidays_by_year[item.day.year] = holidays_by_year.get(item.day.year, 0) + 1
+    thin = [
+        y
+        for y in request.confirmed_years
+        if y > 2026 and 0 < len({h.day for h in request.holidays if h.day.year == y and h.day.weekday() < 5}) < 8
+    ]
+    if thin:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"{thin[0]} has fewer than 8 weekday holidays here; NSE closes on about 15. Enter the whole circular.",
+        )
     bare = [y for y in request.confirmed_years if not holidays_by_year.get(y) and y > 2026]
     if bare:
         raise HTTPException(
@@ -484,7 +545,6 @@ async def manual_refund(
 @router.get("/live/analytics")
 async def live_analytics(session: DbSession, _: CurrentUser) -> dict:
     """Holdings with STCG/LTCG tags, sector allocation, and the rule's growth curve. Writes nothing."""
-    from datetime import timedelta
 
     from sqlalchemy import select
 
