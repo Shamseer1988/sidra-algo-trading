@@ -255,7 +255,7 @@ export function LedgerTable({ entries }: { entries: PortfolioAnalytics["ledger"]
       <tbody>
         {entries.map((entry, i) => {
           const amount = Number(entry.amount);
-          const kind = entry.kind === "TAX_REFUND" ? "Tax refund" : amount >= 0 ? "Top-up" : "Withdrawal";
+          const kind = entry.kind === "TAX_REFUND" ? "Tax refund" : entry.type === "CORRECTION" ? "Correction" : amount >= 0 ? "Top-up" : "Withdrawal";
           return (
             <tr key={`${entry.date}-${i}`} className="border-t border-white/5">
               <td className="py-1">{entry.date}</td>
@@ -277,6 +277,8 @@ export const STEPS = ["Plan", "Approve / copy orders", "Place / send", "Read fil
 /** Which step this month's plan is on: 0-4, 5 when booked, null when the month was skipped. */
 export function planStep(plan: PortfolioLivePlan | null, manual: boolean): number | null {
   if (!plan) return 0;
+  // A refused manual plan (not logged in, candles late) is tried again the same day; the month is not skipped.
+  if (manual && plan.status === "REJECTED" && plan.refused) return 0;
   if (plan.status === "REJECTED" || plan.status === "EXPIRED") return null;
   if (plan.status === "CLOSED") return 5;
   if (manual) {

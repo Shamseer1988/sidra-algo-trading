@@ -4471,6 +4471,39 @@ test.describe("Stage 3C flagship dashboard & Monthly portfolio pro", () => {
     await expect(overview.getByTestId("execution-stepper")).toBeVisible();
   });
 
+  test("the live desk names its next plan day, and a one-share rehearsal is made and cleared", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockStage3cPortfolio(page);
+    const calls: string[] = [];
+    let live: Record<string, unknown> = { ...STAGE3C_LIVE, book: null, plan: null, next_plan_day: "2027-01-11", calendar_missing_year: 2027 };
+    await page.route("**/api/v1/portfolio/live", async (route: Route) => { await route.fulfill({ json: live }); });
+    await page.route("**/api/v1/portfolio/live/manual/rehearse", async (route: Route) => {
+      calls.push("rehearse");
+      const plan = { ...STAGE3C_LIVE.plan, rehearsal: true, status: "CLOSED" };
+      live = { ...live, plan, book: { ...STAGE3C_LIVE.book, rehearsal: true, lots: [{ token: "T1", symbol: "HDFCBANK", quantity: 1, buy_date: "2026-12-08", price: "1000" }] } };
+      await route.fulfill({ json: plan });
+    });
+    await page.route("**/api/v1/portfolio/live/manual/rehearse/clear", async (route: Route) => {
+      calls.push(JSON.stringify(route.request().postDataJSON()));
+      live = { ...live, plan: null, book: null };
+      await route.fulfill({ json: { cleared: true } });
+    });
+    await page.goto("/");
+    await go(page, "Monthly portfolio", "Live (real money)");
+    await expect(page.getByTestId("next-plan-day")).toContainText(/11 Jan,? 2027/);
+    await expect(page.getByTestId("next-plan-day")).toContainText("calendar for 2027 is not confirmed");
+    const rehearsal = page.getByTestId("rehearsal");
+    await rehearsal.getByRole("button", { name: "Make a one-share plan" }).click();
+    await expect(page.getByTestId("portfolio-book")).toContainText("Rehearsal book");
+    await rehearsal.getByLabel("Reason to clear the rehearsal").fill("rehearsal finished");
+    const clear = rehearsal.getByRole("button", { name: "Clear the rehearsal" });
+    await expect(clear).toBeDisabled();
+    await rehearsal.getByRole("checkbox").check();
+    await clear.click();
+    await expect(rehearsal.getByRole("button", { name: "Make a one-share plan" })).toBeVisible();
+    expect(calls).toEqual(["rehearse", JSON.stringify({ reason: "rehearsal finished", discard_shares: true })]);
+  });
+
   test("the sleeve planner applies the 60/40 preset and saves it with a reason, planner only", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     const puts = await mockStage3cPortfolio(page);

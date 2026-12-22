@@ -43,7 +43,7 @@ from uuid import uuid4
 
 import structlog
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -58,6 +58,7 @@ logger = structlog.get_logger("portfolio_live")
 SETTINGS_KEY = "portfolio_live"
 BOOK_KEY = "portfolio_live_book"
 PLAN_KEY = "portfolio_live_plan"
+DESK_LOCK = 0x51D7A001  # pg advisory lock: one change to the book or plan at a time
 
 PLAN_AT = time(9, 0)
 LAST_PLAN_AT = time(14, 0)
@@ -167,9 +168,24 @@ async def _put(session: AsyncSession, key: str, value: dict) -> None:
     row = await session.get(ApplicationSetting, key)
     if row is None:
         session.add(ApplicationSetting(key=key, value=copy.deepcopy(value)))
+        # A second write in the same transaction must find this row, not add another.
+        await session.flush()
     else:
         row.value = copy.deepcopy(value)
         flag_modified(row, "value")
+
+
+async def lock_desk(session: AsyncSession) -> None:
+    """Hold the desk until this transaction ends, and re-read its rows.
+
+    The plan and the book are whole JSON values. Without this, a fill reading
+    that started before a Confirm and saved after it would put the old plan back
+    (nothing booked yet), and the next Confirm would book the same shares twice.
+    """
+    await session.flush()
+    await session.execute(select(func.pg_advisory_xact_lock(DESK_LOCK)))
+    for key in (SETTINGS_KEY, BOOK_KEY, PLAN_KEY):
+        await session.get(ApplicationSetting, key, populate_existing=True)
 
 
 async def live_settings(session: AsyncSession) -> PortfolioLiveSettings:
@@ -283,8 +299,10 @@ class PlanInputs:
     band: Decimal  # fraction, 0.005 = 0.5%
     broker_holdings: dict[str, int]
     # Fraction of the day's sale value not usable for buys the same day
-    # (Zerodha's NRI provisional TDS, released at T+2). 0 for a resident.
+    # (Zerodha frees 75% of an NRI sale on the day, the rest by T+2). 0 for a resident.
     sale_reserve: Decimal = Decimal("0")
+    # Sale money from an earlier day the broker still holds (T+2 not reached).
+    held_back: Decimal = Decimal("0")
     # Optional per-token NSE tick sizes so limit prices land on the exchange grid.
     ticks: dict[str, Decimal] | None = None
 
@@ -316,13 +334,20 @@ def build_plan(inputs: PlanInputs, costs) -> dict:  # noqa: ANN001 - swing_backt
 
     spec = pd.VARIANTS[inputs.variant]
     buy_candidates, _keep = pd.select_targets(inputs.variant, inputs.ranking)
+    usable = inputs.cash
+    if inputs.held_back > 0:
+        usable = max(inputs.cash - inputs.held_back, Decimal("0"))
+        warnings.append(
+            f"₹{inputs.held_back:,.0f} from a sale in the last two trading days is still blocked at Zerodha "
+            "(provisional TDS, usable from T+2), so this plan does not spend it."
+        )
     rebalance = pd.plan_rebalance(
         inputs.ranking,
         held,
         inputs.refs,
         inputs.signal_closes,
         inputs.symbols,
-        inputs.cash,
+        usable,
         costs,
         inputs.band,
         n_hold=spec.n_hold,
@@ -339,7 +364,7 @@ def build_plan(inputs: PlanInputs, costs) -> dict:  # noqa: ANN001 - swing_backt
             inputs.refs,
             inputs.signal_closes,
             inputs.symbols,
-            inputs.cash - reserve,
+            usable - reserve,
             costs,
             inputs.band,
             n_hold=spec.n_hold,
@@ -419,18 +444,37 @@ def first_trading_day(calendar, today: date, from_day: int = 1) -> date | None: 
     return None
 
 
-def month_due(book_value: dict, calendar, today: date, from_day: int = 1) -> bool:  # noqa: ANN001
-    """Is this month's rebalance still to be done today."""
+def not_due_reason(book_value: dict, calendar, today: date, from_day: int = 1) -> str | None:  # noqa: ANN001
+    """Why no plan is made today, or None when this month's rebalance is still to be done."""
     first = first_trading_day(calendar, today, from_day)
     if first is None:
-        return False
+        return f"This month's plan day has not come yet: the first trading day on or after day {from_day}."
     started = date.fromisoformat(book_value["started_on"])
     # A desk switched on mid-month starts with the next month, unless it was
     # switched on before (or on) that month's first trading day.
     if month_key(started) == month_key(today) and started > first:
-        return False
+        return f"The desk was started on {started}, after this month's plan day ({first}); it begins next month."
     state = book_value.get("months", {}).get(month_key(today), {})
-    return not state.get("done") and int(state.get("attempts", 0)) < MAX_ATTEMPTS
+    if state.get("done"):
+        return f"This month's rebalance is already done ({state['done']})."
+    if int(state.get("attempts", 0)) >= MAX_ATTEMPTS:
+        return f"This month's {MAX_ATTEMPTS} plan days are used up."
+    return None
+
+
+def month_due(book_value: dict, calendar, today: date, from_day: int = 1) -> bool:  # noqa: ANN001
+    """Is this month's rebalance still to be done today."""
+    return not_due_reason(book_value, calendar, today, from_day) is None
+
+
+def next_plan_day(book_value: dict | None, calendar, start: date, from_day: int = 1) -> date | None:  # noqa: ANN001
+    """The first day from ``start`` a plan is due. Without a book, as if the desk were switched on at ``start``."""
+    value = book_value or new_book(Decimal("0"), start)
+    for offset in range(75):
+        day = start + timedelta(days=offset)
+        if calendar.session_for(day) is not None and month_due(value, calendar, day, from_day):
+            return day
+    return None
 
 
 # ---------------------------------------------------------------- gate
@@ -492,13 +536,16 @@ def _previous_trading_day(calendar, before_day: date) -> date | None:  # noqa: A
 
 
 def _scale_peak_for_inflow(book_value: dict, inflow: Decimal) -> None:
-    """Scale peak_value proportionally to cash inflow so SIP deposits do not dilute drawdown %."""
+    """Scale peak_value with money paid in (or, negative, taken out), so neither changes the drawdown %."""
     peak = Decimal(book_value["peak_value"])
     prev_val = Decimal(str(book_value.get("last_value") or "0"))
     if prev_val > 0 and peak > prev_val:
         book_value["peak_value"] = str((peak * (prev_val + inflow) / prev_val).quantize(PAISA))
     else:
-        book_value["peak_value"] = str((peak + inflow).quantize(PAISA))
+        book_value["peak_value"] = str(max(peak + inflow, Decimal("0")).quantize(PAISA))
+    if prev_val > 0:
+        # So a second deposit before the next valuation scales from the new value.
+        book_value["last_value"] = str((prev_val + inflow).quantize(PAISA))
 
 
 async def adjust_cash(
@@ -507,10 +554,19 @@ async def adjust_cash(
     amount: Decimal,
     note: str,
     user_id,  # noqa: ANN001
+    kind: str = "TRANSFER",
 ) -> dict:
-    """Record an explicit cash deposit (+), withdrawal (-), or broker-cash reconciliation."""
+    """Record money moved in (+) or out (-), or a CORRECTION: a dividend, a charge, a match to broker cash.
+
+    A transfer changes what was paid in or withdrawn. A correction is the desk's
+    own gain or cost, so it changes the cash alone; counted as a transfer, a
+    charge would have been added back to the profit as money withdrawn.
+    """
+    if kind not in ("TRANSFER", "CORRECTION"):
+        raise ValueError("The kind must be TRANSFER or CORRECTION.")
     if amount == 0:
         raise ValueError("Amount cannot be zero.")
+    await lock_desk(session)
     book_value = await book(session)
     if book_value is None:
         raise ValueError("The desk has no book yet.")
@@ -518,28 +574,48 @@ async def adjust_cash(
     if new_cash < 0:
         raise ValueError(f"Withdrawal exceeds desk cash (₹{book_value['cash']}).")
     book_value["cash"] = str(new_cash)
-    if amount > 0:
+    if kind == "CORRECTION":
+        pass
+    elif amount > 0:
         book_value["contributed"] = str((Decimal(book_value["contributed"]) + amount).quantize(PAISA))
         _scale_peak_for_inflow(book_value, amount)
     else:
         book_value["withdrawn"] = str((Decimal(book_value.get("withdrawn", "0")) + abs(amount)).quantize(PAISA))
+        _scale_peak_for_inflow(book_value, amount)
     book_value.setdefault("cash_adjustments", []).append(
-        {"date": day.isoformat(), "amount": str(amount.quantize(PAISA)), "note": note[:200]}
+        {"date": day.isoformat(), "amount": str(amount.quantize(PAISA)), "note": note[:200], "type": kind}
     )
     await _put(session, BOOK_KEY, book_value)
     session.add(
         AuditLog(
             user_id=user_id,
             event_type="portfolio_live.cash_adjusted",
-            metadata_json={"date": day.isoformat(), "amount": str(amount), "note": note[:200], "cash": str(new_cash)},
+            metadata_json={
+                "date": day.isoformat(),
+                "amount": str(amount),
+                "note": note[:200],
+                "type": kind,
+                "cash": str(new_cash),
+            },
         )
     )
     await session.commit()
     return book_value
 
 
-async def propose(session: AsyncSession, settings, calendar, today: date, *, skip_broker_check: bool = False) -> dict:  # noqa: ANN001
-    """Write today's plan (PROPOSED, OPEN in manual mode, or REJECTED with the reason). The caller commits."""
+async def propose(
+    session: AsyncSession,
+    settings,  # noqa: ANN001
+    calendar,  # noqa: ANN001
+    today: date,
+    *,
+    skip_broker_check: bool = False,
+    rehearsal: bool = False,
+) -> dict:
+    """Write today's plan (PROPOSED, OPEN in manual mode, or REJECTED with the reason). The caller commits.
+
+    ``rehearsal``: ranked as if today were the plan day (``portfolio_manual.rehearse``).
+    """
     from app.services import portfolio_manual as pm
     from app.services import portfolio_runner as pr
     from app.services.corporate_actions_sync import sync_corporate_actions_from_db_candles
@@ -589,6 +665,8 @@ async def propose(session: AsyncSession, settings, calendar, today: date, *, ski
         "refused": None,
     }
     try:
+        if book_value.get("rehearsal") and not rehearsal:
+            raise RuntimeError("The rehearsal's book is still here. Clear it on the Portfolio screen first.")
         # Auto-detect & apply any confirmed split/bonus corporate actions to live lots
         # before loading broker holdings so lot quantities and cost basis match Demat.
         members = nifty200()
@@ -614,9 +692,10 @@ async def propose(session: AsyncSession, settings, calendar, today: date, *, ski
         if split_notes:
             plan["warnings"].extend(split_notes)
 
-        first_day = first_trading_day(calendar, today, cfg.plan_from_day)
+        from_day = today.day if rehearsal else cfg.plan_from_day
+        first_day = first_trading_day(calendar, today, from_day)
         if first_day is None:
-            raise RuntimeError(f"Calendar has no trading session in {month} from day {cfg.plan_from_day} to today.")
+            raise RuntimeError(f"Calendar has no trading session in {month} from day {from_day} to today.")
         signal_cutoff = first_day - timedelta(days=1)
         expected_signal = _previous_trading_day(calendar, first_day)
         market = await pr.load_market(
@@ -635,6 +714,14 @@ async def propose(session: AsyncSession, settings, calendar, today: date, *, ski
                 f"Daily candles are stale: latest index bar is {signal}, expected {expected_signal}. "
                 "Refresh daily candles before making the monthly plan."
             )
+        # On the month's later plan days the ranking stays, but the limit prices
+        # come from yesterday: without yesterday's candles they would be older.
+        yesterday = _previous_trading_day(calendar, today)
+        if yesterday is not None and max(market.index_days) < yesterday:
+            raise RuntimeError(
+                f"Daily candles are stale: latest index bar is {max(market.index_days)}, expected {yesterday}. "
+                "Refresh daily candles before making the monthly plan."
+            )
         scores = market.scores(signal)
         if market.members_on(signal) < pr.MIN_MEMBERS_ON_FILL_DAY or len(scores) < pr.MIN_SCORED:
             raise RuntimeError(
@@ -645,7 +732,8 @@ async def propose(session: AsyncSession, settings, calendar, today: date, *, ski
         buy_candidates, keep_tokens = pd.select_targets(cfg.variant, ranking)
         lots = book_value["lots"]
         tokens = set(holdings(lots)) | keep_tokens | {s.token for s in buy_candidates}
-        refs = {t: c[0] for t in tokens if (c := market.close_on_or_before(t, today - timedelta(days=1)))}
+        last_closes = {t: c for t in tokens if (c := market.close_on_or_before(t, today - timedelta(days=1)))}
+        refs = {t: c[0] for t, c in last_closes.items()}
         closes = {t: c[0] for t in tokens if (c := market.close_on_or_before(t, signal))}
         ticks: dict[str, Decimal] = {}
         for t in tokens:
@@ -672,12 +760,23 @@ async def propose(session: AsyncSession, settings, calendar, today: date, *, ski
                 peak_value=Decimal(book_value["peak_value"]),
                 band=Decimal(str(cfg.limit_band_percent)) / Decimal("100"),
                 broker_holdings=broker,
-                sale_reserve=pm.PROVISIONAL_TDS if cfg.tax_regime == pm.NRI_TDS else Decimal("0"),
+                held_back=pm.still_blocked(book_value, calendar, today)
+                if cfg.tax_regime == pm.NRI_TDS
+                else Decimal("0"),
+                sale_reserve=pm.SALE_DAY_HELD if cfg.tax_regime == pm.NRI_TDS else Decimal("0"),
                 ticks=ticks or None,
             ),
             await pm.desk_costs(session, cfg),
         )
+        if manual:
+            result["lines"] = pm.merge_buys(result["lines"])
         result["warnings"] = plan["warnings"] + result.get("warnings", [])
+        for name in dict.fromkeys(
+            f"{line['symbol']} ({last_closes[line['token']][1]})"
+            for line in result["lines"]
+            if yesterday is not None and last_closes[line["token"]][1] < yesterday
+        ):
+            result["warnings"].append(f"{name}: no candle for the last session; check its price before ordering.")
         plan.update(result)
         plan["signal_date"] = signal.isoformat()
         plan["sell_limits"] = holdings(lots)
@@ -907,16 +1006,35 @@ async def execute(session: AsyncSession, settings, adapter, redis, plan: dict) -
             subs = await _submissions(session, plan)
 
 
+def new_fill(line: dict) -> tuple[int, Decimal, Decimal] | None:
+    """(shares, price, value) filled since the last booking, or None.
+
+    ``average_price`` is the average of everything filled so far, so what is
+    new is the total's value less the value already booked. Booking the new
+    shares at the overall average would miss the difference on the first ones.
+    """
+    applied = int(line.get("applied") or 0)
+    filled = int(line.get("filled") or 0)
+    new = filled - applied
+    if new <= 0 or not line.get("average_price"):
+        return None
+    average = Decimal(line["average_price"])
+    if applied and line.get("applied_value"):
+        value = average * filled - Decimal(line["applied_value"])
+        if value > 0:
+            return new, (value / new).quantize(Decimal("0.0001")), value
+    return new, average, average * new
+
+
 def apply_fills(book_value: dict, plan: dict, costs, today: date) -> None:  # noqa: ANN001
     """Book every fill not yet booked into the desk's lots and cash. Idempotent per line."""
     lots = book_value["lots"]
     cash = Decimal(book_value["cash"])
     for line in plan["lines"]:
-        new = int(line.get("filled") or 0) - int(line.get("applied") or 0)
-        if new <= 0 or not line.get("average_price"):
+        fill = new_fill(line)
+        if fill is None:
             continue
-        price = Decimal(line["average_price"])
-        value = price * new
+        new, price, value = fill
         if line["side"] == BUY:
             cash -= value + costs.buy(value)
             lots.append(
@@ -939,12 +1057,11 @@ def apply_fills(book_value: dict, plan: dict, costs, today: date) -> None:  # no
                     break
             book_value["lots"] = lots = [lot for lot in lots if int(lot["quantity"]) > 0]
         line["applied"] = int(line["applied"] or 0) + new
+        line["applied_value"] = str(Decimal(line["average_price"]) * int(line["applied"]))
     book_value["cash"] = str(cash.quantize(PAISA))
 
 
-async def close(
-    session: AsyncSession, adapter, plan: dict, today: date, *, stale: bool = False
-) -> None:  # noqa: ANN001
+async def close(session: AsyncSession, adapter, plan: dict, today: date, *, stale: bool = False) -> None:  # noqa: ANN001
     """3:00 PM: cancel what is still working, book what filled, and close once nothing can fill."""
     from app.services import portfolio_manual as pm
 
