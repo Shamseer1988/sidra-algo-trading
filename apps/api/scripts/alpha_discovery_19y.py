@@ -109,12 +109,140 @@ class StockPx:
         return k if k >= 0 else None
 
 
+RENAME_TABLE = Path(__file__).resolve().parent / "data" / "nse_symbolchange_2026-12-22.csv"
+STITCH_GAP_DAYS = 15
+
+
+def load_renames(path: Path = RENAME_TABLE) -> list[tuple[str, str, date]]:
+    """NSE ``symbolchange.csv``: (old symbol, new symbol, effective date)."""
+    import csv as _csv
+
+    out: list[tuple[str, str, date]] = []
+    with path.open(encoding="latin-1", newline="") as fh:
+        rd = _csv.reader(fh)
+        next(rd, None)
+        for row in rd:
+            if len(row) < 4:
+                continue
+            try:
+                eff = datetime.strptime(row[3].strip(), "%d-%b-%Y").date()
+            except ValueError:
+                continue
+            old, new = row[1].strip().upper(), row[2].strip().upper()
+            if old and new and old != new:
+                out.append((old, new, eff))
+    return out
+
+
+def stitch_runs(
+    runs: dict[tuple[str, str], tuple[date, date]],
+    renames: list[tuple[str, str, date]] = (),
+    gap_days: int = STITCH_GAP_DAYS,
+) -> dict[tuple[str, str], str]:
+    """Join (symbol, ISIN) runs into instruments; map each run to its instrument key.
+
+    Runs are one instrument when they share a non-empty ISIN; when the same symbol continues
+    1..``gap_days`` calendar days after the earlier run ends; or when a rename OLD -> NEW on day
+    E has an OLD run ending and a NEW run starting within E +/- ``gap_days``, NEW after OLD.
+    The key is the instrument's latest non-empty ISIN, else ``SYM:<latest symbol>``.
+    (Pre-registered in docs/research/smv1-tsr1-prereg-2026-12-22.md.)
+    """
+    keys = list(runs)
+    parent = list(range(len(keys)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    by_isin: dict[str, int] = {}
+    by_symbol: dict[str, list[int]] = defaultdict(list)
+    for i, (sym, isin) in enumerate(keys):
+        if isin:
+            if isin in by_isin:
+                union(by_isin[isin], i)
+            else:
+                by_isin[isin] = i
+        by_symbol[sym].append(i)
+    for idxs in by_symbol.values():
+        idxs.sort(key=lambda i: runs[keys[i]][0])
+        for a, b in zip(idxs, idxs[1:], strict=False):
+            gap = (runs[keys[b]][0] - runs[keys[a]][1]).days
+            if 0 < gap <= gap_days:
+                union(a, b)
+    for old, new, eff in renames:
+        olds = [i for i in by_symbol.get(old, ()) if abs((runs[keys[i]][1] - eff).days) <= gap_days]
+        news = [i for i in by_symbol.get(new, ()) if abs((runs[keys[i]][0] - eff).days) <= gap_days]
+        for a in olds:
+            for b in news:
+                if runs[keys[b]][0] > runs[keys[a]][1]:
+                    union(a, b)
+    groups: dict[int, list[int]] = defaultdict(list)
+    for i in range(len(keys)):
+        groups[find(i)].append(i)
+    out: dict[tuple[str, str], str] = {}
+    for members in groups.values():
+        latest = sorted(members, key=lambda i: runs[keys[i]][1])
+        named = [i for i in latest if keys[i][1]]
+        name = keys[named[-1]][1] if named else f"SYM:{keys[latest[-1]][0]}"
+        for i in members:
+            out[keys[i]] = name
+    return out
+
+
+def stitch_rows(rows: list, renames: list[tuple[str, str, date]]) -> tuple[list, int]:
+    """Re-key bhavcopy rows ``(day, sym, isin, o, h, l, c, prevclose, value)`` to stitched instruments.
+
+    Returns ``(rows, joined)``: rows with the instrument key in the ISIN slot (one row per day
+    and instrument, the larger traded value kept), and how many runs were joined into others.
+    """
+    spans: dict[tuple[str, str], list[str]] = {}
+    for r in rows:
+        k = (r[1], r[2] or "")
+        span = spans.get(k)
+        if span is None:
+            spans[k] = [r[0], r[0]]
+        else:
+            if r[0] < span[0]:
+                span[0] = r[0]
+            if r[0] > span[1]:
+                span[1] = r[0]
+    runs = {k: (date.fromisoformat(v[0]), date.fromisoformat(v[1])) for k, v in spans.items()}
+    mapping = stitch_runs(runs, renames)
+    joined = len(runs) - len(set(mapping.values()))
+    best: dict[tuple[str, str], tuple] = {}
+    for r in rows:
+        key = mapping[(r[1], r[2] or "")]
+        row = (r[0], r[1], key, *r[3:])
+        seen = best.get((r[0], key))
+        if seen is None or (row[8] or 0) > (seen[8] or 0):
+            best[(r[0], key)] = row
+    return sorted(best.values(), key=lambda x: (x[0], x[2])), joined
+
+
 def load_19y_market(
     engine: DuckDBResearchEngine,
     end_date: date,
+    *,
+    stitch: bool = True,
+    renames_path: Path = RENAME_TABLE,
 ) -> tuple[list[date], dict[str, StockPx]]:
-    """Load survivorship-free NSE EQ bhavcopy strictly up to ``end_date``."""
+    """Load survivorship-free NSE EQ bhavcopy strictly up to ``end_date``.
+
+    ``stitch=True`` (default since 22 Dec 2026) joins each share's history across the
+    22 Jun 2011 ISIN start, ISIN changes and NSE symbol renames (``stitch_runs``).
+    ``stitch=False`` is the old ``isin or symbol`` keying, kept only to reproduce old results.
+    """
     rows = engine.query_bhavcopy("2008-01-01", end_date.isoformat(), series="EQ", dataset_name="nse-bhavcopy-19y")
+    if stitch:
+        rows, joined = stitch_rows(rows, load_renames(renames_path))
+        print(f"  -> instrument stitching: {joined} (symbol, ISIN) runs joined into longer histories")
     dates: list[date] = []
     date_to_di: dict[date, int] = {}
     raw: dict[str, list[tuple[int, str, float, float, float, float]]] = defaultdict(list)
