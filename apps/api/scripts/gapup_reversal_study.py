@@ -10,13 +10,13 @@ import csv
 import json
 import math
 import os
+import random
 import sys
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date
 from multiprocessing import Pool
-
-import numpy as np
+from statistics import fmean
 
 for _var, _default in (("LAB", "~/lab"), ("GAPFADE", "~/gapfwd/code")):
     sys.path.insert(0, os.path.expanduser(os.environ.get(_var, _default)))
@@ -164,13 +164,16 @@ def net(s: Setup, rule: Rule, slip: float = SLIP, cost: float = 1.0) -> tuple[fl
 
 
 def block_ci(by_month: dict[int, list[float]], level: float, *, per_month: bool = False) -> tuple[float, float]:
-    keys = sorted(by_month)
-    sums = np.array([sum(by_month[k]) for k in keys])
-    counts = np.array([1 if per_month else len(by_month[k]) for k in keys])
-    idx = np.random.default_rng(20261223).integers(0, len(keys), size=(5000, len(keys)))
-    tail = (1 - level) / 2 * 100
-    lo, hi = np.percentile(sums[idx].sum(1) / counts[idx].sum(1), [tail, 100 - tail])
-    return float(lo), float(hi)
+    sums = [sum(by_month[k]) for k in sorted(by_month)]
+    counts = [1 if per_month else len(by_month[k]) for k in sorted(by_month)]
+    rng, blocks = random.Random(20261223), range(len(sums))
+    means = []
+    for _ in range(5000):
+        idx = rng.choices(blocks, k=len(sums))
+        means.append(sum(sums[i] for i in idx) / sum(counts[i] for i in idx))
+    means.sort()
+    cut = int((1 - level) / 2 * len(means))
+    return means[cut], means[-1 - cut]
 
 
 def measure(trades: list[Setup], rule: Rule, months: list[int], level: float = 0.95) -> dict:
@@ -188,18 +191,18 @@ def measure(trades: list[Setup], rule: Rule, months: list[int], level: float = 0
         equity += by_day[d]
         peak = max(peak, equity)
         dd = max(dd, peak - equity)
-    mean = lambda **kw: float(np.mean([net(t, rule, **kw)[0] for t in trades]))  # noqa: E731
-    return {"n": len(trades), "win": float(np.mean([r > 0 for r, _, _ in rows]) * 100),
-            "gross_r": float(np.mean([g for _, _, g in rows])), "net_r": float(np.mean([r for r, _, _ in rows])),
+    mean = lambda **kw: fmean(net(t, rule, **kw)[0] for t in trades)  # noqa: E731
+    return {"n": len(trades), "win": fmean(r > 0 for r, _, _ in rows) * 100,
+            "gross_r": fmean(g for _, _, g in rows), "net_r": fmean(r for r, _, _ in rows),
             "ci": block_ci(by_month, level), "rupees": equity, "per_year": equity / len(months) * 12, "max_dd": dd,
             "worst_day": min(by_day.values()), "losing_months": sum(v < 0 for v in rupees.values()),
             "net_15x": mean(cost=1.5), "net_2x": mean(cost=2.0), "net_8bps": mean(slip=0.0008),
-            "years": {y: (len(v), float(np.mean(v))) for y, v in sorted(by_year.items())}, "month_rupees": rupees}
+            "years": {y: (len(v), fmean(v)) for y, v in sorted(by_year.items())}, "month_rupees": rupees}
 
 
 def compare(a: dict, b: dict) -> tuple[float, float, float]:
     diff = {m: [a["month_rupees"][m] - b["month_rupees"][m]] for m in a["month_rupees"]}
-    return float(np.mean([v[0] for v in diff.values()])), *block_ci(diff, 0.95, per_month=True)
+    return fmean(v[0] for v in diff.values()), *block_ci(diff, 0.95, per_month=True)
 
 
 def gates(m: dict, diff: tuple[float, float, float]) -> list[tuple[str, bool, str]]:
@@ -217,13 +220,19 @@ def gates(m: dict, diff: tuple[float, float, float]) -> list[tuple[str, bool, st
 
 def rank_corr(x: list[float], y: list[float]) -> float:
     def ranks(v):
-        _, inverse, counts = np.unique(np.asarray(v), return_inverse=True, return_counts=True)
-        return (np.cumsum(counts) - (counts - 1) / 2)[inverse]
-    a, b = ranks(x), ranks(y)
-    return float(np.corrcoef(a, b)[0, 1]) if a.std() > 0 and b.std() > 0 else 0.0
+        places = defaultdict(list)
+        for k, value in enumerate(sorted(v)):
+            places[value].append(k)
+        return [fmean(places[value]) for value in v]
+    a, b = ranks(list(x)), ranks(list(y))
+    ma, mb = fmean(a), fmean(b)
+    spread = math.sqrt(sum((p - ma) ** 2 for p in a) * sum((q - mb) ** 2 for q in b))
+    return sum((p - ma) * (q - mb) for p, q in zip(a, b, strict=True)) / spread if spread else 0.0
 
 
 def score_report(signals: list[Setup]) -> dict:
+    import numpy as np
+
     y = np.array([net(s, R0)[0] for s in signals])
     x = np.array([[parts(s)[k] for k in WEIGHTS] for s in signals])
     sc = np.array([s.score for s in signals])
@@ -248,6 +257,7 @@ def score_report(signals: list[Setup]) -> dict:
 
 def scan(isin: str):
     import gap_fade_study as gf
+    import numpy as np
     import strategy_lab as L
     from tt_gapup import to5
 
