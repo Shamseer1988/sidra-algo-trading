@@ -238,7 +238,7 @@ async def _swing_clash(session: AsyncSession, account: str) -> str | None:
     if clash:
         return (
             f"The swing desk is set to trade on Upstox {LABELS[account]}. "
-            "Change Settings > Swing trading > Swing Upstox account before making it the intraday account."
+            "Change Settings > Desks & Trading > Swing Upstox account before making it the intraday account."
         )
     return None
 

@@ -148,7 +148,7 @@ export function ChargesForm({
             />
           )}
           {!showing && (
-            <p className="empty-inset text-sm text-slate-400">Both desks are off. Turn one on in Settings › General to see its charges.</p>
+            <p className="empty-inset text-sm text-slate-400">Both desks are off. Turn one on in Settings › Desks &amp; Trading to see its charges.</p>
           )}
         </Modal>
       )}

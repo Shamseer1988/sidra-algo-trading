@@ -324,9 +324,9 @@ async def _roles(upstox_label: str) -> list[BrokerRole]:
             job="Swing desk",
             broker=label(portfolio, swing_label) if swing_live else "Paper only",
             note=(
-                "Swing desk > Live desk is on: an order you approve is sent to this broker."
+                "Swing > Live desk is on: an order you approve is sent to this broker."
                 if swing_live
-                else "No swing order reaches any broker: Swing desk > Live desk is off."
+                else "No swing order reaches any broker: Swing > Live desk is off."
             ),
         ),
         BrokerRole(

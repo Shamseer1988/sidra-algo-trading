@@ -4091,6 +4091,38 @@ test("with nothing chosen the app opens in the milk theme, whatever the operatin
   await expect(page.getByLabel("Theme")).toHaveValue("light");
 });
 
+/** Texts that run past the right edge where nothing can be scrolled to reach them. */
+const cutOff = (page: Page) =>
+  page.evaluate(() => {
+    const scrolls = (el: Element | null): boolean => Boolean(el) && (["auto", "scroll"].includes(getComputedStyle(el as Element).overflowX) || scrolls((el as Element).parentElement));
+    return Array.from(document.querySelectorAll("main *"))
+      .filter((el) => !el.children.length && el.textContent?.trim() && el.getBoundingClientRect().right > window.innerWidth + 1 && el.getBoundingClientRect().width > 1 && getComputedStyle(el.closest("thead") ?? el).clipPath === "none" && !scrolls(el))
+      .map((el) => (el.textContent ?? "").trim().slice(0, 60));
+  });
+
+test.describe("On a tablet", () => {
+  test.use({ viewport: { width: 820, height: 1180 } });
+
+  test("no screen slides sideways or is cut off", async ({ page }) => {
+    test.setTimeout(120_000);
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: true, swing: true });
+    await mockSwing(page);
+    await mockSwingTools(page);
+    await mockStage3cPortfolio(page);
+    for (const address of PHONE_SCREENS) {
+      await page.goto(`/#${address}`);
+      await page.reload();
+      await expect(page.locator("main h1")).toBeVisible();
+      await page.waitForTimeout(400);
+      await shot(page, `tablet-${address.replace("/", "-")}`);
+      const [content, screen] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+      expect.soft(content, `${address} fits the screen`).toBeLessThanOrEqual(screen);
+      expect.soft(await cutOff(page), `${address} is cut off at the edge`).toEqual([]);
+    }
+  });
+});
+
 test.describe("On a phone", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
@@ -4098,6 +4130,9 @@ test.describe("On a phone", () => {
     test.setTimeout(120_000);
     await setupMockRoutes(page, "ADMIN");
     await mockDesks(page, { intraday: true, swing: true });
+    await mockSwing(page);
+    await mockSwingTools(page);
+    await mockStage3cPortfolio(page);
     for (const address of PHONE_SCREENS) {
       await page.goto(`/#${address}`);
       await page.reload();
@@ -4106,6 +4141,7 @@ test.describe("On a phone", () => {
       await shot(page, `phone-${address.replace("/", "-")}`);
       const [content, screen] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
       expect(content, `${address} fits the screen`).toBeLessThanOrEqual(screen);
+      expect.soft(await cutOff(page), `${address} is cut off at the edge`).toEqual([]);
     }
   });
 

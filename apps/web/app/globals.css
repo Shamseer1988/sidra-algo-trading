@@ -299,7 +299,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .glass-notice { border: 1px solid var(--glass-border-strong); background: var(--glass-surface); box-shadow: 0 6px 22px var(--glass-shadow); }
   .glass-danger { border-color: color-mix(in srgb, var(--negative) 34%, transparent); background: color-mix(in srgb, var(--negative) 8%, var(--surface)); }
 
-  .toast-stack { @apply pointer-events-none fixed right-4 top-4 z-[60] flex w-[min(92vw,26rem)] flex-col gap-2; }
+  /* Below the header, so a message never lies over the stop button. */
+  .toast-stack { @apply pointer-events-none fixed right-4 top-[4.75rem] z-[60] flex w-[min(92vw,26rem)] flex-col gap-2; }
   .toast { border: 1px solid var(--glass-border-strong); background: var(--surface); box-shadow: 0 14px 34px var(--glass-shadow); @apply pointer-events-auto flex items-center gap-2.5 rounded-lg border-l-4 px-3.5 py-3 text-sm font-medium; animation: toast-in .18s ease-out; }
   .toast span { color: var(--foreground); }
 }
@@ -323,6 +324,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
  * from the heading row; nothing is hidden and nothing scrolls sideways.
  * `data-grid` on a table keeps it a table.
  */
+/* An icon beside a long text keeps its size. */
+svg.lucide { flex-shrink: 0; }
+
 @media (max-width: 639px) {
   .table-scroll { max-height: none; overflow: visible; }
   table:not([data-grid]), table:not([data-grid]) tbody { display: block; width: 100%; }

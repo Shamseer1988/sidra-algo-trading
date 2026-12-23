@@ -56,7 +56,7 @@ export function DeskCards({ desks, portfolio, revision, onOpen }: {
   useEffect(() => { void load(); }, [load, revision]);
   usePolling(load, 60_000);
 
-  if (!read) return <div className="grid gap-4 lg:grid-cols-3">{[0, 1, 2].map((item) => <div key={item} className="skeleton h-56" />)}</div>;
+  if (!read) return <div className="grid gap-4 md:grid-cols-3">{[0, 1, 2].map((item) => <div key={item} className="skeleton h-56" />)}</div>;
 
   const { paper, live, swing, swingLive } = read;
   const book = read.portfolio?.book;
@@ -98,7 +98,7 @@ export function DeskCards({ desks, portfolio, revision, onOpen }: {
         {unread && <p className="mt-2 text-xs text-slate-400">{portfolio === null ? "The portfolio desk" : "The swing live desk"} could not be read, so this list may be short.</p>}
       </article>
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-3">
         <DeskCard area="intraday" name="Intraday" on={desks.intraday} onOpen={() => onOpen("intraday", null)}
           label="Paper today, after charges"
           value={paper ? money(String(paper.totals.net_pnl), { signed: true }) : null}

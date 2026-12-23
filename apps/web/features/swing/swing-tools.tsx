@@ -129,7 +129,7 @@ export function SwingBacktestPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
             <p className="eyebrow">Test before trusting</p>
             <h3 className="font-semibold text-white">Run a swing backtest</h3>
             <p className="mt-1 text-xs text-slate-400">
-              NIFTY 200 daily history, ₹1,00,000 paper capital, the charges in Settings › Charges. The first 70% of the history is
+              NIFTY 200 daily history, ₹1,00,000 paper capital, the charges in Settings › Charges &amp; Rate Cards. The first 70% of the history is
               in-sample; judge a strategy by the last 30%, which it never saw.
             </p>
           </div>
