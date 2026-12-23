@@ -74,6 +74,7 @@ export const workspaceTabs: Partial<Record<WorkspaceId, WorkspaceTab[]>> = {
   ],
   portfolio: [
     { id: "overview", label: "Overview" },
+    { id: "report", label: "Performance" },
     { id: "books", label: "Books" },
     { id: "preview", label: "If the month ended today" },
     { id: "history", label: "Months" },
@@ -208,7 +209,7 @@ export const areas: Area[] = [
       one("dashboard", "Dashboard", "portfolio", "overview"),
       one("plan", "Month plan", "portfolio", "live"),
       one("books", "Books", "portfolio", "books"),
-      several("reports", "Reports", ["Months", "portfolio", "history"], ["If the month ended today", "portfolio", "preview"]),
+      several("reports", "Reports", ["Performance", "portfolio", "report"], ["Months", "portfolio", "history"], ["If the month ended today", "portfolio", "preview"]),
       several("research", "Research", ["Sleeve planner", "portfolio", "sleeves"], ["Backtest", "portfolio", "backtest"]),
       one("settings", "Settings", "portfolio", "settings"),
     ],

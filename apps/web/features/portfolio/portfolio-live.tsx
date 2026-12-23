@@ -35,7 +35,8 @@ const STATUS_TEXT: Record<string, string> = {
 
 const istTime = (iso: string) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
 
-export function PortfolioLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; onMessage: (m: string) => void }) {
+/** The real-money desk. `part` is the month's work, or the settings behind it. */
+export function PortfolioLivePanel({ isAdmin, onMessage, part = "plan", onOpenSettings }: { isAdmin: boolean; onMessage: (m: string) => void; part?: "plan" | "settings"; onOpenSettings?: () => void }) {
   const [data, setData] = useState<PortfolioLive | null>(null);
   const [busy, setBusy] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
@@ -75,6 +76,15 @@ export function PortfolioLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; o
   const rehearsing = Boolean(data.book?.rehearsal);
   const canPlan = isAdmin && manual && !rehearsing && data.settings.enabled && !(plan && ["OPEN", "APPROVED", "SENDING", "CLOSING"].includes(plan.status));
 
+  if (part === "settings") {
+    return (
+      <>
+        <LiveSettings value={data.settings} variants={data.variants ?? []} isAdmin={isAdmin} onSaved={() => void load()} onMessage={onMessage} />
+        <NseCalendarPanel isAdmin={isAdmin} onMessage={onMessage} />
+      </>
+    );
+  }
+
   return (
     <div className="space-y-5" data-testid="portfolio-live">
       <div className="flex items-start gap-3 rounded-md border border-rose-500/40 bg-rose-950/20 p-3 text-sm text-rose-100">
@@ -85,6 +95,7 @@ export function PortfolioLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; o
             ? `Running ${data.settings.variant}${manual ? `, ${money(data.settings.monthly_sip)} a month` : ` on ${money(data.settings.capital)}`}.`
             : "Switched off: no plan is made."}
         </p>
+        {onOpenSettings && <button className="secondary-button ml-auto shrink-0 px-3 py-1.5 text-xs" onClick={onOpenSettings}>Settings</button>}
       </div>
 
       <p className="panel rounded-md p-4 text-sm" data-testid="next-plan-day">
@@ -99,7 +110,7 @@ export function PortfolioLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; o
         )}
         {data.calendar_missing_year ? (
           <span className="mt-1 block text-amber-300">
-            The NSE calendar for {data.calendar_missing_year} is not confirmed. No plan is made in {data.calendar_missing_year} until it is entered below.
+            The NSE calendar for {data.calendar_missing_year} is not confirmed. No plan is made in {data.calendar_missing_year} until it is entered in Settings.
           </span>
         ) : null}
       </p>
@@ -251,9 +262,6 @@ export function PortfolioLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; o
 
       {data.book ? <BookPanel data={data} isAdmin={isAdmin} busy={busy} act={act} /> : null}
 
-      <LiveSettings value={data.settings} variants={data.variants ?? []} isAdmin={isAdmin} onSaved={() => void load()} onMessage={onMessage} />
-
-      <NseCalendarPanel isAdmin={isAdmin} onMessage={onMessage} />
     </div>
   );
 }

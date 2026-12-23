@@ -193,7 +193,7 @@ export function SwingLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; onMes
       </div>
 
       <div className="rounded-md border border-slate-800 p-4" data-testid="swing-live-settings">
-        <h3 className="text-sm font-semibold text-slate-200">Swing › Settings › Live</h3>
+        <h3 className="text-sm font-semibold text-slate-200">Live desk settings</h3>
         <label className="mt-3 flex items-center gap-2 text-sm">
           <input
             type="checkbox"
