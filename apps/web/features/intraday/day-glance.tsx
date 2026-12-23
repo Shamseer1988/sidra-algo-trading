@@ -3,7 +3,7 @@
 import { ArrowUpRight, Landmark, NotebookPen, Trophy } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
-import { api, type HistoryDay, type HistoryOverview, type PaperDay, type StrategyResult, type TradingControls } from "../../components/api";
+import { api, type HistoryOverview, type PaperDay, type StrategyResult, type TradingControls } from "../../components/api";
 import { istDate, strategyLabel } from "../../lib/strategy-names";
 import { DayStrip } from "./day-strip";
 import { percent, rupees, toNumber } from "../history/money";
@@ -26,7 +26,6 @@ type Glance = {
   paper: PaperDay | null;
   today: StrategyResult[] | null;
   month: StrategyResult[] | null;
-  days: HistoryDay[] | null;
 };
 
 const settled = <T,>(result: PromiseSettledResult<T>): T | null =>
@@ -45,7 +44,6 @@ export function DayGlance({
   onOpenHistory,
   onOpenReports,
   middle,
-  bars = true,
 }: {
   revision: number;
   controls: TradingControls;
@@ -55,8 +53,6 @@ export function DayGlance({
   onOpenReports: () => void;
   /** Drawn between the day's cards and the strategies, given the paper day already read. */
   middle?: (paper: PaperDay | null) => ReactNode;
-  /** Live net by day beside the strategies; off where the page has its own month chart. */
-  bars?: boolean;
 }) {
   const [glance, setGlance] = useState<Glance | null>(null);
   const [period, setPeriod] = useState<"today" | "month">("today");
@@ -69,19 +65,17 @@ export function DayGlance({
     const day = { from_date: today, to_date: today };
     const month = { from_date: istDate(29), to_date: today };
     // Settled one by one: a slow report must not blank the live figure.
-    const [live, paper, todays, months, days] = await Promise.allSettled([
+    const [live, paper, todays, months] = await Promise.allSettled([
       api.historyOverview({ ...day, mode: "LIVE" }),
       api.paperDay({}),
       api.historyStrategies(day),
       api.historyStrategies(month),
-      api.historyDaily({ ...month, mode: "LIVE" }),
     ]);
     setGlance({
       live: settled(live),
       paper: settled(paper),
       today: settled(todays),
       month: settled(months),
-      days: settled(days),
     });
     busy.current = false;
   }, []);
@@ -188,7 +182,6 @@ export function DayGlance({
 
       {middle?.(paper)}
 
-      <div className={bars ? "grid gap-4 xl:grid-cols-[1.15fr_.85fr]" : ""}>
         <article className="panel p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -263,8 +256,6 @@ export function DayGlance({
           </Note>
         </article>
 
-        {bars && <DailyBars days={glance.days} />}
-      </div>
     </div>
   );
 }
@@ -352,96 +343,4 @@ function Note({ children }: { children: ReactNode }) {
 
 function Missing() {
   return <Note>Could not be read just now. It will be tried again in a minute.</Note>;
-}
-
-/** Live net per session. Above or below the line carries the sign, so colour is never the only cue. */
-function DailyBars({ days }: { days: HistoryDay[] | null }) {
-  const [at, setAt] = useState<number | null>(null);
-  const bars = (days ?? [])
-    .map((day) => ({
-      date: day.session_date,
-      net: toNumber(day.broker_net_pnl ?? day.net_pnl) ?? 0,
-      settled: (day.broker_net_pnl ?? null) !== null,
-      trades: day.trades,
-    }))
-    .sort((a, b) => a.date.localeCompare(b.date));
-  const high = Math.max(0, ...bars.map((bar) => bar.net));
-  const low = Math.min(0, ...bars.map((bar) => bar.net));
-  const best = Math.max(...bars.map((bar) => bar.net));
-  const worst = Math.min(...bars.map((bar) => bar.net));
-  const span = high - low || 1;
-  const width = 400;
-  const height = 150;
-  const slot = width / Math.max(bars.length, 1);
-  const y = (value: number) => ((high - value) / span) * (height - 8) + 4;
-  const focus = at === null ? null : bars[at];
-  const money = (value: number) => rupees(String(value), { signed: true });
-  const short = (date: string) =>
-    new Date(`${date}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
-
-  return (
-    <article className="panel p-5">
-      <p className="eyebrow">Real money</p>
-      <h3 className="mt-1 text-base font-semibold" style={{ color: "var(--foreground)" }}>
-        Live net by day, last 30 days
-      </h3>
-      {days === null ? (
-        <Missing />
-      ) : !bars.length ? (
-        <Note>No live trades in the last 30 days.</Note>
-      ) : (
-        <>
-          <p className="numeric mt-2 min-h-5 text-xs" aria-live="polite" style={{ color: "var(--muted-strong)" }}>
-            {focus
-              ? `${short(focus.date)}: ${money(focus.net)}${focus.settled ? "" : " (estimate)"}`
-              : "Point at a bar to read the day"}
-          </p>
-          <svg
-            viewBox={`0 0 ${width} ${height}`}
-            className="mt-2 w-full"
-            role="img"
-            aria-label={`Live net for ${bars.length} days, best ${money(best)}, worst ${money(worst)}. History has the same days as a table.`}
-            onMouseLeave={() => setAt(null)}
-          >
-            {bars.map((bar, index) => {
-              const top = y(Math.max(bar.net, 0));
-              const size = Math.max(Math.abs(y(bar.net) - y(0)), 2);
-              const thick = Math.min(slot - 2, 18);
-              return (
-                <g
-                  key={bar.date}
-                  tabIndex={0}
-                  role="button"
-                  aria-label={`${short(bar.date)} ${money(bar.net)}`}
-                  onMouseEnter={() => setAt(index)}
-                  onFocus={() => setAt(index)}
-                  onBlur={() => setAt(null)}
-                >
-                  <rect x={index * slot} y={0} width={slot} height={height} fill="transparent" />
-                  <rect
-                    x={index * slot + (slot - thick) / 2}
-                    y={bar.net < 0 ? y(0) : top}
-                    width={thick}
-                    height={size}
-                    rx={Math.min(3, size / 2)}
-                    fill={bar.net < 0 ? "var(--negative)" : "var(--positive)"}
-                    opacity={at === null || at === index ? 1 : 0.45}
-                  />
-                </g>
-              );
-            })}
-            <line x1={0} x2={width} y1={y(0)} y2={y(0)} stroke="var(--border)" strokeWidth={1} />
-          </svg>
-          <div className="mt-1 flex justify-between text-[11px]" style={{ color: "var(--muted)" }}>
-            <span>{short(bars[0].date)}</span>
-            <span>
-              best {money(best)} · worst {money(worst)}
-            </span>
-            <span>{short(bars[bars.length - 1].date)}</span>
-          </div>
-          <Note>The broker&apos;s own net where it has billed the day; otherwise our estimate.</Note>
-        </>
-      )}
-    </article>
-  );
 }

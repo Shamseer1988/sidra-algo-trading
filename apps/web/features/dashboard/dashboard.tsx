@@ -1,20 +1,15 @@
 import { type Activity, LockKeyhole, ShieldAlert, ShieldCheck } from "lucide-react";
 
-import type { PaperSignal, PortfolioLive, SafetyStatus, ScannerStatus, TradingControls } from "../../components/api";
+import type { PaperSignal, PortfolioLive, SafetyStatus, ScannerStatus } from "../../components/api";
 
-import { DayGlance } from "./day-glance";
+import type { DeskState } from "../../lib/desks";
+import { statusTone } from "../../lib/formatting";
+import { DeskCards } from "./desk-cards";
 import { ScannerCard } from "./scanner-card";
-import { PortfolioHero } from "./portfolio-hero";
 
 type Service = readonly [string, { status: string; detail: string }, typeof Activity];
 
-function statusClass(status: string) {
-  const value = status.toLowerCase();
-  if (["healthy", "running", "live", "configured"].includes(value)) return "status-good";
-  if (["not_configured", "stopped", "disconnected", "degraded"].includes(value)) return "status-watch";
-  return "status-bad";
-}
-
+/** Home: the three desks, what needs a person, the scanner, and whether the system is well. */
 export function Dashboard({
   services,
   scanner,
@@ -23,14 +18,9 @@ export function Dashboard({
   canOperate,
   onStart,
   onStop,
-  onRefresh,
-  onOpenOrders,
-  onOpenHistory,
-  onOpenReports,
-  onOpenPortfolio,
+  onOpenDesk,
   revision,
-  controls,
-  intraday = true,
+  desks,
   portfolio,
 }: {
   portfolio: PortfolioLive | null | undefined;
@@ -41,16 +31,10 @@ export function Dashboard({
   canOperate: boolean;
   onStart: () => void;
   onStop: () => void;
-  onRefresh: () => void;
-  onOpenOrders: () => void;
-  onOpenHistory: () => void;
-  onOpenReports: () => void;
-  onOpenPortfolio: () => void;
-  /** Changes when something traded or Refresh was pressed. */
+  onOpenDesk: (workspace: "intraday" | "swing" | "portfolio", tab: string | null) => void;
+  /** Changes when something traded. */
   revision: number;
-  controls: TradingControls;
-  /** False while the intraday desk is switched off: its scanner and signals are not shown. */
-  intraday?: boolean;
+  desks: DeskState;
 }) {
   // Read from the backend rather than asserted. These were Release-1 constants,
   // which meant the panel kept reporting a locked paper system after the lock
@@ -77,13 +61,12 @@ export function Dashboard({
         </div>
       )}
 
-      <PortfolioHero live={portfolio} onOpenPortfolio={onOpenPortfolio} />
+      <DeskCards desks={desks} portfolio={portfolio} revision={revision} onOpen={onOpenDesk} />
 
-      {intraday && (
-        <section data-testid="intraday-strip">
-          <DayGlance revision={revision} controls={controls} onRefresh={onRefresh} onOpenOrders={onOpenOrders} onOpenHistory={onOpenHistory} onOpenReports={onOpenReports} />
-          <div className="mt-4"><ScannerCard scanner={scanner} safety={safety} signals={signals} canOperate={canOperate} onStart={onStart} onStop={onStop} /></div>
-        </section>
+      {desks.intraday && (
+        <div className="mt-4">
+          <ScannerCard scanner={scanner} safety={safety} signals={signals} canOperate={canOperate} onStart={onStart} onStop={onStop} />
+        </div>
       )}
 
       <article className="panel mt-4 p-5" data-testid="safety-perimeter">
@@ -112,7 +95,7 @@ export function Dashboard({
           {services.map(([name, item, Icon]) => (
             <li key={name} className="flex items-center gap-1.5 rounded-md border border-slate-800 px-2.5 py-1.5 text-xs text-slate-300" title={item.detail}>
               <Icon className="h-3.5 w-3.5 text-slate-500" />{name}
-              <span className={`status-pill ${statusClass(item.status)}`}>{item.status.replaceAll("_", " ")}</span>
+              <span className={`status-pill ${statusTone(item.status)}`}>{item.status.replaceAll("_", " ")}</span>
             </li>
           ))}
         </ul>
