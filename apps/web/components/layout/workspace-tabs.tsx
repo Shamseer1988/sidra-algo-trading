@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 
 import type { WorkspaceTab } from "../../lib/navigation";
 
@@ -29,9 +29,19 @@ export function WorkspaceTabs({
   onSelect: (tab: string) => void;
   actions?: ReactNode;
 }) {
+  const strip = useRef<HTMLDivElement>(null);
+  // On a narrow screen the row slides; the tab being shown is brought into it.
+  // Only the row moves: scrollIntoView would move the page as well.
+  useEffect(() => {
+    const row = strip.current;
+    const tab = row?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!row || !tab) return;
+    const [box, own] = [row.getBoundingClientRect(), tab.getBoundingClientRect()];
+    if (own.left < box.left || own.right > box.right) row.scrollLeft += own.left - box.left - (box.width - own.width) / 2;
+  }, [active, tabs]);
   return (
     <div className="workspace-tabs">
-      <div role="tablist" className="flex flex-wrap gap-1">
+      <div ref={strip} role="tablist">
         {tabs.map((tab) => (
           <button
             key={tab.id}

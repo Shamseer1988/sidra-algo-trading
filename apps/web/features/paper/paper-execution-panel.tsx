@@ -154,7 +154,7 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
       onClick={onClick}
       className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
         active
-          ? "border-emerald-500 bg-emerald-500/15 text-slate-900 dark:text-white"
+          ? "border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]"
           : "border-slate-300 text-slate-600 hover:border-slate-400 dark:border-slate-700 dark:text-slate-300"
       }`}
     >

@@ -141,7 +141,7 @@ export function GovernanceMatrix({ refreshKey }: { refreshKey?: unknown }) {
                   onClick={() => setDeskFilter(key)}
                   className={`rounded-md border px-2.5 py-1 text-xs font-medium capitalize transition ${
                     active
-                      ? "border-emerald-500/60 bg-emerald-950/20 text-emerald-300"
+                      ? "border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]"
                       : "border-slate-700 text-slate-400 hover:border-slate-500 hover:text-white"
                   }`}
                 >

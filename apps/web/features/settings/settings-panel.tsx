@@ -226,7 +226,7 @@ export function MarketDataFeedSelector({
           onClick={() => void select("UPSTOX")}
           className={`secondary-button justify-center ${
             controls?.upstox_paper_enabled
-              ? "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 font-semibold"
+              ? "border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)] font-semibold"
               : ""
           }`}
         >
@@ -238,7 +238,7 @@ export function MarketDataFeedSelector({
           onClick={() => void select("FIRSTOCK")}
           className={`secondary-button justify-center ${
             controls?.firstock_feed_enabled
-              ? "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 font-semibold"
+              ? "border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)] font-semibold"
               : ""
           }`}
         >

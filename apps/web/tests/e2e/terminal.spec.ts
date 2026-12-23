@@ -3982,6 +3982,15 @@ const THEME_SCREENS: [string, string | undefined][] = [
   ["Settings", "Connections"],
 ];
 
+const PHONE_SCREENS = [
+  "dashboard", "portfolio/overview", "portfolio/books", "portfolio/live", "portfolio/settings",
+  "strategies/control", "strategies/builder", "scanner/scanner", "scanner/watchlist", "scanner/universe", "scanner/signals", "scanner/market",
+  "orders/orders", "orders/positions", "history/trades", "reports/calendar", "reports/strategies", "reports/quality", "risk",
+  "research/studies", "research/data", "swing/portfolio", "swing/plan", "swing/live", "swing/history", "swing/backtest",
+  "settings/setup", "settings/general", "settings/intraday", "settings/connections", "settings/charges", "settings/users",
+  "diagnostics", "system", "audit",
+];
+
 for (const theme of ["light", "dark"] as const) {
   test.describe(`Theme: ${theme}`, () => {
     test("secondary text and headings read against their panel", async ({ page }) => {
@@ -4029,6 +4038,47 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+test("with nothing chosen the app opens in the milk theme, whatever the operating system prefers", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await setupMockRoutes(page, "ADMIN");
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(page.getByLabel("Theme")).toHaveValue("light");
+});
+
+test.describe("On a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("no screen slides sideways", async ({ page }) => {
+    test.setTimeout(120_000);
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: true, swing: true });
+    for (const address of PHONE_SCREENS) {
+      await page.goto(`/#${address}`);
+      await page.reload();
+      await expect(page.locator("main h1")).toBeVisible();
+      await page.waitForTimeout(400);
+      await shot(page, `phone-${address.replace("/", "-")}`);
+      const [content, screen] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+      expect(content, `${address} fits the screen`).toBeLessThanOrEqual(screen);
+    }
+  });
+
+  test("a table is a stack of cards that name every value", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.goto("/#history/trades");
+    const cell = page.locator("main table td[data-label]:not(:first-child)").first();
+    await expect(cell).toBeVisible();
+    const shown = await cell.evaluate((el) => ({
+      display: getComputedStyle(el).display,
+      label: getComputedStyle(el, "::before").content,
+      name: el.getAttribute("data-label"),
+    }));
+    expect(shown.display).toBe("flow-root");
+    expect(shown.label).toBe(`"${shown.name}"`);
+  });
+});
 
 // --- Research Lab (Phase 5) ------------------------------------------------------------
 

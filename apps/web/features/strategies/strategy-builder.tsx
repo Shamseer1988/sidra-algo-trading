@@ -190,7 +190,7 @@ export function StrategyBuilder({
         onClick={() => begin({ kind: "template", type: item.strategy_type })}
         className={`rounded-md border p-3.5 text-left transition ${
           chosen
-            ? "border-emerald-500/60 bg-emerald-950/20"
+            ? "border-[var(--primary)] bg-[var(--primary-soft)]"
             : archived
             ? "border-slate-800/80 opacity-85 hover:border-slate-600 hover:opacity-100"
             : "border-slate-800 hover:border-slate-600"
@@ -377,7 +377,7 @@ export function StrategyBuilder({
             {instruments.map((item) => (
               <label
                 key={item.instrument_token}
-                className={`cursor-pointer rounded border px-2 py-1 text-xs ${picked.includes(item.instrument_token) ? "border-emerald-500/60 text-emerald-300" : "border-slate-700 text-slate-400"}`}
+                className={`cursor-pointer rounded border px-2 py-1 text-xs ${picked.includes(item.instrument_token) ? "border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]" : "border-slate-700 text-slate-400"}`}
               >
                 <input
                   type="checkbox"

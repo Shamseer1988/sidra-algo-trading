@@ -29,7 +29,7 @@ export function SourceToggle({ source, setSource }: Pick<OrderSource, "source" |
           onClick={() => setSource(value)}
           className={`rounded px-3 py-1.5 text-xs font-semibold transition ${
             source === value
-              ? "bg-emerald-500/85 text-[#03130e] shadow-[inset_0_1px_0_rgba(255,255,255,.35)]"
+              ? "bg-[var(--primary)] text-[var(--primary-contrast)]"
               : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
           }`}
         >
