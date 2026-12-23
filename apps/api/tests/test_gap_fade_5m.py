@@ -188,12 +188,17 @@ async def test_only_the_strongest_volumes_may_trade_whatever_order_they_break_in
     rows: list[dict] = []
     for token, rvol in volumes.items():
         await scanner._evaluate_strategy(
-            share(4, token, 388.85), indicators(rvol=rvol), {}, CONTROLS, strategy, deferred_evaluations=rows
+            share(4, token, 388.85), {**indicators(rvol=rvol), "vwap": 389.0}, {}, CONTROLS, strategy, deferred_evaluations=rows
         )
     # The two weakest break first: first-come would have taken them.
     for token in volumes:
         await scanner._evaluate_strategy(
-            share(5, token, 385.5), indicators(rvol=volumes[token]), {}, CONTROLS, strategy, deferred_evaluations=rows
+            share(5, token, 385.5),
+            {**indicators(rvol=volumes[token]), "vwap": 389.0},
+            {},
+            CONTROLS,
+            strategy,
+            deferred_evaluations=rows,
         )
     assert set(reached) == expected
     turned_away = [row["reason"] for row in rows if "Not in today's top" in row["reason"]]
