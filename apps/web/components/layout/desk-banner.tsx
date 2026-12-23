@@ -27,11 +27,12 @@ export function DeskBanner({ state, onOpenSettings }: { state: DeskState; onOpen
   return (
     <div role="status" data-testid="desk-banner" className={`mb-4 flex flex-wrap items-start gap-3 rounded-md border p-3 text-sm ${tone.className}`}>
       <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${tone.accent}`} />
-      <div className="min-w-0 flex-1">
+      <div className={`min-w-0 flex-1 ${notice.tone === "info" ? "" : "basis-[75%] sm:basis-0"}`}>
         <p className="font-semibold">{notice.title}</p>
-        <p className="mt-0.5 text-xs leading-5 opacity-90">{notice.body}</p>
+        {/* On a phone an information line is its title; a warning is always said in full. */}
+        <p className={`mt-0.5 text-xs leading-5 opacity-90 ${notice.tone === "info" ? "hidden sm:block" : ""}`}>{notice.body}</p>
       </div>
-      <button onClick={onOpenSettings} className="secondary-button shrink-0 px-3 py-1.5 text-xs">
+      <button onClick={onOpenSettings} className={`secondary-button shrink-0 px-3 py-1.5 text-xs ${notice.tone === "info" ? "hidden sm:inline-flex" : ""}`}>
         Trading desks
       </button>
       {notice.tone !== "bad" && (

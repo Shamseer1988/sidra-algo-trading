@@ -1,29 +1,12 @@
-import {
-  Activity,
-  BriefcaseBusiness,
-  CalendarRange,
-  DatabaseZap,
-  FileBarChart,
-  FlaskConical,
-  Layers,
-  PieChart,
-  RadioTower,
-  ScrollText,
-  Settings2,
-  ShieldAlert,
-  SlidersHorizontal,
-  Stethoscope,
-  type LucideIcon,
-} from "lucide-react";
-
-import type { Desk } from "./desks";
+import { ChartPie, FlaskConical, House, Settings2, ShieldCheck, TrendingUp, Waves, type LucideIcon } from "lucide-react";
 
 /**
- * Clean workspace map (consolidated from 19 legacy workspaces down to 10+1).
+ * The screens, and where each one sits.
  *
- * Removing redundant admin/duplicate consoles here only changes UI navigation:
- * server-side services, readiness gates, protective stops, and APScheduler
- * jobs keep enforcing independently.
+ * A screen is a workspace and a tab, and its address is `#workspace/tab`. The
+ * menu is a separate map over those screens (`areas`, below): one area for each
+ * desk, holding that desk's dashboard, reports and settings. Moving a screen in
+ * the menu therefore never breaks a link to it.
  */
 export type WorkspaceId =
   | "dashboard"
@@ -41,63 +24,15 @@ export type WorkspaceId =
   | "system"
   | "audit";
 
-export type NavigationItem = { id: WorkspaceId; label: string; icon: LucideIcon; desk?: Desk };
-export type NavigationSection = { label: string; items: NavigationItem[]; collapsible?: boolean };
+export type WorkspaceTab = { id: string; label: string };
 
-export const navigationSections: NavigationSection[] = [
-  {
-    label: "Trading & Portfolio",
-    items: [
-      { id: "dashboard", label: "Dashboard", icon: Activity },
-      { id: "portfolio", label: "Monthly portfolio", icon: PieChart },
-      { id: "strategies", label: "Strategies", icon: SlidersHorizontal },
-      { id: "scanner", label: "Scanner & Universe", icon: RadioTower, desk: "intraday" },
-      { id: "orders", label: "Orders & Positions", icon: BriefcaseBusiness },
-      { id: "history", label: "History", icon: CalendarRange },
-      { id: "reports", label: "Reports", icon: FileBarChart },
-      { id: "risk", label: "Risk", icon: ShieldAlert },
-    ],
-  },
-  {
-    label: "Research & Desks",
-    items: [
-      { id: "research", label: "Research Lab", icon: FlaskConical },
-      { id: "swing", label: "Swing desk", icon: Layers, desk: "swing" },
-    ],
-  },
-  {
-    label: "Configuration",
-    items: [{ id: "settings", label: "Settings", icon: Settings2 }],
-  },
-  {
-    label: "Admin & diagnostics",
-    collapsible: true,
-    items: [
-      { id: "diagnostics", label: "Diagnostics", icon: Stethoscope },
-      { id: "system", label: "System health", icon: DatabaseZap },
-      { id: "audit", label: "Audit log", icon: ScrollText },
-    ],
-  },
+/** Every workspace, for telling a real address from an old or mistyped one. */
+const WORKSPACES: readonly WorkspaceId[] = [
+  "dashboard", "portfolio", "strategies", "scanner", "orders", "history", "reports",
+  "risk", "research", "swing", "settings", "diagnostics", "system", "audit",
 ];
 
-export const workspaceMeta: Record<WorkspaceId, { eyebrow: string; title: string }> = {
-  dashboard: { eyebrow: "Operations overview", title: "Dashboard" },
-  portfolio: { eyebrow: "Monthly rules-based portfolio vs NIFTY", title: "Monthly portfolio" },
-  strategies: { eyebrow: "Strategy control", title: "Strategies" },
-  scanner: { eyebrow: "What we are watching today", title: "Scanner & Universe" },
-  orders: { eyebrow: "Execution workspace", title: "Orders & Positions" },
-  history: { eyebrow: "Trading record", title: "History" },
-  reports: { eyebrow: "What the record adds up to", title: "Reports" },
-  risk: { eyebrow: "Safety & live gates", title: "Risk" },
-  research: { eyebrow: "Evidence before money", title: "Research Lab" },
-  swing: { eyebrow: "Daily trades held 3-12 days — paper only, no real orders", title: "Swing desk" },
-  settings: { eyebrow: "Configuration", title: "Settings" },
-  diagnostics: { eyebrow: "Read-only checks", title: "Diagnostics" },
-  system: { eyebrow: "Infrastructure & live jobs", title: "System health" },
-  audit: { eyebrow: "Security & operations", title: "Audit log" },
-};
-
-export type WorkspaceTab = { id: string; label: string };
+export const isWorkspace = (raw: string): raw is WorkspaceId => (WORKSPACES as readonly string[]).includes(raw);
 
 export const workspaceTabs: Partial<Record<WorkspaceId, WorkspaceTab[]>> = {
   strategies: [
@@ -201,4 +136,117 @@ export function isSettingsAddress(raw: string): boolean {
 
 export function defaultTab(workspace: WorkspaceId): string | null {
   return workspaceTabs[workspace]?.[0]?.id ?? null;
+}
+
+// --- The menu -----------------------------------------------------------------
+
+export type AreaId = "home" | "intraday" | "swing" | "portfolio" | "research" | "settings" | "admin";
+/** One screen as the menu names it. */
+export type AreaView = { label: string; workspace: WorkspaceId; tab: string | null };
+/** A tab of an area. With more than one view it shows a second, smaller strip. */
+export type AreaTab = { id: string; label: string; views: AreaView[] };
+export type Area = { id: AreaId; label: string; icon: LucideIcon; tabs: AreaTab[] };
+
+const one = (id: string, label: string, workspace: WorkspaceId, tab: string | null): AreaTab => ({ id, label, views: [{ label, workspace, tab }] });
+const several = (id: string, label: string, ...views: [string, WorkspaceId, string | null][]): AreaTab => ({
+  id,
+  label,
+  views: views.map(([name, workspace, tab]) => ({ label: name, workspace, tab })),
+});
+
+export const areas: Area[] = [
+  { id: "home", label: "Home", icon: House, tabs: [one("today", "Today", "dashboard", null)] },
+  {
+    id: "intraday",
+    label: "Intraday",
+    icon: TrendingUp,
+    tabs: [
+      several(
+        "scanner",
+        "Scanner",
+        ["Live scan", "scanner", "scanner"],
+        ["Watchlist", "scanner", "watchlist"],
+        ["Universe", "scanner", "universe"],
+        ["Signals", "scanner", "signals"],
+        ["Market", "scanner", "market"],
+        ["Results calendar", "scanner", "results"],
+      ),
+      several("strategies", "Strategies", ["Control center", "strategies", "control"], ["Builder", "strategies", "builder"]),
+      several("orders", "Orders", ["Order book", "orders", "orders"], ["Positions", "orders", "positions"]),
+      several(
+        "reports",
+        "Reports",
+        ["Performance & calendar", "reports", "calendar"],
+        ["All trades", "history", "trades"],
+        ["By strategy", "reports", "strategies"],
+        ["Execution quality", "reports", "quality"],
+      ),
+      one("risk", "Risk", "risk", null),
+      one("settings", "Settings", "settings", "intraday"),
+    ],
+  },
+  {
+    id: "swing",
+    label: "Swing",
+    icon: Waves,
+    tabs: [
+      one("dashboard", "Dashboard", "swing", "portfolio"),
+      one("plan", "Tomorrow's plan", "swing", "plan"),
+      one("live", "Live desk", "swing", "live"),
+      one("reports", "Reports", "swing", "history"),
+      several("backtest", "Backtest", ["Run a backtest", "swing", "backtest"], ["Data & events", "swing", "data"]),
+      one("settings", "Settings", "settings", "swing"),
+    ],
+  },
+  {
+    id: "portfolio",
+    label: "Portfolio",
+    icon: ChartPie,
+    tabs: [
+      one("dashboard", "Dashboard", "portfolio", "overview"),
+      one("plan", "Month plan", "portfolio", "live"),
+      one("books", "Books", "portfolio", "books"),
+      several("reports", "Reports", ["Months", "portfolio", "history"], ["If the month ended today", "portfolio", "preview"]),
+      several("research", "Research", ["Sleeve planner", "portfolio", "sleeves"], ["Backtest", "portfolio", "backtest"]),
+      one("settings", "Settings", "portfolio", "settings"),
+    ],
+  },
+  {
+    id: "research",
+    label: "Research",
+    icon: FlaskConical,
+    tabs: (workspaceTabs.research ?? []).map((tab) => one(tab.id, tab.label, "research", tab.id)),
+  },
+  {
+    id: "settings",
+    label: "Settings",
+    icon: Settings2,
+    tabs: (workspaceTabs.settings ?? []).map((tab) => one(tab.id, tab.label, "settings", tab.id)),
+  },
+  {
+    id: "admin",
+    label: "Admin",
+    icon: ShieldCheck,
+    tabs: [one("system", "System health", "system", null), one("diagnostics", "Diagnostics", "diagnostics", null), one("audit", "Audit log", "audit", null)],
+  },
+];
+
+/** The four areas in daily use: the top of the sidebar, and the phone's footer. */
+export const mainAreas = areas.slice(0, 4);
+export const otherAreas = areas.slice(4);
+
+export type Place = { area: Area; tab: AreaTab; view: AreaView };
+
+/** Where in the menu a screen sits. */
+export function placeOf(workspace: WorkspaceId, tab: string | null): Place {
+  // A desk's own settings live with the desk; every other settings address is
+  // one of the guided tabs, or a section inside one.
+  const wanted = workspace === "settings" && tab !== "intraday" && tab !== "swing" ? settingsLocation(tab).tab : tab;
+  for (const area of areas) {
+    for (const entry of area.tabs) {
+      const view = entry.views.find((item) => item.workspace === workspace && (item.tab === null || item.tab === wanted));
+      if (view) return { area, tab: entry, view };
+    }
+  }
+  return { area: areas[0], tab: areas[0].tabs[0], view: areas[0].tabs[0].views[0] };
 }

@@ -1124,56 +1124,56 @@ const MOCK_HISTORY_TRADE_DETAIL = {
 };
 
 /**
- * Navigate the restructured shell.
+ * Opens a screen through the menu.
  *
- * Primary workspaces are in the sidebar; the views that used to be their own
- * menu entries are now tabs inside them, and everything diagnostic lives under
- * a collapsed "Admin & diagnostics" section. Tests say where they are going in
- * those terms rather than clicking a label and hoping it is still top-level.
+ * A screen is [area, tab, view]: the entry in the menu, the tab under the
+ * title, and, for a tab holding several views, the smaller strip beneath it.
+ * Tests name a screen by what it is; this says where the menu keeps it.
  */
-const ADMIN_WORKSPACES = new Set([
-  "Diagnostics",
-  "System health",
-  "Audit log",
-]);
-
-// Stage 3D regrouped Settings into six guided tabs; the old tab names are sections now.
-const SETTINGS_ROUTES: Record<string, [string, string?]> = {
-  General: ["Desks & Trading"],
-  "Intraday trading": ["Desks & Trading", "Intraday trading"],
-  "Swing trading": ["Desks & Trading", "Swing trading"],
-  Connections: ["Brokers & Data Hub"],
-  "Market data": ["Brokers & Data Hub", "Market data feed"],
-  Charges: ["Charges & Rate Cards"],
-  Alerts: ["Notifications & Approvals"],
-  Sessions: ["Account, Access & Backups", "My sessions"],
-  Users: ["Account, Access & Backups"],
-  "Setup checklist": ["Setup & Status"],
+const PLACES: Record<string, [string, string?, string?]> = {
+  Dashboard: ["Home"],
+  "Scanner & Universe": ["Intraday", "Scanner"],
+  "Scanner & Universe/Scanner": ["Intraday", "Scanner", "Live scan"],
+  Strategies: ["Intraday", "Strategies"],
+  "Orders & Positions": ["Intraday", "Orders"],
+  "Orders & Positions/Orders": ["Intraday", "Orders", "Order book"],
+  History: ["Intraday", "Reports", "All trades"],
+  Reports: ["Intraday", "Reports"],
+  Risk: ["Intraday", "Risk"],
+  "Swing desk": ["Swing", "Dashboard"],
+  "Swing desk/Backtest": ["Swing", "Backtest"],
+  "Swing desk/Data & events": ["Swing", "Backtest", "Data & events"],
+  "Monthly portfolio": ["Portfolio"],
+  "Monthly portfolio/Overview": ["Portfolio", "Dashboard"],
+  "Monthly portfolio/Live (real money)": ["Portfolio", "Month plan"],
+  "Monthly portfolio/Sleeve planner": ["Portfolio", "Research", "Sleeve planner"],
+  "Monthly portfolio/Backtest": ["Portfolio", "Research", "Backtest"],
+  "Research Lab": ["Research"],
+  "Research Lab/Backtesting": ["Research", "Experiments"],
+  Settings: ["Settings"],
+  "Settings/General": ["Settings", "Desks & Trading"],
+  "Settings/Intraday trading": ["Intraday", "Settings"],
+  "Settings/Swing trading": ["Swing", "Settings"],
+  "Settings/Connections": ["Settings", "Brokers & Data Hub"],
+  "Settings/Charges": ["Settings", "Charges & Rate Cards"],
+  "Settings/Alerts": ["Settings", "Notifications & Approvals"],
+  "Settings/Sessions": ["Settings", "Account, Access & Backups"],
+  "Settings/Users": ["Settings", "Account, Access & Backups"],
+  Diagnostics: ["Admin", "Diagnostics"],
+  "System health": ["Admin", "System health"],
+  "Audit log": ["Admin", "Audit log"],
 };
 
-// Stage 3D: Research Lab went from seven tabs to four.
-const RESEARCH_ROUTES: Record<string, [string, string?]> = {
-  Overview: ["Studies"],
-  Backtesting: ["Experiments", "Backtests"],
-  Datasets: ["Data & jobs"],
-  Jobs: ["Data & jobs"],
-};
+const menu = (page: Page) => page.getByRole("navigation", { name: "Main menu" });
 
 async function go(page: Page, workspace: string, tab?: string) {
-  if (ADMIN_WORKSPACES.has(workspace)) {
-    await page.getByRole("button", { name: "Admin & diagnostics" }).click();
-  }
-  await page.getByRole("button", { name: workspace, exact: true }).click();
-  const route = workspace === "Settings" && tab ? SETTINGS_ROUTES[tab] : workspace === "Research Lab" && tab ? RESEARCH_ROUTES[tab] : undefined;
-  if (route) {
-    await page.getByRole("tab", { name: route[0], exact: true }).click();
-    if (route[1]) {
-      const strip = workspace === "Settings" ? "settings-sections" : "research-sections";
-      await page.getByTestId(strip).getByRole("button", { name: route[1], exact: true }).click();
-    }
-    return;
-  }
-  if (tab) await page.getByRole("tab", { name: tab, exact: true }).click();
+  const known = PLACES[tab ? `${workspace}/${tab}` : workspace];
+  const [area, top, view] = known ?? [...PLACES[workspace].slice(0, 2), tab];
+  await menu(page).getByRole("button", { name: area, exact: true }).click();
+  if (top) await page.getByRole("tablist", { name: area, exact: true }).getByRole("tab", { name: top, exact: true }).click();
+  if (view) await page.getByRole("tablist", { name: top, exact: true }).getByRole("tab", { name: view, exact: true }).click();
+  if (tab === "Backtesting") await page.getByTestId("research-sections").getByRole("button", { name: "Backtests", exact: true }).click();
+  if (tab === "Sessions") await page.getByTestId("settings-sections").getByRole("button", { name: "My sessions", exact: true }).click();
 }
 
 test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
@@ -1192,7 +1192,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
 
     await page.goto("/");
 
-    await expect(page.getByText("Sidra Command Center")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
     expect(refreshCalls).toBe(1);
   });
 
@@ -1237,7 +1237,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     // A viewer sees the settings and can change none of them.
     await expect(page.getByLabel("Live broker")).toBeDisabled();
     await expect(page.getByRole("button", { name: "Turn off" })).toHaveCount(0);
-    await page.getByTestId("settings-sections").getByRole("button", { name: "Intraday trading", exact: true }).click();
+    await go(page, "Settings", "Intraday trading");
     await expect(page.getByLabel("Use intraday leverage")).toBeDisabled();
     await page.getByRole("button", { name: "Daily limits" }).click();
     await expect(page.locator('input[type="number"]').first()).toBeDisabled();
@@ -1251,7 +1251,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await page.goto("/");
 
     // Check dashboard loaded
-    await expect(page.getByText("Sidra Command Center")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
     await expect(page.getByText("PAPER", { exact: true }).first()).toBeVisible();
 
     // Trigger Start Scanner
@@ -1381,7 +1381,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(page.getByTestId("summary-intraday")).toBeVisible();
     await expect(page.getByTestId("summary-swing")).toContainText("₹750");
     await page.getByTestId("summary-intraday").getByRole("button", { name: "Open settings" }).click();
-    await expect(page.getByRole("heading", { name: "Desks & Trading › Intraday", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Intraday settings", exact: true })).toBeVisible();
 
     // What the settings actually permit, shown above the inputs that set them.
     await expect(page.getByRole("heading", { name: "Effective limits" })).toBeVisible();
@@ -1546,7 +1546,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     // a button inside the tablist element would be announced as "tab 3 of 3"
     // to a screen reader, which is a lie told only to people who cannot see it.
     await expect(page.locator(".workspace-tabs").getByRole("button", { name: "Live", exact: true })).toBeVisible();
-    await expect(page.getByRole("tab")).toHaveCount(2);
+    await expect(page.getByRole("tablist", { name: "Orders" }).getByRole("tab")).toHaveCount(2);
 
     // And nowhere else: it is a control for this screen, not for the shell.
     await go(page, "History");
@@ -2024,7 +2024,8 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     // Paper by default, and it says so rather than letting a simulated figure
     // be read as money.
     await expect(page.getByText(/Simulated trades only/)).toBeVisible();
-    expect(asked.at(-1)).toContain("mode=PAPER");
+    // Polled: Home asks for LIVE days of its own just before this screen opens.
+    await expect.poll(() => asked.at(-1)).toContain("mode=PAPER");
 
     await page.getByRole("button", { name: "Live", exact: true }).click();
     await expect(page.getByText(/Only the trades that reached a broker/)).toBeVisible();
@@ -2282,40 +2283,43 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(page.getByRole("row").filter({ hasText: "rs-pullback-v1@4" })).toContainText("−₹231.55");
   });
 
-  test("9. Navigation: consolidated workspaces with nothing that renders \"unavailable\"", async ({ page }) => {
+  test("9. Navigation: one area for each desk, and nothing kept twice", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/");
-
-    // Primary Trading & Portfolio group keeps the consolidated 8 workspaces;
-    // Monthly portfolio promoted to #2 while Settings sits under Configuration.
-    const primary = page.locator("aside .space-y-1").first().getByRole("button");
-    await expect(primary).toHaveText([
-      "Dashboard",
-      "Monthly portfolio",
-      "Strategies",
-      "Scanner & Universe",
-      "Orders & Positions",
-      "History",
-      "Reports",
-      "Risk",
-    ]);
-    await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
-
-    // The three placeholders that rendered a "planned workspace" page are gone,
-    // as are the two entries that were second copies of a screen.
-    for (const gone of ["Performance", "Automation Rules", "Users", "Assisted Trading", "Telegram", "Journal"]) {
-      await expect(page.getByRole("button", { name: gone, exact: true })).toHaveCount(0);
-    }
-    await expect(page.getByText("Soon")).toHaveCount(0);
+    await expect(menu(page).getByRole("button")).toHaveText(["Home", "Intraday", "Swing", "Portfolio", "Research", "Settings", "Admin"]);
+    const tabs = async (area: string) => {
+      await menu(page).getByRole("button", { name: area, exact: true }).click();
+      return page.getByRole("tablist", { name: area, exact: true }).getByRole("tab");
+    };
+    await expect(await tabs("Intraday")).toHaveText(["Scanner", "Strategies", "Orders", "Reports", "Risk", "Settings"]);
+    await expect(await tabs("Swing")).toHaveText(["Dashboard", "Tomorrow's plan", "Live desk", "Reports", "Backtest", "Settings"]);
+    await expect(await tabs("Portfolio")).toHaveText(["Dashboard", "Month plan", "Books", "Reports", "Research", "Settings"]);
+    await expect(await tabs("Admin")).toHaveText(["System health", "Diagnostics", "Audit log"]);
   });
 
-  test("9b. Navigation: diagnostics are collapsed until asked for", async ({ page }) => {
+  test("9b. Navigation: an address from before the desks had their own tabs still opens its screen", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
-    await page.goto("/");
+    for (const [address, area, tab] of [
+      ["orders/positions", "Intraday", "Orders"],
+      ["history/trades", "Intraday", "Reports"],
+      ["settings/intraday", "Intraday", "Settings"],
+      ["settings/swing", "Swing", "Settings"],
+      ["portfolio/live", "Portfolio", "Month plan"],
+      ["settings/users", "Settings", "Account, Access & Backups"],
+      ["scheduler", "Admin", "System health"],
+    ]) {
+      await page.goto(`/#${address}`);
+      await page.reload();
+      await expect(page.getByRole("heading", { level: 1, name: area })).toBeVisible();
+      await expect(page.getByRole("tablist", { name: area, exact: true }).getByRole("tab", { name: tab, exact: true })).toHaveAttribute("aria-selected", "true");
+    }
+  });
 
-    await expect(page.getByRole("button", { name: "System health", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "Admin & diagnostics" }).click();
-    await expect(page.getByRole("button", { name: "System health", exact: true })).toBeVisible();
+  test("9b-1. Navigation: Stop is on every screen and opens the emergency controls", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.goto("/#portfolio/overview");
+    await page.getByTitle("Open emergency controls").click();
+    await expect(page.getByRole("heading", { name: "Risk", exact: true })).toBeVisible();
   });
 
   test("9c. Navigation: a tab changes the view without leaving the workspace", async ({ page }) => {
@@ -2323,11 +2327,11 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await page.goto("/");
 
     await go(page, "Orders & Positions");
-    await expect(page.getByRole("tab", { name: "Orders" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Order book" })).toHaveAttribute("aria-selected", "true");
     await page.getByRole("tab", { name: "Positions" }).click();
     await expect(page.getByRole("tab", { name: "Positions" })).toHaveAttribute("aria-selected", "true");
     // Still in the same workspace; the tabs did not navigate away.
-    await expect(page.getByRole("tab", { name: "Orders" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Order book" })).toBeVisible();
   });
 
   test("9d. Navigation: leaving a workspace and returning lands on its first tab", async ({ page }) => {
@@ -2337,7 +2341,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await go(page, "Orders & Positions", "Positions");
     await go(page, "Risk");
     await go(page, "Orders & Positions");
-    await expect(page.getByRole("tab", { name: "Orders" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Order book" })).toHaveAttribute("aria-selected", "true");
   });
 
   test("9d-1. Settings: the entry slippage cap is adjustable without touching a file", async ({ page }) => {
@@ -2680,20 +2684,21 @@ test.describe("Trading desks", () => {
     await setupMockRoutes(page, "ADMIN");
     await mockDesks(page, { intraday: true, swing: false });
     await page.goto("/");
-    await expect(page.getByRole("button", { name: "Scanner & Universe", exact: true })).toBeVisible();
+    await expect(menu(page).getByRole("button", { name: "Intraday", exact: true })).toBeVisible();
     await expect(page.getByTestId("scanner-card")).toBeVisible();
     await expect(page.getByTestId("desk-banner")).toHaveCount(0);
   });
 
-  test("intraday off hides the intraday screens and says what still runs", async ({ page }) => {
+  test("intraday off is said on the desk itself, whose record and settings stay reachable", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await mockDesks(page, { intraday: false, swing: true });
     await page.goto("/");
     const banner = page.getByTestId("desk-banner");
     await expect(banner).toContainText("Intraday trading is off");
     await expect(banner).toContainText("keep their stops");
-    await expect(page.getByRole("button", { name: "Scanner & Universe", exact: true })).toHaveCount(0);
     await expect(page.getByTestId("scanner-card")).toHaveCount(0);
+    await go(page, "History");
+    await expect(page.getByTestId("desk-state")).toHaveText("Off");
     await shot(page, "desk-intraday-off");
   });
 
@@ -2859,11 +2864,12 @@ async function mockSwing(page: Page) {
 }
 
 test.describe("Swing desk (paper)", () => {
-  test("is not in the menu while the swing desk is off", async ({ page }) => {
+  test("says Off while the swing desk is off", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await mockDesks(page, { intraday: true, swing: false });
     await page.goto("/");
-    await expect(page.getByRole("button", { name: "Swing desk", exact: true })).toHaveCount(0);
+    await go(page, "Swing desk");
+    await expect(page.getByTestId("desk-state")).toHaveText("Off");
   });
 
   test("shows the paper portfolio, plan and history, marked paper only", async ({ page }) => {
@@ -2871,7 +2877,7 @@ test.describe("Swing desk (paper)", () => {
     await mockDesks(page, { intraday: true, swing: true });
     await mockSwing(page);
     await page.goto("/");
-    await page.getByRole("button", { name: "Swing desk", exact: true }).click();
+    await go(page, "Swing desk");
 
     const screen = page.getByTestId("swing-workspace");
     await expect(screen).toContainText("Paper only.");
@@ -2888,7 +2894,7 @@ test.describe("Swing desk (paper)", () => {
     await expect(plan).toContainText("412.4");
     await shot(page, "swing-plan");
 
-    await page.getByRole("tab", { name: "History", exact: true }).click();
+    await page.getByRole("tab", { name: "Reports", exact: true }).click();
     const history = page.getByTestId("swing-history");
     await expect(history).toContainText("Trailing exit");
     await expect(history).toContainText("Not bought: Opened too far above the buy level");
@@ -2921,7 +2927,7 @@ test.describe("Swing desk (paper)", () => {
       await route.fulfill({ json: { ...view, plan: { ...plan, status: "APPROVED" } } });
     });
     await page.goto("/");
-    await page.getByRole("button", { name: "Swing desk", exact: true }).click();
+    await go(page, "Swing desk");
     await page.getByRole("tab", { name: "Live desk", exact: true }).click();
     await expect(page.getByTestId("swing-live-status")).toContainText("Live: real money on Upstox.");
     await expect(page.getByTestId("swing-live-line-1")).toContainText("BEL");
@@ -3358,11 +3364,13 @@ test.describe("Connections", () => {
 });
 
 test.describe("Swing trading settings", () => {
-  test("the section shows only while the swing desk is on", async ({ page }) => {
+  test("each desk's settings are in its own tab, and the shared ones link to them", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/#settings/general");
-    await expect(page.getByTestId("settings-sections").getByRole("button", { name: "Intraday trading" })).toBeVisible();
-    await expect(page.getByTestId("settings-sections").getByRole("button", { name: "Swing trading" })).toHaveCount(0);
+    await expect(page.getByTestId("settings-sections")).toHaveCount(0);
+    await page.getByTestId("summary-swing").getByRole("button").click();
+    await expect(page.getByRole("heading", { level: 1, name: "Swing" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Swing settings" })).toBeVisible();
   });
 
   test("capital and limits are set from the screen, and a save needs a reason", async ({ page }) => {
@@ -4065,6 +4073,25 @@ test.describe("On a phone", () => {
     }
   });
 
+  test("the footer holds the desks, and More the rest", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await page.goto("/");
+    const footer = page.getByTestId("mobile-nav");
+    await expect(footer.getByRole("button")).toHaveText(["Home", "Intraday", "Swing", "Portfolio", "More"]);
+    await footer.getByRole("button", { name: "Swing" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Swing" })).toBeVisible();
+    await expect(footer.getByRole("button", { name: "Swing" })).toHaveAttribute("aria-current", "page");
+    await footer.getByRole("button", { name: "More" }).click();
+    const more = page.getByRole("dialog", { name: "More" });
+    await shot(page, "phone-more");
+    await more.getByRole("button", { name: "Settings" }).click();
+    await expect(more).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+    // The page can be scrolled until its end is clear of the footer.
+    const clear = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector(".page-body") as Element).paddingBottom) >= (document.querySelector(".mobile-nav") as HTMLElement).offsetHeight);
+    expect(clear).toBe(true);
+  });
+
   test("a table is a stack of cards that name every value", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/#history/trades");
@@ -4153,7 +4180,7 @@ test.describe("Research Lab", () => {
     await setupMockRoutes(page, "ADMIN");
     await mockResearch(page, holdoutBodies);
     await page.goto("/");
-    await page.getByRole("button", { name: "Research Lab", exact: true }).click();
+    await go(page, "Research Lab");
     await expect(page.getByText("How an experiment decides")).toBeVisible();
     await expect(page.getByTestId("worker-code")).toHaveText("Same code as the NAS (3bfba5c).");
 
@@ -4196,7 +4223,7 @@ test.describe("Research Lab studies", () => {
       ] }),
     );
     await page.goto("/");
-    await page.getByRole("button", { name: "Research Lab", exact: true }).click();
+    await go(page, "Research Lab");
     await page.getByRole("tab", { name: "Studies", exact: true }).click();
     await expect(page.getByTestId("studies-list").getByRole("article")).toHaveCount(3);
     await expect(page.getByTestId("study-lab-exp-1")).toContainText("Lab experiment");
@@ -4260,7 +4287,7 @@ test.describe("Research Lab dataset builds", () => {
       return route.fulfill({ status: 202, json: { id: "job-10", job_type: "backfill", status: "QUEUED" } });
     });
     await page.goto("/");
-    await page.getByRole("button", { name: "Research Lab", exact: true }).click();
+    await go(page, "Research Lab");
     await page.getByRole("tab", { name: "Data & jobs", exact: true }).click();
 
     await expect(page.getByTestId("dataset-build-nifty200-1m-2022")).toContainText("373 of 11,799 files");
@@ -4314,9 +4341,6 @@ test.describe("Menu after the 4 Dec tidy", () => {
     await setupMockRoutes(page, "ADMIN");
     await mockDesks(page, { intraday: true, swing: true });
     await page.goto("/");
-    await expect(page.getByRole("button", { name: "Swing desk", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Monthly portfolio", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Admin & diagnostics" }).click();
     await expect(page.getByRole("button", { name: "Backtesting", exact: true })).toHaveCount(0);
     await go(page, "Research Lab", "Backtesting");
     await expect(page.getByRole("heading", { name: "Backtesting lab", exact: true })).toBeVisible();
@@ -4602,18 +4626,15 @@ test.describe("Stage 3B navigation declutter & consolidated admin views", () => 
     });
 
     await page.goto("/");
-    await page.getByRole("button", { name: "Admin & diagnostics" }).click();
-    await expect(page.getByRole("button", { name: "System health", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Audit log", exact: true })).toBeVisible();
     for (const removed of ["OMS", "Shadow comparison", "Live readiness", "Upstox console", "Firstock console", "Scheduler"]) {
       await expect(page.getByRole("button", { name: removed, exact: true })).toHaveCount(0);
     }
 
-    await page.getByRole("button", { name: "System health", exact: true }).click();
+    await go(page, "System health");
     await expect(page.getByTestId("portfolio-streamer-card")).toContainText("Upstox Portfolio Streamer");
     await expect(page.getByTestId("scheduler-jobs-table")).toContainText("Live exit sweep");
 
-    await page.getByRole("button", { name: "Audit log", exact: true }).click();
+    await go(page, "Audit log");
     await expect(page.getByTestId("audit-panel")).toContainText("2 events matched");
     await page.getByRole("button", { name: "Live & safety", exact: true }).click();
     await expect(page.getByTestId("audit-panel")).toContainText("1 event matched");
@@ -4789,7 +4810,8 @@ test.describe("Navigation and links", () => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/");
     await page.getByTitle("Collapse sidebar").click();
-    await page.getByTitle("Audit log").click();
+    await page.getByTitle("Admin").click();
+    await page.getByRole("tab", { name: "Audit log", exact: true }).click();
     await expect(page.getByTestId("audit-panel")).toBeVisible();
   });
 
