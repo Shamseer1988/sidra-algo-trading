@@ -5,7 +5,7 @@ import { ShieldAlert } from "lucide-react";
 import type { PaperDay, PaperSignal, SafetyStatus, ScannerStatus, TradingControls } from "../../components/api";
 import { formatPrice } from "../../lib/formatting";
 import { istDate, strategyLabel } from "../../lib/strategy-names";
-import { DayGlance } from "../dashboard/day-glance";
+import { DayGlance } from "./day-glance";
 import { ScannerCard } from "../dashboard/scanner-card";
 import { rupees } from "../history/money";
 import { MonthPanel } from "./month-panel";
@@ -47,7 +47,6 @@ export function IntradayDashboard({
         onOpenOrders={onOpenPositions}
         onOpenHistory={onOpenHistory}
         onOpenReports={onOpenStrategies}
-        bars={false}
         middle={(paper) => (
           <>
             <ScannerCard scanner={scanner} safety={safety} signals={signals} canOperate={canOperate} onStart={onStart} onStop={onStop} />

@@ -259,6 +259,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .workspace-tabs-small .workspace-tab:hover { background: var(--row-hover); }
   .workspace-tabs-small .workspace-tab-active, .workspace-tabs-small .workspace-tab-active:hover { background: var(--primary-soft); color: var(--primary); }
   .page-body { padding-bottom: calc(96px + env(safe-area-inset-bottom)); @apply mx-auto max-w-[1600px] px-4 pt-4 sm:px-6 sm:pt-5 lg:pb-8; }
+  .desk-card-name { @apply inline-block rounded-md px-2.5 py-1 text-sm font-extrabold; background: var(--desk-soft); color: var(--desk); }
+  .desk-card[data-desk="intraday"] { --desk: #1f5fae; --desk-soft: #e3effb; }
+  .desk-card[data-desk="swing"] { --desk: #6a47b0; --desk-soft: #eee8fa; }
+  .desk-card[data-desk="portfolio"] { --desk: #9a4f12; --desk-soft: #fcebdc; }
+  :root[data-theme="dark"] .desk-card[data-desk="intraday"] { --desk: #7db4f5; --desk-soft: rgba(125, 180, 245, .15); }
+  :root[data-theme="dark"] .desk-card[data-desk="swing"] { --desk: #c0a6f5; --desk-soft: rgba(192, 166, 245, .15); }
+  :root[data-theme="dark"] .desk-card[data-desk="portfolio"] { --desk: #f2b27c; --desk-soft: rgba(242, 178, 124, .14); }
   .stop-button { border: 1px solid color-mix(in srgb, var(--negative) 32%, transparent); background: color-mix(in srgb, var(--negative) 7%, var(--surface)); color: var(--negative); @apply inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-extrabold; }
   .mobile-nav { background: var(--surface); border-top: 1px solid var(--glass-border); padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); @apply fixed inset-x-0 bottom-0 z-30 mx-auto grid grid-cols-5; }
   .mobile-nav button { color: var(--muted); @apply grid min-h-[54px] place-content-center justify-items-center gap-1 rounded-md text-xs font-bold; }

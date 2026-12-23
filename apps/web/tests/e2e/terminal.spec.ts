@@ -1495,6 +1495,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
   test("2z. Dashboard: live and paper are separate cards, and the period switch re-ranks strategies", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/");
+    await go(page, "Intraday");
     const live = page.getByRole("article", { name: "Live today" });
     await expect(live).toContainText("₹685.00");
     await expect(live).not.toContainText("110.25");
@@ -1524,6 +1525,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
       });
     });
     await page.goto("/");
+    await go(page, "Intraday");
     const strip = page.getByTestId("day-strip");
     await expect(strip).toContainText("Tomorrow closed: Guru Nanak Jayanti. Next:");
     await expect(strip).toContainText(`3 of ${MOCK_CONTROLS.maximum_daily_trades}`);
@@ -1561,6 +1563,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await setupMockRoutes(page, "ADMIN");
     await page.route("**/api/v1/paper/day*", async (route) => route.fulfill({ status: 500, json: { detail: "no" } }));
     await page.goto("/");
+    await go(page, "Intraday");
     await expect(page.getByRole("article", { name: "Live today" })).toContainText("₹685.00");
     await expect(page.getByRole("article", { name: "Paper today" })).toContainText("Could not be read");
   });
@@ -2737,7 +2740,7 @@ test.describe("Trading desks", () => {
     await page.getByRole("button", { name: "Close this notice" }).click();
     await expect(page.getByTestId("desk-banner")).toHaveCount(0);
     await page.reload();
-    await expect(page.getByTestId("day-glance")).toBeVisible();
+    await expect(page.getByTestId("desk-cards")).toBeVisible();
     await expect(page.getByTestId("desk-banner")).toHaveCount(0);
     await mockDesks(page, { intraday: false, swing: true });
     await page.reload();
@@ -4541,23 +4544,40 @@ async function mockStage3cPortfolio(page: Page) {
 }
 
 test.describe("Stage 3C flagship dashboard & Monthly portfolio pro", () => {
-  test("the dashboard leads with the portfolio hero, and the desk banner knows the portfolio desk is on", async ({ page }) => {
+  test("Home shows each desk on its own card, what needs you, and never adds paper to real money", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await mockDesks(page, { intraday: false, swing: false });
+    await mockSwing(page);
     await mockStage3cPortfolio(page);
     await page.goto("/");
-    const hero = page.getByTestId("portfolio-hero");
-    await expect(hero).toContainText("V3_SHARPE_MOM20");
-    await expect(hero).toContainText("Manual (Zerodha Kite)");
-    await expect(page.getByTestId("hero-book-value")).toContainText("14,52,000");
-    await expect(hero).toContainText("21.4%");
-    await expect(page.getByTestId("hero-next-action")).toContainText("Next: Place / send on Kite.");
-    await expect(hero.getByTestId("execution-stepper").locator('[aria-current="step"]')).toContainText("Place on Kite");
+    const desk = (name: string) => page.getByRole("article", { name: `${name} desk` });
+    await expect(desk("Intraday")).toContainText("Paper today, after charges");
+    await expect(desk("Intraday")).toContainText("+₹110.25");
+    await expect(desk("Intraday")).toContainText("+₹685.00");
+    await expect(desk("Intraday")).toContainText("Off");
+    await expect(desk("Swing")).toContainText("1 of 5");
+    await expect(desk("Portfolio")).toContainText("14,52,000");
+    await expect(page.getByTestId("needs-you")).toContainText("Portfolio: Place / send on Kite");
     await expect(page.getByTestId("desk-banner")).toContainText("Only the Monthly portfolio desk is on");
-    await expect(page.getByTestId("intraday-strip")).toHaveCount(0);
+    await expect(page.getByTestId("scanner-card")).toHaveCount(0);
     await expect(page.getByTestId("safety-perimeter")).toContainText("Emergency protection");
-    await hero.getByRole("button", { name: "Open portfolio" }).click();
+    await shot(page, "home");
+    await page.getByTestId("needs-you").getByRole("button", { name: /Place \/ send/ }).click();
+    await expect(page.getByTestId("portfolio-live")).toBeVisible();
+    await go(page, "Dashboard");
+    await desk("Portfolio").getByRole("button", { name: "Open portfolio" }).click();
     await expect(page.getByTestId("portfolio-overview")).toBeVisible();
+  });
+
+  test("Home asks for approval of a live swing plan, and one unread desk does not blank the others", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockStage3cPortfolio(page);
+    await page.route("**/api/v1/swing/summary", async (route: Route) => route.fulfill({ status: 500, json: { detail: "no" } }));
+    await page.route("**/api/v1/swing/live", async (route: Route) => route.fulfill({ json: { settings: {}, defaults: {}, live_strategies: [], book: null, today: "2027-01-05", plan: { id: "p", created_on: "2027-01-04", for_session: "2027-01-05", status: "PROPOSED", lines: [], refused: [], warnings: [] } } }));
+    await page.goto("/");
+    await expect(page.getByTestId("needs-you")).toContainText("approve or refuse the live plan");
+    await expect(page.getByRole("article", { name: "Swing desk" })).toContainText("Could not be read");
+    await expect(page.getByRole("article", { name: "Intraday desk" })).toContainText("+₹110.25");
   });
 
   test("the portfolio overview shows curves, holdings with tax terms, sectors, ledger and the export", async ({ page }) => {
@@ -4884,7 +4904,7 @@ test.describe("Background refresh", () => {
     await page.routeWebSocket("**/api/v1/events/scanner", (socket) => { sockets.push(socket); });
 
     await page.goto("/");
-    await expect(page.getByTestId("portfolio-hero")).toContainText("V3_SHARPE_MOM20");
+    await expect(page.getByRole("article", { name: "Portfolio desk" })).toContainText("14,52,000");
     await expect.poll(() => sockets.length).toBeGreaterThan(0);
     // React's development mode mounts twice; what matters is that polling adds none.
     const opened = sockets.length;
