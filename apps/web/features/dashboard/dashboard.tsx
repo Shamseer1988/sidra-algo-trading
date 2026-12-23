@@ -1,15 +1,9 @@
-import {
-  Activity,
-  LockKeyhole,
-  Radio,
-  ShieldAlert,
-  ShieldCheck,
-  TriangleAlert,
-} from "lucide-react";
+import { type Activity, LockKeyhole, ShieldAlert, ShieldCheck } from "lucide-react";
 
 import type { PaperSignal, PortfolioLive, SafetyStatus, ScannerStatus, TradingControls } from "../../components/api";
 
 import { DayGlance } from "./day-glance";
+import { ScannerCard } from "./scanner-card";
 import { PortfolioHero } from "./portfolio-hero";
 
 type Service = readonly [string, { status: string; detail: string }, typeof Activity];
@@ -74,10 +68,6 @@ export function Dashboard({
     ? "Every readiness gate passed and an administrator has armed submission. Real orders can reach the broker."
     : "The broker order path exists but at least one readiness gate is holding it shut.";
 
-  const alerted = signals.filter((signal) => signal.status === "PAPER_ALERTED").length;
-  const longSignals = signals.filter((signal) => signal.side === "LONG").length;
-  const shortSignals = signals.length - longSignals;
-
   return (
     <section>
       {safety.emergency_stop_active && (
@@ -92,24 +82,7 @@ export function Dashboard({
       {intraday && (
         <section data-testid="intraday-strip">
           <DayGlance revision={revision} controls={controls} onRefresh={onRefresh} onOpenOrders={onOpenOrders} onOpenHistory={onOpenHistory} onOpenReports={onOpenReports} />
-          <article className="panel mt-4 flex flex-wrap items-center gap-4 px-5 py-4" data-testid="scanner-card">
-            <div className="min-w-0 flex-1">
-              <p className="eyebrow">Today&apos;s intraday · scanner</p>
-              <p className="mt-1 text-sm text-slate-400">{scanner.detail}</p>
-              <p className="mt-1 text-xs text-slate-500">{signals.length} recent signals ({longSignals} long · {shortSignals} short) · {alerted} alerts confirmed on Telegram</p>
-            </div>
-            <span className={`status-pill ${statusClass(scanner.status)}`}><Radio className="h-3 w-3" />{scanner.status}</span>
-            {canOperate && (
-              <div className="flex flex-wrap gap-2">
-                <button className="primary-button" disabled={scanner.status === "RUNNING" || safety.emergency_stop_active} onClick={onStart}>
-                  <Activity className="h-4 w-4" />Start scanner
-                </button>
-                <button className="secondary-button" disabled={scanner.status === "STOPPED"} onClick={onStop}>
-                  <TriangleAlert className="h-4 w-4" />Stop scanner
-                </button>
-              </div>
-            )}
-          </article>
+          <div className="mt-4"><ScannerCard scanner={scanner} safety={safety} signals={signals} canOperate={canOperate} onStart={onStart} onStop={onStop} /></div>
         </section>
       )}
 

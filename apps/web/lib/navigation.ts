@@ -10,6 +10,7 @@ import { ChartPie, FlaskConical, House, Settings2, ShieldCheck, TrendingUp, Wave
  */
 export type WorkspaceId =
   | "dashboard"
+  | "intraday"
   | "portfolio"
   | "strategies"
   | "scanner"
@@ -28,7 +29,7 @@ export type WorkspaceTab = { id: string; label: string };
 
 /** Every workspace, for telling a real address from an old or mistyped one. */
 const WORKSPACES: readonly WorkspaceId[] = [
-  "dashboard", "portfolio", "strategies", "scanner", "orders", "history", "reports",
+  "dashboard", "intraday", "portfolio", "strategies", "scanner", "orders", "history", "reports",
   "risk", "research", "swing", "settings", "diagnostics", "system", "audit",
 ];
 
@@ -161,6 +162,7 @@ export const areas: Area[] = [
     label: "Intraday",
     icon: TrendingUp,
     tabs: [
+      one("dashboard", "Dashboard", "intraday", null),
       several(
         "scanner",
         "Scanner",
