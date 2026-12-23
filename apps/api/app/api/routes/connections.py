@@ -47,7 +47,8 @@ class UpstoxView(BaseModel):
     account: str = upstox_accounts.PRIMARY
     label: str = upstox_accounts.LABELS[upstox_accounts.PRIMARY]
     active: bool = True
-    # What this account does today: "Intraday", "Market data", "Swing & portfolio".
+    # What this account does today: "Intraday", "Market data", "Swing", or
+    # "Swing & portfolio" when the monthly portfolio also sends its orders here.
     roles: list[str] = []
 
 
@@ -185,6 +186,21 @@ async def _account_view(settings, account: str, active: str, roles: list[str] | 
     )
 
 
+async def _portfolio_sends_orders(session) -> bool:  # noqa: ANN001
+    """Whether the monthly portfolio's orders go through the swing desk's broker.
+
+    In MANUAL mode the app only plans; Shamseer places the orders himself. A
+    plan approved in Approve & send mode still finishes at the broker after a
+    switch to MANUAL (``portfolio_live.tick``), so it counts until it is done.
+    """
+    from app.services import portfolio_live
+
+    if (await portfolio_live.live_settings(session)).mode != "MANUAL":
+        return True
+    plan = await portfolio_live.current_plan(session)
+    return plan is not None and plan.get("status") in (*portfolio_live.ACTIVE, portfolio_live.CLOSING)
+
+
 async def _account_roles(active: str) -> dict[str, list[str]]:
     """Each Upstox account's jobs today, for its badge. Never raises: a screen must still render."""
     from app.services.desks import SWING_DESK
@@ -196,7 +212,8 @@ async def _account_roles(active: str) -> dict[str, list[str]]:
             if (await selected_live_broker(session) or "").upper() == "UPSTOX":
                 roles[active].insert(0, "Intraday")
             if (await selected_live_broker(session, SWING_DESK) or "").upper() == "UPSTOX":
-                roles.setdefault(await upstox_account_for(session, SWING_DESK), []).append("Swing & portfolio")
+                job = "Swing & portfolio" if await _portfolio_sends_orders(session) else "Swing"
+                roles.setdefault(await upstox_account_for(session, SWING_DESK), []).append(job)
     except Exception:  # noqa: BLE001
         logger.warning("connections.roles_unreadable")
     return roles
@@ -273,6 +290,7 @@ async def _roles(upstox_label: str) -> list[BrokerRole]:
         swing_live = (await live_settings(session)).enabled
         live = (await selected_live_broker(session) or "NONE").upper()
         portfolio = (await selected_live_broker(session, SWING_DESK) or "NONE").upper()
+        portfolio_routed = await _portfolio_sends_orders(session)
         try:
             swing_label = upstox_accounts.LABELS[await upstox_account_for(session, SWING_DESK)]
         except Exception:  # noqa: BLE001 - a screen must still render
@@ -294,10 +312,12 @@ async def _roles(upstox_label: str) -> list[BrokerRole]:
             ),
         ),
         BrokerRole(
-            job="Swing & portfolio desk live orders",
+            job="Swing & portfolio desk live orders" if portfolio_routed else "Swing desk live orders",
             broker=label(portfolio, swing_label),
             note=(
-                "Settings > General: Swing & portfolio desk broker (SAME follows Live broker) and Swing Upstox account."
+                "Settings > Desks & Trading: Swing & portfolio desk broker (SAME follows Live broker) and "
+                "Swing Upstox account."
+                + ("" if portfolio_routed else " The monthly portfolio is in manual mode and sends nothing here.")
             ),
         ),
         BrokerRole(

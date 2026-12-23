@@ -264,7 +264,7 @@ function UpstoxCard({
   const dirty = Object.keys(changes).length > 0 || clear.length > 0;
   const other = accounts.accounts.find((item) => !item.active);
   // The account that is not active logs in and is checked only when the swing
-  // desk trades on it (Settings > General > Swing Upstox account).
+  // desk trades on it (Settings > Desks & Trading > Swing Upstox account).
   const inUse = upstox.active || (upstox.roles ?? []).length > 0;
   const named = upstox.active ? undefined : upstox.account;
 
@@ -382,7 +382,7 @@ function UpstoxCard({
         ))}
         <span className="ml-auto text-xs text-slate-400">
           The active account is the intraday desk&apos;s and carries market data. The other logs in and trades only when the swing desk is
-          set to it (Settings &gt; General &gt; Swing Upstox account).
+          set to it (Settings &gt; Desks &amp; Trading &gt; Swing Upstox account).
         </span>
       </div>
 
