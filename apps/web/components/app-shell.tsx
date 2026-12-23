@@ -156,7 +156,8 @@ export function AppShell() {
     (text: string, kind?: ToastKind) => {
       if (!text) return;
       const id = Date.now() + Math.random();
-      setToasts((current) => [...current.slice(-3), { id, text, kind: kind ?? classifyToast(text) }]);
+      // One card per message: a server that is down fails every read with the same words.
+      setToasts((current) => [...current.filter((item) => item.text !== text).slice(-3), { id, text, kind: kind ?? classifyToast(text) }]);
       window.setTimeout(() => dismissToast(id), 5000);
     },
     [dismissToast],

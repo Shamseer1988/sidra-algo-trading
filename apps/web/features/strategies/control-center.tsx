@@ -463,7 +463,7 @@ function ModeRow({
         </div>
       </td>
       <td className="!whitespace-normal align-top text-xs leading-5 text-slate-400">
-        <div className="min-w-[15rem] max-w-[20rem] whitespace-normal break-words">
+        <div className="max-w-[20rem] whitespace-normal break-words sm:min-w-[15rem]">
           {liveBlocked && mode !== "LIVE" ? `${description} ${liveBlocked}` : description}
         </div>
       </td>

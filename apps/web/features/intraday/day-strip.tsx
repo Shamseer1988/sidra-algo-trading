@@ -95,9 +95,9 @@ export function DayStrip({
       : `Tomorrow closed: ${ahead.tomorrow.reason}${next ? `. Next: ${next}` : ""}`;
 
   return (
-    <div className="flex items-stretch gap-3" data-testid="day-strip">
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-start xl:items-stretch" data-testid="day-strip">
       <h2 className="sr-only">Dashboard</h2>
-      <dl className="panel grid min-w-0 flex-1 gap-px overflow-hidden sm:grid-cols-2 xl:grid-cols-4">
+      <dl className="panel grid min-w-0 flex-1 grid-cols-2 gap-px overflow-hidden xl:grid-cols-4">
         <Cell
           label={`Market · ${dayName(today)}`}
           value={market ? (market.trading_day ? titleCase(market.phase.toLowerCase()) : "Closed today") : "—"}
@@ -122,6 +122,7 @@ export function DayStrip({
       </dl>
       <button onClick={onRefresh} className="secondary-button shrink-0 px-3" aria-label="Refresh state" title="Refresh">
         <RefreshCw className="h-4 w-4" />
+        <span className="sm:hidden">Refresh</span>
       </button>
     </div>
   );
@@ -129,7 +130,7 @@ export function DayStrip({
 
 function Cell({ label, value, note, tone }: { label: string; value: string; note: string; tone?: string }) {
   return (
-    <div className="min-w-0 px-5 py-3.5">
+    <div className="min-w-0 px-4 py-3.5 sm:px-5">
       <dt className="text-xs" style={{ color: "var(--muted)" }}>
         {label}
       </dt>
