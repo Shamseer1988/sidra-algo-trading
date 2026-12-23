@@ -20,7 +20,13 @@ from app.db.session import SessionLocal
 from app.services import results_calendar, watchlist_store
 from app.services.desks import INTRADAY_DESK, desk_enabled
 from app.services.entry_gate import entry_gate
-from app.services.extra_strategies import RESULTS_ORB_VERSION, SIP_CANDIDATE_STATES, SIP_MOMENTUM_VERSION
+from app.services.extra_strategies import (
+    GAP_FADE_5M_VERSION,
+    GF5_ARMED,
+    RESULTS_ORB_VERSION,
+    SIP_CANDIDATE_STATES,
+    SIP_MOMENTUM_VERSION,
+)
 from app.services.market_calculations import CompletedCandle
 from app.services.paper_execution import PaperOrderManager
 from app.services.paper_strategy import AWAITING, SIGNALLED
@@ -894,6 +900,32 @@ class PaperScannerOrchestrator:
             "sip_candidate": facts,
         }
 
+    def _gf5_rank_key(self, candle: CompletedCandle, strategy: StrategyConfiguration) -> str:
+        return f"scanner:gf5:{strategy.id}:v{strategy.version}:{candle.session_date.isoformat()}:rank"
+
+    async def _gf5_register(self, candle: CompletedCandle, strategy: StrategyConfiguration, details: dict) -> None:
+        """Enter a share armed at 9:20 in the day's first 5-minute volume ranking."""
+        key = self._gf5_rank_key(candle, strategy)
+        await self._redis.zadd(key, {candle.instrument_token: float(details["rank"])})
+        await self._redis.expire(key, STATE_TTL_SECONDS)
+
+    async def _gf5_selection(self, candle: CompletedCandle, strategy: StrategyConfiguration) -> dict:
+        """Whether this armed share is among the day's strongest by first 5-minute volume.
+
+        Shares arm only on the candle closing at 9:20 and the ranking is read
+        from the next one on, so the field is complete. A share missing from the
+        ranking is not selected: with no standing it must not take a place.
+        """
+        ranked = await self._redis.zrevrange(self._gf5_rank_key(candle, strategy), 0, -1)
+        position = ranked.index(candle.instrument_token) + 1 if candle.instrument_token in ranked else None
+        top = strategy.top_by_opening_volume
+        return {
+            "gf5_selected": position is not None and position <= top,
+            "gf5_position": position,
+            "gf5_candidates": len(ranked),
+            "gf5_top": top,
+        }
+
     async def _evaluate_strategy(
         self,
         candle: CompletedCandle,
@@ -919,10 +951,15 @@ class PaperScannerOrchestrator:
         is_sip = strategy.strategy_type == SIP_MOMENTUM_VERSION
         if is_sip and prior_state in SIP_CANDIDATE_STATES:
             effective_controls = {**effective_controls, **await self._sip_selection(candle, strategy)}
+        ranks_volume = strategy.strategy_type == GAP_FADE_5M_VERSION and strategy.top_by_opening_volume is not None
+        if ranks_volume and prior_state == GF5_ARMED:
+            effective_controls = {**effective_controls, **await self._gf5_selection(candle, strategy)}
         decision = StrategyRegistry.evaluate(strategy, candle, indicators, nifty, effective_controls, prior_state)
         details = getattr(decision, "details", None)
         if is_sip and decision.next_state in SIP_CANDIDATE_STATES and details:
             await self._sip_register(candle, strategy, details)
+        if ranks_volume and prior_state == AWAITING and decision.next_state == GF5_ARMED and details:
+            await self._gf5_register(candle, strategy, details)
         if details:
             # Structured, so the rank and the facts behind it can be queried
             # from the evaluation and the signal, not parsed out of a sentence.

@@ -1246,7 +1246,12 @@ def evaluate_gap_fade_5m(
     controls: dict,
     prior_state: str = AWAITING,
 ) -> StrategyDecision:
-    """Short a gap-up whose first 5-minute candle is red on 5x volume, once a 1-minute close breaks its low."""
+    """Short a gap-up whose first 5-minute candle is red on 5x volume, once a 1-minute close breaks its low.
+
+    With ``top_by_opening_volume`` set, the scanner -- which alone sees every
+    share -- adds ``gf5_selected`` and ``gf5_position``. When they are absent (a
+    backtest, which replays one share at a time) every armed share may trade.
+    """
     if prior_state == SIGNALLED:
         return StrategyDecision(next_state=SIGNALLED, reason="Instrument already signalled this session")
     if prior_state not in GF5_STATES:
@@ -1293,6 +1298,15 @@ def evaluate_gap_fade_5m(
         return StrategyDecision(
             next_state=GF5_ARMED,
             reason=f"Armed at 09:20: gap {gap:+.2f}%, 5m RVOL {values['rvol']:.2f}x; awaiting close below {values['low']}",
+            details={"rank": float(values["rvol"]), "gap_percent": float(gap), "opening_5m_rvol": float(values["rvol"])},
+        )
+
+    if controls.get("gf5_selected") is False:
+        position = controls.get("gf5_position")
+        standing = f"#{position} of {controls.get('gf5_candidates')}" if position else "unranked"
+        return StrategyDecision(
+            next_state=GF5_DONE,
+            reason=f"Not in today's top {controls.get('gf5_top')} by first 5-minute volume ({standing})",
         )
 
     if candle.close >= values["low"]:

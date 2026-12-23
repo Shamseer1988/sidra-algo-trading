@@ -254,6 +254,9 @@ def plan_trade(
     )
     if exposure_cap > 0:
         quantity = min(quantity, int((exposure_cap / entry).to_integral_value(rounding=ROUND_DOWN)))
+    position_cap = controls.get("max_position_value")
+    if position_cap is not None:
+        quantity = min(quantity, int((Decimal(str(position_cap)) / entry).to_integral_value(rounding=ROUND_DOWN)))
 
     if quantity < 1:
         return None

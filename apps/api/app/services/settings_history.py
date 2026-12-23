@@ -193,6 +193,7 @@ STRATEGY_RISK_CEILINGS = (
     "max_trades_per_day",
     "max_trades_per_side",
     "risk_per_trade_percent",
+    "max_position_value",
 )
 
 

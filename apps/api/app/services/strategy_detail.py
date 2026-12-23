@@ -573,4 +573,6 @@ def configured_limits(configuration: StrategyConfiguration) -> dict[str, object]
         "universe_size": len(configuration.universe),
         "minimum_score": configuration.minimum_score,
         "minimum_rr": configuration.minimum_rr,
+        "max_position_value": configuration.max_position_value,
+        "top_by_opening_volume": configuration.top_by_opening_volume,
     }

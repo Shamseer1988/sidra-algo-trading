@@ -106,6 +106,39 @@ export function StrategyRulesForm({
             onChange={(event) => set("max_trades_per_side", optional(event.target.value))}
           />
         </label>
+        <label className="field-label" title="Entry price times quantity. It only ever makes a trade smaller.">
+          Largest position ₹ (blank = no cap)
+          <input
+            disabled={disabled}
+            className="field-input mt-1"
+            type="number"
+            min="1000"
+            step="1000"
+            value={draft.max_position_value ?? ""}
+            onChange={(event) => set("max_position_value", optional(event.target.value))}
+          />
+          <span className="mt-1 block text-[11px] font-normal normal-case tracking-normal text-slate-500">
+            Full trade value, before leverage. It only ever lowers the quantity.
+          </span>
+        </label>
+        {draft.strategy_type === "gap-fade-5m-v1" && (
+          <label className="field-label">
+            Strongest first 5-minute volume: top N (blank = all)
+            <input
+              disabled={disabled}
+              className="field-input mt-1"
+              type="number"
+              min="1"
+              max="50"
+              step="1"
+              value={draft.top_by_opening_volume ?? ""}
+              onChange={(event) => set("top_by_opening_volume", optional(event.target.value))}
+            />
+            <span className="mt-1 block text-[11px] font-normal normal-case tracking-normal text-slate-500">
+              Ranked at 9:20 AM among the shares that qualify. Only these may trade that day.
+            </span>
+          </label>
+        )}
         {draft.strategy_type === "rs-pullback-v1" && (
           <label className="field-label">
             RS threshold % (blank = built-in)

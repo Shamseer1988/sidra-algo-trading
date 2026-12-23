@@ -100,6 +100,12 @@ class StrategyConfiguration(BaseModel):
     # strategies decoupled from the live account's Rs 2,000 capital cap).
     min_share_price: float | None = Field(default=None, ge=0, le=1_000_000)
     max_share_price: float | None = Field(default=None, ge=0, le=1_000_000)
+    # Rupee ceiling on one position (entry price x quantity). It only ever
+    # lowers the quantity; blank leaves the account's exposure ceiling alone.
+    max_position_value: float | None = Field(default=None, ge=1_000, le=100_000_000)
+    # Gap-Up Fade 5-minute only: trade just the N qualifying shares with the
+    # strongest first 5-minute relative volume. Blank takes signals as they come.
+    top_by_opening_volume: int | None = Field(default=None, ge=1, le=50)
     # Indicator inputs this strategy depends on. A required input that is
     # missing blocks the signal outright rather than scoring it lower: a
     # breakout-retest without volume confirmation is not a weaker version of
@@ -171,7 +177,13 @@ class StrategyConfiguration(BaseModel):
             values["risk_per_trade_percent"] = self.risk_per_trade_percent
         if self.rs_threshold_percent is not None:
             values["rs_threshold_percent"] = self.rs_threshold_percent
-        for key in ("sip_min_session_rvol", "sip_min_move_percent", "sip_stop_daily_atr"):
+        for key in (
+            "sip_min_session_rvol",
+            "sip_min_move_percent",
+            "sip_stop_daily_atr",
+            "max_position_value",
+            "top_by_opening_volume",
+        ):
             if getattr(self, key) is not None:
                 values[key] = getattr(self, key)
         # A per-strategy stop override replaces the account control for this
