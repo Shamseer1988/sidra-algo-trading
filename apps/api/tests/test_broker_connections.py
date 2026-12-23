@@ -255,6 +255,33 @@ async def test_the_view_says_when_the_swing_desk_is_live(monkeypatch):
     assert "approve" in role.note
 
 
+@pytest.mark.parametrize(
+    ("mode", "plan", "badge"),
+    [
+        ("MANUAL", None, "Swing"),
+        ("MANUAL", {"status": "OPEN"}, "Swing"),
+        ("APPROVE_AND_SEND", None, "Swing & portfolio"),
+        # Approved before the switch to manual: it still finishes at this broker.
+        ("MANUAL", {"status": "SENDING"}, "Swing & portfolio"),
+    ],
+)
+async def test_the_account_badge_names_the_portfolio_only_when_it_sends_orders(monkeypatch, mode, plan, badge):
+    from app.services import live_execution_gateway, portfolio_live
+
+    broker = "ZERODHA" if mode == "MANUAL" else "ROUTED"
+    settings = portfolio_live.PortfolioLiveSettings(mode=mode, broker=broker)
+    monkeypatch.setattr(portfolio_live, "live_settings", lambda _s: _async(settings))
+    monkeypatch.setattr(portfolio_live, "current_plan", lambda _s: _async(plan))
+    monkeypatch.setattr(live_execution_gateway, "selected_live_broker", lambda *_a: _async("UPSTOX"))
+    monkeypatch.setattr(live_execution_gateway, "upstox_account_for", lambda *_a: _async("2"))
+    assert await routes._account_roles("1") == {"1": ["Intraday", "Market data"], "2": [badge]}
+    jobs = {role.job: role for role in await routes._roles("Account 1")}
+    if badge == "Swing":
+        assert "manual mode" in jobs["Swing desk live orders"].note
+    else:
+        assert "manual mode" not in jobs["Swing & portfolio desk live orders"].note
+
+
 def test_login_code_cannot_place_and_upstox_orders_ignore_other_brokers():
     # Phase 3 lets the live gateway read Fyers/Firstock screen credentials on
     # purpose. What must stay true: the login module cannot place, and the
