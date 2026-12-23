@@ -2886,7 +2886,7 @@ async function mockSwing(page: Page) {
   await page.route("**/api/v1/swing/summary", async (route: Route) => {
     await route.fulfill({ json: SWING_SUMMARY });
   });
-  await page.route("**/api/v1/swing/history", async (route: Route) => {
+  await page.route("**/api/v1/swing/history*", async (route: Route) => {
     await route.fulfill({ json: SWING_HISTORY });
   });
 }
@@ -2915,6 +2915,8 @@ test.describe("Swing desk (paper)", () => {
     await expect(portfolio).toContainText("CGPOWER");
     await expect(portfolio).toContainText("1.6R");
     await shot(page, "swing-portfolio");
+    await expect(page.getByLabel("Swing desk now")).toContainText("Open risk");
+    await expect(page.getByRole("article", { name: "Next session's plan" })).toContainText("Buy at 412.4");
 
     await page.getByRole("tab", { name: "Tomorrow's plan", exact: true }).click();
     const plan = page.getByTestId("swing-plan");
@@ -2923,6 +2925,9 @@ test.describe("Swing desk (paper)", () => {
     await shot(page, "swing-plan");
 
     await page.getByRole("tab", { name: "Reports", exact: true }).click();
+    const results = page.getByTestId("swing-results");
+    await expect(results).toContainText("Too few to judge a strategy");
+    await expect(results).toContainText("Why trades closed");
     const history = page.getByTestId("swing-history");
     await expect(history).toContainText("Trailing exit");
     await expect(history).toContainText("Not bought: Opened too far above the buy level");
