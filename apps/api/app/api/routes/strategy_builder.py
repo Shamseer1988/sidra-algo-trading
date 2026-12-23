@@ -54,7 +54,7 @@ ABOUT: dict[str, str] = {
     ),
     "gap-fade-5m-v1": (
         "Shorts a gap-up (+1% or more) whose first 5-minute candle is red on 5x its usual volume, on the first "
-        "1-minute close below that candle's low (till 12:15). Stop at its high, target 2R, flat at 3 PM. Paper only."
+        "1-minute close below that candle's low (till 12:15). Stop at its high, target 1.5R, flat at 3 PM. Paper only."
     ),
     "results-orb-v1": (
         "Only on shares whose quarterly results came out overnight: enters on the first 5-minute close beyond the "
@@ -133,15 +133,17 @@ TEMPLATE_OVERRIDES: dict[str, dict] = {
             "stop_atr_multiple": 0.1,
         },
     },
-    # Stop at the first candle's high with no floor, 2R, as tested on 16 December.
+    # Stop at the first candle's high with no floor and never moved. Target 1.5R
+    # since 23 December (2R before): the published rule it follows uses 1.5R.
     "gap-fade-5m-v1": {
         "allowed_sides": ["SHORT"],
         "max_trades_per_day": 3,
         "minimum_score": 0,
-        "minimum_rr": 2.0,
+        "minimum_rr": 1.5,
         "min_share_price": 50.0,
         "exit_rules": {
-            "target_rr": 2.0,
+            "target_rr": 1.5,
+            "trailing_rule": "NONE",
             "square_off_time": "15:00",
             "min_stop_distance_percent": 0.0,
             "stop_atr_multiple": 0.1,

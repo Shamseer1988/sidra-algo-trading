@@ -5,6 +5,7 @@ from decimal import Decimal
 
 import pytest
 
+from app.api.routes.strategy_builder import TEMPLATE_OVERRIDES
 from app.services import extra_strategies as extra
 from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle, opening_5m_candle
 from app.services.paper_strategy import AWAITING, SIGNALLED
@@ -55,6 +56,17 @@ def test_it_arms_at_920_and_shorts_on_the_close_below_the_low():
     assert signal.stop_price == Decimal("395.0")
     assert signal.target_price == Decimal("385.5") - 2 * (Decimal("395.0") - Decimal("385.5"))
     assert signal.quantity == 78
+
+
+def test_the_template_targets_one_and_a_half_r_and_never_moves_the_stop():
+    template = TEMPLATE_OVERRIDES[extra.GAP_FADE_5M_VERSION]
+    assert template["minimum_rr"] == 1.5
+    assert template["exit_rules"]["trailing_rule"] == "NONE"
+    controls = {**CONTROLS, "minimum_rr": template["minimum_rr"], "exit_rules": template["exit_rules"]}
+    signal = extra.evaluate_gap_fade_5m(candle(6, 386.5, 386.6, 385.0, 385.5), indicators(), {}, controls, extra.GF5_ARMED)
+    risk = Decimal("395.0") - Decimal("385.5")
+    assert signal.target_price == Decimal("385.5") - Decimal("1.5") * risk
+    assert signal.quantity * risk <= 750  # 0.75% of 1 lakh
 
 
 @pytest.mark.parametrize(
