@@ -33,6 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import ApplicationSetting, CorporateEvent, SwingPaperPosition
+from app.services.code_changes import change_for
 from app.services.market_calculations import CompletedCandle
 from app.services.swing_backtest import (
     CostModel,
@@ -226,6 +227,24 @@ def restate_for_split(row: SwingPaperPosition, ex_date: date, factor: Decimal, d
     snapshot["adjustments"] = done
     row.snapshot = snapshot
     return True
+
+
+async def move_to_new_codes(session: AsyncSession, day: date) -> list[str]:
+    """Put held and planned positions under their share's current code and count. The caller commits.
+
+    The new code's candles are already in the new share count, so only the
+    position is restated. Returns what moved, for the evening's report.
+    """
+    moved = []
+    rows = await session.scalars(select(SwingPaperPosition).where(SwingPaperPosition.status.in_((OPEN, PLANNED))))
+    for row in rows.all():
+        change = change_for(row.instrument_token, day)
+        if change is None:
+            continue
+        restate_for_split(row, change.ex_date, change.price_factor, day)
+        row.instrument_token = change.new_token
+        moved.append(f"{row.symbol} x{change.price_factor} from {change.ex_date.isoformat()} (new share code)")
+    return moved
 
 
 def plan_row(token: str, symbol: str, sector: str, setup: SwingSetup, quantity: int) -> SwingPaperPosition:

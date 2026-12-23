@@ -20,7 +20,7 @@ on or after that.
 from __future__ import annotations
 
 import bisect
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import structlog
@@ -30,7 +30,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import ApplicationSetting, CorporateEvent, PortfolioBook, PortfolioLot, PortfolioRun
 from app.services import portfolio_desk as pd
-from app.services.market_calculations import CompletedCandle
+from app.services.code_changes import change_for
+from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle
 from app.services.swing_backtest import CostModel
 from app.services.swing_data import (
     ADJUSTING_EVENTS,
@@ -193,12 +194,27 @@ async def _book(session: AsyncSession, variant: str, today: date) -> PortfolioBo
 
 
 async def open_lots(session: AsyncSession, book_id: str) -> list[PortfolioLot]:
+    """The book's open lots, under each share's current code. A month's run saves a move; a screen does not."""
     rows = await session.scalars(
         select(PortfolioLot)
         .where(PortfolioLot.book_id == book_id, PortfolioLot.status == "OPEN")
         .order_by(PortfolioLot.buy_date, PortfolioLot.created_at)
     )
-    return list(rows.all())
+    lots = list(rows.all())
+    today = datetime.now(MARKET_TIMEZONE).date()
+    for lot in lots:
+        change = change_for(lot.instrument_token, today)
+        if change is None:
+            continue
+        if lot.buy_date < change.ex_date:
+            quantity = change.shares(lot.quantity)
+            if quantity <= 0:
+                continue
+            # The new code's stored history is already in the new share count.
+            lot.buy_price = (Decimal(lot.buy_price) * lot.quantity / quantity).quantize(Decimal("0.0001"))
+            lot.quantity = quantity
+        lot.instrument_token = change.new_token
+    return lots
 
 
 def holdings_now(lots: list[PortfolioLot], market: Market, day: date) -> dict[str, int]:

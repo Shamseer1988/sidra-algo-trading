@@ -54,6 +54,7 @@ from app.services.swing_paper import (
     last_processed,
     mark_processed,
     missing_for_day,
+    move_to_new_codes,
     paper_strategies,
     run_evening,
     summary_message,
@@ -171,6 +172,8 @@ async def process(settings, now: datetime, *, new_entries: bool = True) -> list[
     for day in days:
         # Asked again for each day, because the day before may have opened one.
         async with SessionLocal() as session:
+            moved = await move_to_new_codes(session, day)
+            await session.commit()
             needed = list(
                 (
                     await session.scalars(
@@ -207,6 +210,7 @@ async def process(settings, now: datetime, *, new_entries: bool = True) -> list[
                 costs=costs,
                 adjustments=known,
             )
+            report.restated.extend(moved)
             await mark_processed(session, day)
             await session.commit()
         reports.append(report)

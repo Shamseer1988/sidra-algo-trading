@@ -50,6 +50,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.db.models import ApplicationSetting, AuditLog, CorporateEvent, LiveOrderSubmission
 from app.services import portfolio_desk as pd
 from app.services.broker_adapter import BUY, DELIVERY, LIMIT, SELL, TERMINAL_STATUSES
+from app.services.code_changes import change_for
 from app.services.desks import SWING_DESK
 from app.services.price_ticks import round_to_tick
 
@@ -226,7 +227,49 @@ def book_unused(book_value: dict) -> bool:
 
 
 async def book(session: AsyncSession) -> dict | None:
-    return await _get(session, BOOK_KEY)
+    """The desk's book, with every lot under its share's current code."""
+    from app.services.trade_counter import current_session_date
+
+    value = await _get(session, BOOK_KEY)
+    if value and value.get("lots"):
+        plan = await current_plan(session)
+        # Fills of a plan still open are booked by the code its lines were written with.
+        busy = (
+            {line["token"] for line in plan["lines"]}
+            if plan and plan["status"] not in (CLOSED, REJECTED, EXPIRED)
+            else set()
+        )
+        apply_code_changes(value, current_session_date(), busy)
+    return value
+
+
+def apply_code_changes(book_value: dict, today: date, busy: set[str] = frozenset()) -> None:
+    """Move lots held under a share's old code to its new one, in the new share count.
+
+    Safe to repeat: a moved lot no longer has the old code. Kept in
+    ``code_change_notes`` until the next plan shows it.
+    """
+    applied = set(book_value.get("applied_corporate_events", []))
+    for lot in book_value["lots"]:
+        change = change_for(lot["token"], today)
+        if change is None or lot["token"] in busy:
+            continue
+        day = change.ex_date.isoformat()
+        kinds = ("SPLIT", "BONUS")
+        counted = any(f"{change.old_token}:{day}:{kind}" in applied for kind in kinds)
+        if not counted and lot["buy_date"] < day:
+            quantity = change.shares(int(lot["quantity"]))
+            if quantity <= 0:
+                continue
+            lot["quantity"] = quantity
+            lot["price"] = str((Decimal(str(lot["price"])) / change.price_factor).quantize(PAISA))
+        lot["token"] = change.new_token
+        # The same split recorded as an event on the new code must not count twice.
+        applied |= {f"{change.new_token}:{day}:{kind}" for kind in kinds}
+        book_value["applied_corporate_events"] = sorted(applied)
+        notes = book_value.setdefault("code_change_notes", [])
+        if change.note() not in notes:
+            notes.append(change.note())
 
 
 def holdings(lots: list[dict]) -> dict[str, int]:
@@ -322,11 +365,31 @@ def build_plan(inputs: PlanInputs, costs) -> dict:  # noqa: ANN001 - swing_backt
     warnings: list[str] = []
     held = holdings(inputs.lots)
 
+    # A held share with no price would count as worth nothing: a false loss, and
+    # room to buy the same share again under a new code.
+    unpriced = sorted({lot["symbol"] for lot in inputs.lots if lot["token"] not in inputs.refs})
+    if unpriced:
+        return {
+            "refused": f"No stored price for {', '.join(unpriced)}, which the desk holds. "
+            "Its code may have changed or it left the NIFTY 200 list; the app needs an update before a plan.",
+            "lines": [],
+            "warnings": [],
+        }
+
     # The desk sells only shares it owns, and only if the broker holds them.
     short = {t: (q, inputs.broker_holdings.get(t, 0)) for t, q in held.items() if inputs.broker_holdings.get(t, 0) < q}
     if short:
         names = ", ".join(f"{inputs.symbols.get(t, t)} desk {q} / broker {b}" for t, (q, b) in sorted(short.items()))
-        return {"refused": f"Holdings do not reconcile with the broker: {names}.", "lines": [], "warnings": []}
+        refused = f"Holdings do not reconcile with the broker: {names}."
+        for old in sorted(short):
+            # An ISIN's first nine letters name the company and the kind of share; a split changes only the rest.
+            same = [t for t in inputs.broker_holdings if t != old and t not in held and t[:16] == old[:16]]
+            if len(old) == 19 and same:
+                refused += (
+                    f" The broker shows {inputs.symbols.get(old, old)} under a new code ({same[0].split('|')[-1]}): "
+                    "the app needs an update before a plan."
+                )
+        return {"refused": refused, "lines": [], "warnings": []}
 
     value = inputs.cash + sum((inputs.refs.get(t, Decimal("0")) * q for t, q in held.items()), Decimal("0"))
     peak = max(inputs.peak_value, value)
@@ -673,6 +736,7 @@ async def propose(
     try:
         if book_value.get("rehearsal") and not rehearsal:
             raise RuntimeError("The rehearsal's book is still here. Clear it on the Portfolio screen first.")
+        plan["warnings"].extend(book_value.get("code_change_notes", []))
         # Auto-detect & apply any confirmed split/bonus corporate actions to live lots
         # before loading broker holdings so lot quantities and cost basis match Demat.
         members = nifty200()
@@ -778,12 +842,14 @@ async def propose(
             result["lines"] = pm.merge_buys(result["lines"])
         result["warnings"] = plan["warnings"] + result.get("warnings", [])
         for name in dict.fromkeys(
-            f"{line['symbol']} ({last_closes[line['token']][1]})"
-            for line in result["lines"]
-            if yesterday is not None and last_closes[line["token"]][1] < yesterday
+            f"{row['symbol']} ({last_closes[row['token']][1]})"
+            for row in [*result["lines"], *lots]
+            if yesterday is not None and row["token"] in last_closes and last_closes[row["token"]][1] < yesterday
         ):
             result["warnings"].append(f"{name}: no candle for the last session; check its price before ordering.")
         plan.update(result)
+        if not plan["refused"]:
+            book_value.pop("code_change_notes", None)  # shown on this plan
         plan["signal_date"] = signal.isoformat()
         plan["sell_limits"] = holdings(lots)
         if result.get("peak_value"):
