@@ -4024,7 +4024,7 @@ const THEME_SCREENS: [string, string | undefined][] = [
 ];
 
 const PHONE_SCREENS = [
-  "dashboard", "intraday", "portfolio/overview", "portfolio/books", "portfolio/live", "portfolio/settings",
+  "dashboard", "intraday", "portfolio/overview", "portfolio/report", "portfolio/books", "portfolio/live", "portfolio/settings",
   "strategies/control", "strategies/builder", "scanner/scanner", "scanner/watchlist", "scanner/universe", "scanner/signals", "scanner/market",
   "orders/orders", "orders/positions", "history/trades", "reports/calendar", "reports/strategies", "reports/quality", "risk",
   "research/studies", "research/data", "swing/portfolio", "swing/plan", "swing/live", "swing/history", "swing/backtest",
@@ -4567,15 +4567,21 @@ test.describe("Stage 3C flagship dashboard & Monthly portfolio pro", () => {
     await go(page, "Monthly portfolio", "Overview");
     const overview = page.getByTestId("portfolio-overview");
     await expect(overview.getByTestId("growth-chart")).toBeVisible();
-    await expect(overview.getByTestId("drawdown-chart")).toBeVisible();
+    await expect(overview).toContainText("Next plan");
     const holdings = overview.getByTestId("live-holdings");
     await expect(holdings.getByRole("row", { name: /HDFCBANK/ })).toContainText("LTCG");
     await expect(holdings.getByRole("row", { name: /TRENT/ })).toContainText("LTCG in 298d");
     await expect(overview.getByTestId("sector-allocation")).toContainText("BANK");
     await expect(overview.getByTestId("sector-allocation")).toContainText("Cash");
-    await expect(overview.getByTestId("portfolio-ledger")).toContainText("Tax refund");
-    await expect(overview.getByRole("button", { name: "Export advisor report (PDF)" })).toBeVisible();
     await expect(overview.getByTestId("execution-stepper")).toBeVisible();
+    await shot(page, "portfolio-overview");
+    await overview.getByRole("button", { name: "Open reports" }).click();
+    const report = page.getByTestId("portfolio-report");
+    await expect(report.getByTestId("drawdown-chart")).toBeVisible();
+    await expect(report.getByTestId("portfolio-months").getByRole("row")).toHaveCount(5);
+    await expect(report.getByTestId("portfolio-ledger")).toContainText("Tax refund");
+    await expect(report.getByRole("button", { name: "Export advisor report (PDF)" })).toBeVisible();
+    await shot(page, "portfolio-report");
   });
 
   test("a share bought today is shown at its buying price until the day's close is in", async ({ page }) => {
@@ -4611,6 +4617,15 @@ test.describe("Stage 3C flagship dashboard & Monthly portfolio pro", () => {
       await route.fulfill({ json: { cleared: true } });
     });
     await page.goto("/");
+    await page.route("**/api/v1/portfolio/calendar", async (route: Route) => {
+      await route.fulfill({ json: { overrides: { confirmed_years: [], holidays: [] }, env_confirmed_years: [2026], usable: { "2026": true }, coverage: "" } });
+    });
+    // The desk's switch, amount and calendar are settings; the month's work is not.
+    await go(page, "Monthly portfolio", "Live (real money)");
+    await expect(page.getByTestId("portfolio-live-settings")).toHaveCount(0);
+    await page.getByTestId("portfolio-live").getByRole("button", { name: "Settings" }).click();
+    await expect(page.getByTestId("portfolio-live-settings")).toBeVisible();
+    await expect(page.getByTestId("nse-calendar")).toBeVisible();
     await go(page, "Monthly portfolio", "Live (real money)");
     await expect(page.getByTestId("next-plan-day")).toContainText(/11 Jan,? 2027/);
     await expect(page.getByTestId("next-plan-day")).toContainText("calendar for 2027 is not confirmed");

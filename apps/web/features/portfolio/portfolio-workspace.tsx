@@ -368,7 +368,7 @@ function V3GSettingsCard({ isAdmin, onSaved, onMessage }: { isAdmin: boolean; on
   );
 }
 
-export function PortfolioWorkspace({ tab, isAdmin = false, onMessage }: { tab: string; isAdmin?: boolean; onMessage: (message: string) => void }) {
+export function PortfolioWorkspace({ tab, isAdmin = false, onMessage, onOpen }: { tab: string; isAdmin?: boolean; onMessage: (message: string) => void; onOpen?: (tab: string) => void }) {
   const [overview, setOverview] = useState<PortfolioOverview | null>(null);
   const load = useCallback(async () => {
     try {
@@ -383,15 +383,17 @@ export function PortfolioWorkspace({ tab, isAdmin = false, onMessage }: { tab: s
 
   return (
     <section className="mt-6 space-y-5" data-testid="portfolio-workspace">
-      {tab === "live" || tab === "overview" || tab === "sleeves" || tab === "backtest" ? null : <Banner overview={overview} onRefresh={() => void load()} />}
+      {["live", "overview", "report", "sleeves", "backtest", "settings"].includes(tab) ? null : <Banner overview={overview} onRefresh={() => void load()} />}
       {tab === "overview" ? (
-        <PortfolioOverviewPanel onMessage={onMessage} />
+        <PortfolioOverviewPanel key="overview" onMessage={onMessage} onOpen={onOpen} />
+      ) : tab === "report" ? (
+        <PortfolioOverviewPanel key="report" report onMessage={onMessage} />
       ) : tab === "sleeves" ? (
         <SleevePlanner isAdmin={isAdmin} onMessage={onMessage} />
       ) : tab === "backtest" ? (
         <PortfolioBacktestPanel isAdmin={isAdmin} onMessage={onMessage} />
       ) : tab === "live" ? (
-        <PortfolioLivePanel isAdmin={isAdmin} onMessage={onMessage} />
+        <PortfolioLivePanel isAdmin={isAdmin} onMessage={onMessage} onOpenSettings={onOpen ? () => onOpen("settings") : undefined} />
       ) : tab === "preview" ? (
         <PreviewPanel onMessage={onMessage} />
       ) : !overview ? (
@@ -400,6 +402,9 @@ export function PortfolioWorkspace({ tab, isAdmin = false, onMessage }: { tab: s
         <HistoryPanel books={overview.books} onMessage={onMessage} />
       ) : tab === "settings" ? (
         <>
+          <h3 className="text-lg font-bold text-white">Real money, on Zerodha</h3>
+          <PortfolioLivePanel part="settings" isAdmin={isAdmin} onMessage={onMessage} />
+          <h3 className="pt-3 text-lg font-bold text-white">Paper books</h3>
           <SettingsTab overview={overview} isAdmin={isAdmin} onSaved={() => void load()} onMessage={onMessage} />
           <V3GSettingsCard isAdmin={isAdmin} onSaved={() => void load()} onMessage={onMessage} />
         </>

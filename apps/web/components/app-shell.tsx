@@ -346,7 +346,7 @@ export function AppShell() {
       content = <SwingWorkspace tab={showing ?? "portfolio"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} onOpen={setTab} />;
       break;
     case "portfolio":
-      content = <PortfolioWorkspace tab={showing ?? "overview"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
+      content = <PortfolioWorkspace tab={showing ?? "overview"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} onOpen={setTab} />;
       break;
     case "research":
       content = <ResearchLab tab={showing ?? "studies"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;

@@ -1,16 +1,17 @@
 "use client";
 
 import { Check, FileDown, Layers, RefreshCw, Save } from "lucide-react";
-import { type MouseEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { LineChart, StatRow, StatTile } from "../../components/charts";
 import { SaveHint } from "./save-hint";
 import {
   api,
   type PortfolioAnalytics,
   type PortfolioCurvePoint,
   type PortfolioHoldingRow,
+  type PortfolioLive,
   type PortfolioLivePlan,
-  type PortfolioLiveSettings,
   type PortfolioSectorSlice,
   type PortfolioSleevePlan,
 } from "../../components/api";
@@ -40,134 +41,24 @@ const monthLabel = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateStri
 
 // ------------------------------------------------------------------ charts
 
-const W = 640;
-const H = 220;
-const PAD = { left: 48, right: 16, top: 12, bottom: 28 };
 const STRATEGY = "var(--chart-rule)"; // the rule
 const BENCH = "var(--chart-benchmark)"; // dashed: NIFTY SIP
 
-function scale(min: number, max: number, from: number, to: number) {
-  const span = max - min || 1;
-  return (value: number) => from + ((value - min) / span) * (to - from);
-}
-
-function ticks(min: number, max: number, count = 4) {
-  const step = (max - min) / count || 1;
-  return Array.from({ length: count + 1 }, (_, i) => min + step * i);
-}
-
-function useHover(points: PortfolioCurvePoint[]) {
-  const [index, setIndex] = useState<number | null>(null);
-  const x = scale(0, Math.max(points.length - 1, 1), PAD.left, W - PAD.right);
-  const onMove = (event: MouseEvent<SVGSVGElement>) => {
-    const box = event.currentTarget.getBoundingClientRect();
-    const px = ((event.clientX - box.left) / box.width) * W;
-    const step = (W - PAD.left - PAD.right) / Math.max(points.length - 1, 1);
-    setIndex(Math.max(0, Math.min(points.length - 1, Math.round((px - PAD.left) / step))));
-  };
-  return { index, x, onMove, onLeave: () => setIndex(null) };
-}
-
-function XAxis({ points, x }: { points: PortfolioCurvePoint[]; x: (i: number) => number }) {
-  const every = Math.max(1, Math.ceil(points.length / 6));
-  return (
-    <g className="fill-slate-500 text-[10px]">
-      {points.map((p, i) =>
-        i % every === 0 || i === points.length - 1 ? (
-          <text key={p.month} x={x(i)} y={H - 8} textAnchor="middle">
-            {monthLabel(p.month)}
-          </text>
-        ) : null,
-      )}
-    </g>
-  );
-}
-
 export function GrowthChart({ points }: { points: PortfolioCurvePoint[] }) {
-  const hover = useHover(points);
   if (points.length < 2) return <p className="text-sm text-slate-500">The curve appears after the rule&apos;s second month.</p>;
-  const values = points.flatMap((p) => [p.nav_index, p.benchmark_index]);
-  const min = Math.floor(Math.min(...values) / 5) * 5;
-  const max = Math.ceil(Math.max(...values) / 5) * 5;
-  const y = scale(min, max, H - PAD.bottom, PAD.top);
-  const line = (key: "nav_index" | "benchmark_index") => points.map((p, i) => `${i ? "L" : "M"}${hover.x(i)},${y(p[key])}`).join(" ");
-  const at = hover.index !== null ? points[hover.index] : null;
-  const last = points[points.length - 1];
   return (
-    <figure data-testid="growth-chart">
-      <div className="mb-2 flex flex-wrap gap-4 text-xs text-slate-400">
-        <span className="flex items-center gap-1.5"><span className="inline-block h-0.5 w-5" style={{ background: STRATEGY }} />Rule (NAV, start 100)</span>
-        <span className="flex items-center gap-1.5"><span className="inline-block w-5 border-t-2 border-dashed" style={{ borderColor: BENCH }} />Same SIP in NIFTY</span>
-      </div>
-      <div className="relative">
-        <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Growth of 100: rule versus NIFTY SIP" onMouseMove={hover.onMove} onMouseLeave={hover.onLeave}>
-          {ticks(min, max).map((t) => (
-            <g key={t}>
-              <line x1={PAD.left} x2={W - PAD.right} y1={y(t)} y2={y(t)} className="stroke-slate-700/40" strokeWidth={1} />
-              <text x={PAD.left - 6} y={y(t) + 3} textAnchor="end" className="fill-slate-500 text-[10px]">{t.toFixed(0)}</text>
-            </g>
-          ))}
-          <XAxis points={points} x={hover.x} />
-          <path d={line("benchmark_index")} fill="none" stroke={BENCH} strokeWidth={2} strokeDasharray="5 4" />
-          <path d={line("nav_index")} fill="none" stroke={STRATEGY} strokeWidth={2} />
-          <text x={W - PAD.right} y={y(last.nav_index) - 6} textAnchor="end" className="fill-slate-300 text-[10px]">{last.nav_index.toFixed(1)}</text>
-          {at && hover.index !== null ? (
-            <g>
-              <line x1={hover.x(hover.index)} x2={hover.x(hover.index)} y1={PAD.top} y2={H - PAD.bottom} className="stroke-slate-500" strokeWidth={1} />
-              <circle cx={hover.x(hover.index)} cy={y(at.nav_index)} r={4} fill={STRATEGY} className="stroke-slate-900" strokeWidth={2} />
-              <circle cx={hover.x(hover.index)} cy={y(at.benchmark_index)} r={4} fill={BENCH} className="stroke-slate-900" strokeWidth={2} />
-            </g>
-          ) : null}
-        </svg>
-        {at ? (
-          <div className="pointer-events-none absolute right-2 top-2 rounded border border-slate-700 bg-slate-900/95 px-3 py-2 text-xs text-slate-200 shadow">
-            <p className="font-semibold">{monthLabel(at.month)}</p>
-            <p>Rule {at.nav_index.toFixed(1)} · NIFTY {at.benchmark_index.toFixed(1)}</p>
-            <p className="text-slate-400">Book {rupees(at.value)} · NIFTY {rupees(at.benchmark_value)} · in {rupees(at.contributed)}</p>
-          </div>
-        ) : null}
-      </div>
-    </figure>
+    <div data-testid="growth-chart">
+      <LineChart points={points.map((p) => ({ label: monthLabel(p.month), value: p.nav_index, other: p.benchmark_index }))} name="Rule" otherName="Same SIP in NIFTY" format={(value) => value.toFixed(1)} />
+    </div>
   );
 }
 
 export function DrawdownChart({ points }: { points: PortfolioCurvePoint[] }) {
-  const hover = useHover(points);
   if (points.length < 2) return null;
-  const min = Math.min(-5, Math.floor(Math.min(...points.map((p) => Math.min(p.drawdown_pct, p.benchmark_drawdown_pct))) / 5) * 5);
-  const y = scale(min, 0, H - PAD.bottom, PAD.top);
-  const area = `M${hover.x(0)},${y(0)} ${points.map((p, i) => `L${hover.x(i)},${y(p.drawdown_pct)}`).join(" ")} L${hover.x(points.length - 1)},${y(0)} Z`;
-  const bench = points.map((p, i) => `${i ? "L" : "M"}${hover.x(i)},${y(p.benchmark_drawdown_pct)}`).join(" ");
-  const at = hover.index !== null ? points[hover.index] : null;
   return (
-    <figure data-testid="drawdown-chart">
-      <div className="mb-2 flex flex-wrap gap-4 text-xs text-slate-400">
-        <span className="flex items-center gap-1.5"><span className="inline-block h-2 w-4 rounded-sm" style={{ background: STRATEGY, opacity: 0.5 }} />Rule drawdown</span>
-        <span className="flex items-center gap-1.5"><span className="inline-block w-5 border-t-2 border-dashed" style={{ borderColor: BENCH }} />NIFTY SIP drawdown</span>
-      </div>
-      <div className="relative">
-        <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Drawdown from peak, percent" onMouseMove={hover.onMove} onMouseLeave={hover.onLeave}>
-          {ticks(min, 0).map((t) => (
-            <g key={t}>
-              <line x1={PAD.left} x2={W - PAD.right} y1={y(t)} y2={y(t)} className="stroke-slate-700/40" strokeWidth={1} />
-              <text x={PAD.left - 6} y={y(t) + 3} textAnchor="end" className="fill-slate-500 text-[10px]">{t.toFixed(0)}%</text>
-            </g>
-          ))}
-          <XAxis points={points} x={hover.x} />
-          <path d={area} fill={STRATEGY} fillOpacity={0.35} stroke={STRATEGY} strokeWidth={2} />
-          <path d={bench} fill="none" stroke={BENCH} strokeWidth={2} strokeDasharray="5 4" />
-          {at && hover.index !== null ? (
-            <line x1={hover.x(hover.index)} x2={hover.x(hover.index)} y1={PAD.top} y2={H - PAD.bottom} className="stroke-slate-500" strokeWidth={1} />
-          ) : null}
-        </svg>
-        {at ? (
-          <div className="pointer-events-none absolute right-2 top-2 rounded border border-slate-700 bg-slate-900/95 px-3 py-2 text-xs text-slate-200 shadow">
-            <p className="font-semibold">{monthLabel(at.month)}</p>
-            <p>Rule {at.drawdown_pct.toFixed(1)}% · NIFTY {at.benchmark_drawdown_pct.toFixed(1)}%</p>
-          </div>
-        ) : null}
-      </div>
-    </figure>
+    <div data-testid="drawdown-chart">
+      <LineChart zero points={points.map((p) => ({ label: monthLabel(p.month), value: p.drawdown_pct, other: p.benchmark_drawdown_pct }))} name="Rule" otherName="NIFTY SIP" format={(value) => `${value.toFixed(1)}%`} />
+    </div>
   );
 }
 
@@ -382,31 +273,18 @@ function exportReport(data: PortfolioAnalytics, sleeves: PortfolioSleevePlan | n
 
 // ------------------------------------------------------------------ overview tab
 
-function Tile({ label, value, note, valueClass }: { label: string; value: string; note?: string; valueClass?: string }) {
-  return (
-    <div className="glass-inset rounded-md p-4">
-      <p className="eyebrow">{label}</p>
-      <p className={`mt-1 font-mono text-xl font-semibold tabular-nums ${valueClass ?? ""}`}>{value}</p>
-      {note ? <p className="mt-1 text-xs text-slate-500">{note}</p> : null}
-    </div>
-  );
-}
+const sign = (value: number | null | undefined) => (!value ? undefined : value > 0 ? ("good" as const) : ("bad" as const));
 
-export function PortfolioOverviewPanel({ onMessage }: { onMessage: (m: string) => void }) {
+/** The desk's dashboard, or, with `report`, what it has done so far: falls, months, ledger and the printed report. */
+export function PortfolioOverviewPanel({ onMessage, onOpen, report = false }: { onMessage: (m: string) => void; onOpen?: (tab: string) => void; report?: boolean }) {
   const [data, setData] = useState<PortfolioAnalytics | null>(null);
-  const [plan, setPlan] = useState<PortfolioLivePlan | null>(null);
-  const [manual, setManual] = useState(true);
-  const [regime, setRegime] = useState<PortfolioLiveSettings["tax_regime"] | null>(null);
+  const [live, setLive] = useState<PortfolioLive | null>(null);
   const [sleeves, setSleeves] = useState<PortfolioSleevePlan | null>(null);
   const load = useCallback(async () => {
-    const [analytics, live, sleeve] = await Promise.allSettled([api.portfolioAnalytics(), api.portfolioLive(), api.portfolioSleeves()]);
+    const [analytics, desk, sleeve] = await Promise.allSettled([api.portfolioAnalytics(), api.portfolioLive(), api.portfolioSleeves()]);
     if (analytics.status === "fulfilled") setData(analytics.value);
     else onMessage(analytics.reason instanceof Error ? analytics.reason.message : "Could not load the portfolio analytics");
-    if (live.status === "fulfilled") {
-      setPlan(live.value.plan);
-      setManual(live.value.settings.mode === "MANUAL");
-      setRegime(live.value.settings.tax_regime);
-    }
+    if (desk.status === "fulfilled") setLive(desk.value);
     if (sleeve.status === "fulfilled") setSleeves(sleeve.value);
   }, [onMessage]);
   useEffect(() => {
@@ -417,61 +295,120 @@ export function PortfolioOverviewPanel({ onMessage }: { onMessage: (m: string) =
   const curve = data.rule_curve;
   const book = data.book;
   const excess = curve.xirr !== null && curve.benchmark_xirr !== null ? curve.xirr - curve.benchmark_xirr : null;
-  return (
-    <div className="space-y-5" data-testid="portfolio-overview">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="flex-1 text-sm text-slate-300">
-          Live rule <b>{data.variant}</b> · {data.mode === "MANUAL" ? "Manual (Zerodha Kite)" : "Approve & send"} · {data.enabled ? "on" : "off"}
-        </p>
-        <button className="secondary-button px-3 py-1.5 text-xs" onClick={() => void load()}>
-          <RefreshCw className="h-3.5 w-3.5" />Refresh
-        </button>
+  const toolbar = (
+    <div className="flex flex-wrap items-center gap-2">
+      <p className="flex-1 basis-64 text-sm text-slate-300">
+        Live rule <b>{data.variant}</b> · {data.mode === "MANUAL" ? "Manual (Zerodha Kite)" : "Approve & send"} · {data.enabled ? "on" : "off"}
+      </p>
+      <button className="secondary-button px-3 py-1.5 text-xs" onClick={() => void load()}>
+        <RefreshCw className="h-3.5 w-3.5" />Refresh
+      </button>
+      {report && (
         <button className="secondary-button px-3 py-1.5 text-xs" onClick={() => exportReport(data, sleeves, onMessage)}>
           <FileDown className="h-3.5 w-3.5" />Export advisor report (PDF)
         </button>
-      </div>
+      )}
+    </div>
+  );
+  const drawdown = <StatTile label="Rule max drawdown" value={curve.max_drawdown_pct === null ? "—" : `${curve.max_drawdown_pct.toFixed(1)}%`} note="Monthly, new money taken out" />;
+  const xirr = <StatTile label="Rule, a year (XIRR)" value={pctOf(curve.xirr)} note="The rule's paper book" />;
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Tile label="Live book value" value={rupees(book?.value)} note={book ? `in ${rupees(book.contributed)}, cash ${rupees(book.cash)}` : "No live book yet: the first plan creates it"} />
-        <Tile label="Live gain" value={rupees(book?.gain)} valueClass={tone(book?.gain)} note={gainNote(book?.prices_as_of ?? null, data.holdings)} />
-        <Tile label="Rule XIRR vs NIFTY SIP" value={`${pctOf(curve.xirr)} / ${pctOf(curve.benchmark_xirr)}`} valueClass={tone(excess)} note={excess === null ? "Needs at least one month" : `${excess >= 0 ? "+" : ""}${(excess * 100).toFixed(1)}%/yr; paper book of the rule`} />
-        <Tile label="Rule max drawdown" value={curve.max_drawdown_pct === null ? "—" : `${curve.max_drawdown_pct.toFixed(1)}%`} note="Monthly, unitised NAV" />
-      </div>
-
-      <div className="panel space-y-3 rounded-md p-4">
-        <p className="eyebrow">This month&apos;s rebalance</p>
-        <ExecutionStepper plan={plan} manual={manual} />
-      </div>
-
-      <div className="grid gap-4 xl:grid-cols-2">
-        <div className="panel rounded-md p-4">
-          <p className="eyebrow">Growth of 100</p>
-          <p className="mb-3 text-xs text-slate-500">{curve.source}</p>
-          <GrowthChart points={curve.points} />
-        </div>
-        <div className="panel rounded-md p-4">
-          <p className="eyebrow">Drawdown from peak</p>
-          <p className="mb-3 text-xs text-slate-500">Contributions are taken out, so a month of new money never hides a fall.</p>
+  if (report) {
+    return (
+      <div className="space-y-5" data-testid="portfolio-report">
+        {toolbar}
+        <StatRow label="The rule so far">
+          {xirr}
+          <StatTile label="Same SIP in NIFTY" value={pctOf(curve.benchmark_xirr)} note="XIRR, same dates" />
+          <StatTile label="Ahead of NIFTY" value={excess === null ? "—" : `${excess >= 0 ? "+" : ""}${(excess * 100).toFixed(1)}%`} tone={sign(excess)} note={excess === null ? "Needs at least one month" : "A year"} />
+          {drawdown}
+        </StatRow>
+        <article className="panel p-5">
+          <h3 className="text-base font-bold text-white">Fall from the peak</h3>
+          <p className="mb-3 mt-1 text-xs text-slate-500">Contributions are taken out, so a month of new money never hides a fall.</p>
           <DrawdownChart points={curve.points} />
-        </div>
+          {curve.points.length < 2 && <p className="text-sm text-slate-500">Appears after the rule&apos;s second month.</p>}
+        </article>
+        <article className="panel p-5">
+          <h3 className="text-base font-bold text-white">Month by month</h3>
+          <p className="mb-3 mt-1 text-xs text-slate-500">{curve.source}</p>
+          <MonthTable points={curve.points} />
+        </article>
+        <article className="panel p-5">
+          <h3 className="mb-3 text-base font-bold text-white">Ledger: top-ups, withdrawals, tax refunds</h3>
+          <LedgerTable entries={data.ledger} />
+          <p className="mt-2 text-xs text-slate-500">Record a new entry in Month plan, in the book section.</p>
+        </article>
       </div>
+    );
+  }
+
+  const manual = live ? live.settings.mode === "MANUAL" : true;
+  return (
+    <div className="space-y-5" data-testid="portfolio-overview">
+      {toolbar}
+      <StatRow label="Portfolio now">
+        <StatTile label="Portfolio value" value={rupees(book?.value)} note={book ? `Paid in ${rupees(book.contributed)}, cash ${rupees(book.cash)}` : "No live book yet: the first plan creates it"} />
+        <StatTile label="Gain" value={rupees(book?.gain)} tone={sign(book?.gain)} note={gainNote(book?.prices_as_of ?? null, data.holdings)} />
+        {xirr}
+        <StatTile
+          label="Next plan"
+          value={live?.next_plan_day ? new Date(`${live.next_plan_day}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" }) : "—"}
+          note={!live ? "Could not be read" : live.calendar_missing_year ? `The ${live.calendar_missing_year} NSE calendar is not confirmed` : !live.next_plan_day ? "None can be made yet" : live.settings.enabled ? "9:00 AM" : "If the desk is switched on"}
+        />
+      </StatRow>
+
+      <article className="panel space-y-3 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-base font-bold text-white">This month&apos;s rebalance</h3>
+          {onOpen && <button className="secondary-button px-3 py-1.5 text-xs" onClick={() => onOpen("live")}>Open month plan</button>}
+        </div>
+        <ExecutionStepper plan={live?.plan ?? null} manual={manual} />
+      </article>
 
       <div className="grid gap-4 xl:grid-cols-[2fr_1fr]">
-        <div className="panel rounded-md p-4">
-          <p className="eyebrow mb-3">Live holdings</p>
-          <HoldingsTable rows={data.holdings} tdsNote={`${regime === "NRI_TDS" ? "NRI: on a sale the broker blocks provisional TDS (23.92% short-term, 14.95% long-term of the gain) until T+2. " : ""}LTCG starts on day 366.`} />
-        </div>
-        <div className="panel rounded-md p-4">
-          <p className="eyebrow mb-3">Sector allocation</p>
+        <article className="panel p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-base font-bold text-white">Growth of 100, against NIFTY</h3>
+            {onOpen && <button className="secondary-button px-3 py-1.5 text-xs" onClick={() => onOpen("report")}>Open reports</button>}
+          </div>
+          <p className="mb-3 mt-1 text-xs text-slate-500">{curve.source}</p>
+          <GrowthChart points={curve.points} />
+        </article>
+        <article className="panel p-5">
+          <h3 className="mb-4 text-base font-bold text-white">By sector</h3>
           <SectorBars sectors={data.sectors} />
-        </div>
+        </article>
       </div>
 
-      <div className="panel rounded-md p-4">
-        <p className="eyebrow mb-3">Ledger: top-ups, withdrawals, tax refunds</p>
-        <LedgerTable entries={data.ledger} />
-        <p className="mt-2 text-xs text-slate-500">Record a new entry in the Live tab (Book section).</p>
-      </div>
+      <article className="panel p-5">
+        <h3 className="mb-3 text-base font-bold text-white">Holdings</h3>
+        <HoldingsTable rows={data.holdings} tdsNote={`${live?.settings.tax_regime === "NRI_TDS" ? "NRI: on a sale the broker blocks provisional TDS (23.92% short-term, 14.95% long-term of the gain) until T+2. " : ""}LTCG starts on day 366.`} />
+      </article>
+    </div>
+  );
+}
+
+function MonthTable({ points }: { points: PortfolioCurvePoint[] }) {
+  if (!points.length) return <p className="text-sm text-slate-500">No month has run yet.</p>;
+  return (
+    <div className="overflow-x-auto" data-testid="portfolio-months">
+      <table className="w-full text-sm">
+        <thead className="text-left text-xs text-slate-500">
+          <tr><th className="py-1">Month</th><th className="text-right">Paid in</th><th className="text-right">Rule&apos;s book</th><th className="text-right">NIFTY SIP</th><th className="text-right">Below peak</th></tr>
+        </thead>
+        <tbody>
+          {[...points].reverse().map((p) => (
+            <tr key={p.month} className="border-t border-slate-800">
+              <td className="py-1.5">{monthLabel(p.month)}</td>
+              <td className="numeric text-right">{rupees(p.contributed)}</td>
+              <td className="numeric text-right">{rupees(p.value)}</td>
+              <td className="numeric text-right">{rupees(p.benchmark_value)}</td>
+              <td className="numeric text-right">{p.drawdown_pct.toFixed(1)}%</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
