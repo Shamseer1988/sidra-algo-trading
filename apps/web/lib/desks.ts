@@ -3,8 +3,8 @@
  *
  * The server owns the switches (Settings → Trading desks) and enforces them:
  * a desk that is off opens nothing new, and its open positions keep their
- * stops and exits until they are closed. This file only decides what to show,
- * which is why hiding a page here never switches anything off.
+ * stops and exits until they are closed. The screens of a desk that is off stay
+ * in the menu, marked Off, because its history and its switch live there.
  *
  * Nothing saved means intraday on and swing off -- what every deployment did
  * before the desks existed -- so a server that predates the switches renders
@@ -16,8 +16,8 @@ import type { TradingControls } from "../components/api";
 export type Desk = "intraday" | "swing";
 /**
  * ``portfolio`` is the Monthly portfolio desk (real money, Settings > Monthly
- * portfolio > Live). It has no menu tag -- the Monthly portfolio screens always
- * show -- but it changes what "both desks off" means: the monthly plan still runs.
+ * portfolio > Live). It changes what "both desks off" means: the monthly plan
+ * still runs.
  */
 export type DeskState = { intraday: boolean; swing: boolean; portfolio: boolean };
 
@@ -30,20 +30,6 @@ export function deskState(
     swing: controls?.swing_desk_enabled ?? false,
     portfolio: portfolioEnabled,
   };
-}
-
-/** A screen tagged with a desk shows only while that desk is on; an untagged one always shows. */
-export function deskVisible(desk: Desk | undefined, state: DeskState): boolean {
-  return desk === undefined ? true : state[desk];
-}
-
-export function visibleSections<Item extends { desk?: Desk }, Section extends { items: Item[] }>(
-  sections: Section[],
-  state: DeskState,
-): Section[] {
-  return sections
-    .map((section) => ({ ...section, items: section.items.filter((item) => deskVisible(item.desk, state)) }))
-    .filter((section) => section.items.length > 0);
 }
 
 export type DeskNotice = { tone: "info" | "warn" | "bad"; title: string; body: string };
@@ -107,6 +93,6 @@ export function switchConsequence(desk: Desk, turningOn: boolean): string {
       : "From the next candle no new intraday trade is opened. Positions already open are not abandoned: their stops, targets and the square-off keep working until they close.";
   }
   return turningOn
-    ? "Each evening after the close the swing desk plans trades for the next session and simulates them with the paper capital set in Settings › Swing trading. No swing order is sent to the broker."
+    ? "Each evening after the close the swing desk plans trades for the next session and simulates them with the paper capital set in Swing › Settings. No swing order is sent to the broker."
     : "No new swing plans. Paper positions already open are still managed until they close; plans not yet bought are cancelled.";
 }

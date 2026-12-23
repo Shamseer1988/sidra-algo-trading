@@ -1,102 +1,71 @@
 "use client";
 
-import { ChevronDown, ChevronRight, CircleUserRound, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { useState } from "react";
+import { CircleUserRound, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 
 import type { User } from "../api";
 import { BrandIcon, BrandWordmark } from "../brand";
-import { visibleSections, type DeskState } from "../../lib/desks";
-import { navigationSections, type WorkspaceId } from "../../lib/navigation";
+import { mainAreas, otherAreas, type Area, type AreaId } from "../../lib/navigation";
 
+/** The menu on a wide screen. Below `lg` the footer (mobile-nav.tsx) takes its place. */
 export function TerminalSidebar({
   active,
   collapsed,
-  menuOpen,
   user,
-  desks,
   onSelect,
   onToggle,
   onSignOut,
 }: {
-  active: WorkspaceId;
+  active: AreaId;
   collapsed: boolean;
-  menuOpen: boolean;
   user: User;
-  desks: DeskState;
-  onSelect: (workspace: WorkspaceId) => void;
+  onSelect: (area: Area) => void;
   onToggle: () => void;
   onSignOut: () => void;
 }) {
-  const [adminOpen, setAdminOpen] = useState(false);
+  const entry = (area: Area) => (
+    <button
+      key={area.id}
+      title={collapsed ? area.label : undefined}
+      aria-current={active === area.id ? "page" : undefined}
+      data-area={area.id}
+      onClick={() => onSelect(area)}
+      className={`nav-item w-full ${collapsed ? "justify-center px-2" : ""} ${active === area.id ? "nav-active" : ""}`}
+    >
+      <area.icon className="h-5 w-5 shrink-0" />
+      {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{area.label}</span>}
+    </button>
+  );
   return (
-    <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""} ${collapsed ? "sidebar-collapsed" : ""}`}>
-      <div className={`flex items-center gap-3 px-5 py-5 ${collapsed ? "lg:justify-center lg:px-3" : ""}`}>
+    <aside className={`sidebar ${collapsed ? "sidebar-collapsed" : ""}`}>
+      <div className={`flex items-center gap-3 py-5 ${collapsed ? "justify-center px-3" : "px-5"}`}>
         <BrandIcon size={36} />
-        <span className={`min-w-0 ${collapsed ? "lg:hidden" : ""}`}>
-          <BrandWordmark compact />
-        </span>
+        {!collapsed && <BrandWordmark compact />}
       </div>
 
-      <nav className="terminal-nav flex-1 overflow-y-auto px-3 pb-4">
-        {visibleSections(navigationSections, desks).map((section) => {
-          // A collapsible section opens itself when the active screen is inside
-          // it, so arriving there from the header or a cross-link never leaves
-          // the menu contradicting the page.
-          const holdsActive = section.items.some((item) => item.id === active);
-          // Collapsed to icons, its heading and arrow are hidden, so nothing could open it.
-          const open = !section.collapsible || adminOpen || holdsActive || collapsed;
-          return (
-            <div key={section.label} className="mb-5">
-              {section.collapsible ? (
-                <button
-                  onClick={() => setAdminOpen((value) => !value)}
-                  className={`flex w-full items-center gap-1 px-2 pb-2 text-[9px] font-bold uppercase tracking-[.2em] text-slate-600 hover:text-slate-400 ${collapsed ? "lg:hidden" : ""}`}
-                  aria-expanded={open}
-                >
-                  {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                  {section.label}
-                </button>
-              ) : (
-                <p className={`px-2 pb-2 text-[9px] font-bold uppercase tracking-[.2em] text-slate-600 ${collapsed ? "lg:hidden" : ""}`}>
-                  {section.label}
-                </p>
-              )}
-              {open && (
-                <div className="space-y-1">
-                  {section.items.map(({ id, label, icon: Icon }) => (
-                    <button
-                      key={id}
-                      title={collapsed ? label : undefined}
-                      onClick={() => onSelect(id)}
-                      className={`nav-item w-full ${collapsed ? "lg:justify-center lg:px-2" : ""} ${active === id ? "nav-active" : ""}`}
-                    >
-                      <Icon className="h-4 w-4 shrink-0" />
-                      <span className={`min-w-0 flex-1 truncate text-left ${collapsed ? "lg:hidden" : ""}`}>{label}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })}
+      <nav aria-label="Main menu" className="terminal-nav flex flex-1 flex-col gap-1 overflow-y-auto px-3 pb-3">
+        {mainAreas.map(entry)}
+        <div className="min-h-6 flex-1" />
+        {otherAreas.map(entry)}
       </nav>
 
-      <button title={collapsed ? "Expand sidebar" : "Collapse sidebar"} className="nav-item mx-3 mb-2 hidden lg:flex" onClick={onToggle}>
-        {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-        <span className={collapsed ? "lg:hidden" : ""}>Collapse</span>
-      </button>
-      <div className="border-t border-slate-800 p-4">
-        <div className={`flex items-center gap-3 ${collapsed ? "lg:justify-center" : ""}`}>
-          <CircleUserRound className="h-8 w-8 shrink-0 text-slate-500" />
-          <div className={`min-w-0 ${collapsed ? "lg:hidden" : ""}`}>
-            <p className="truncate text-sm font-medium text-slate-200">{user.email}</p>
-            <p className="text-xs text-slate-500">{user.role}</p>
-          </div>
-        </div>
-        <button title="Sign out" data-testid="sign-out-btn" className={`nav-item mt-4 w-full ${collapsed ? "lg:justify-center lg:px-2" : ""}`} onClick={onSignOut}>
-          <LogOut className="h-4 w-4" />
-          <span className={collapsed ? "lg:hidden" : ""}>Sign out</span>
+      <div className="border-t border-slate-800 p-3">
+        <button title={collapsed ? "Expand sidebar" : "Collapse sidebar"} className={`nav-item w-full ${collapsed ? "justify-center px-2" : ""}`} onClick={onToggle}>
+          {collapsed ? <PanelLeftOpen className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}
+          {!collapsed && <span>Collapse</span>}
         </button>
+        <button title="Sign out" data-testid="sign-out-btn" className={`nav-item w-full ${collapsed ? "justify-center px-2" : ""}`} onClick={onSignOut}>
+          <LogOut className="h-5 w-5" />
+          {!collapsed && <span>Sign out</span>}
+        </button>
+        <div className={`mt-1 flex items-center gap-3 px-3 py-2 ${collapsed ? "justify-center" : ""}`}>
+          <CircleUserRound className="h-6 w-6 shrink-0 text-slate-500" />
+          {!collapsed && (
+            <div className="min-w-0">
+              <p className="truncate text-xs font-semibold text-slate-200">{user.email}</p>
+              <p className="text-xs text-slate-500">{user.role}</p>
+            </div>
+          )}
+        </div>
       </div>
     </aside>
   );

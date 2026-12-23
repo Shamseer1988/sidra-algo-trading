@@ -48,7 +48,7 @@ export function PortfolioHero({ live, onOpenPortfolio }: { live: PortfolioLive |
   const step = planStep(live.plan, manual);
   const split = sleeves && sleeves.sleeves.length > 1 ? sleeves.sleeves.map((s) => `${s.weight}% ${s.variant}`).join(" + ") : null;
   const next = !live.settings.enabled
-    ? "The live desk is switched off. Turn it on in Monthly portfolio › Live."
+    ? "The live desk is switched off. Turn it on in Portfolio › Month plan."
     : step === null
       ? "This month was skipped. The next plan comes with the next month."
       : step >= 5

@@ -50,7 +50,7 @@
   --glass-shadow: rgba(90, 74, 40, .06);
   --row-hover: rgba(120, 98, 50, .05);
   --scrollbar: rgba(90, 74, 40, .22);
-  --chart-rule: #1f5fae;
+  --chart-rule: var(--primary);
   --chart-benchmark: #8d8798;
   --ink-1: 42 40 51;
   --ink-2: 64 60 74;
@@ -117,7 +117,7 @@
   --glass-shadow: rgba(0, 0, 0, .3);
   --row-hover: rgba(148, 163, 184, .07);
   --scrollbar: rgba(148, 163, 184, .22);
-  --chart-rule: #7db4f5;
+  --chart-rule: var(--primary);
   --chart-benchmark: #94a3b8;
   --ink-1: 255 255 255;
   --ink-2: 203 211 223;
@@ -152,6 +152,15 @@
   --violet-fill: 139 92 246;
   --violet-tint: 91 33 182;
 }
+/* One accent for each area, so a glance says which desk is on screen. */
+:root[data-area="home"], :root[data-area="settings"], :root[data-area="admin"] { --primary: #4a4658; --primary-strong: #3b3847; --primary-soft: #f0ede5; }
+:root[data-area="swing"] { --primary: #6a47b0; --primary-strong: #583a96; --primary-soft: #eee8fa; }
+:root[data-area="portfolio"] { --primary: #9a4f12; --primary-strong: #80410e; --primary-soft: #fcebdc; }
+:root[data-area="research"] { --primary: #0d6b74; --primary-strong: #0a565e; --primary-soft: #e0f2f3; }
+:root[data-theme="dark"]:is([data-area="home"], [data-area="settings"], [data-area="admin"]) { --primary: #c9c4d6; --primary-strong: #aaa4ba; --primary-soft: rgba(201, 196, 214, .13); }
+:root[data-theme="dark"][data-area="swing"] { --primary: #c0a6f5; --primary-strong: #a586ea; --primary-soft: rgba(192, 166, 245, .15); }
+:root[data-theme="dark"][data-area="portfolio"] { --primary: #f2b27c; --primary-strong: #e09657; --primary-soft: rgba(242, 178, 124, .14); }
+:root[data-theme="dark"][data-area="research"] { --primary: #79d0d8; --primary-strong: #50b7c1; --primary-soft: rgba(121, 208, 216, .13); }
 * { box-sizing: border-box; }
 html { min-height: 100%; background: var(--background); }
 body {
@@ -181,7 +190,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .sidebar {
     background: var(--surface);
     border-color: var(--glass-border);
-    @apply fixed inset-y-0 left-0 z-30 flex w-64 -translate-x-full flex-col border-r transition-all duration-200 lg:translate-x-0;
+    @apply fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r transition-all duration-200 lg:flex;
   }
   header.sticky {
     border-color: var(--glass-border);
@@ -190,7 +199,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
     -webkit-backdrop-filter: blur(16px);
   }
   .sidebar-collapsed { @apply lg:w-[76px]; }
-  .sidebar-open { @apply translate-x-0 shadow-2xl shadow-black/60; }
   .nav-item { color: var(--muted); @apply flex min-h-[42px] items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-bold transition-colors; }
   .nav-item:hover { background: var(--row-hover); color: var(--foreground); }
   .nav-active, .nav-active:hover { background: var(--primary-soft); color: var(--primary); }
@@ -198,6 +206,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .status-good { border-color: color-mix(in srgb, var(--positive) 34%, transparent); background: color-mix(in srgb, var(--positive) 12%, transparent); color: var(--positive); }
   .status-watch { border-color: color-mix(in srgb, var(--warning) 36%, transparent); background: color-mix(in srgb, var(--warning) 12%, transparent); color: var(--warning); }
   .status-bad { border-color: color-mix(in srgb, var(--negative) 36%, transparent); background: color-mix(in srgb, var(--negative) 11%, transparent); color: var(--negative); }
+  .status-accent { border-color: transparent; background: var(--primary-soft); color: var(--primary); }
   .status-muted { border-color: var(--glass-border-strong); background: var(--glass-muted); color: var(--muted-strong); }
   .primary-button { border: 1px solid var(--primary-strong); background: var(--primary); color: var(--primary-contrast); @apply inline-flex items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-bold transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50; }
   .danger-button { border: 1px solid #b3214a; background: #c62a54; color: #fff; @apply inline-flex items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-bold transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50; }
@@ -245,6 +254,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .workspace-tab { border: 1px solid var(--glass-border); background: var(--surface); color: var(--muted); @apply min-h-[40px] shrink-0 whitespace-nowrap rounded-full px-4 text-sm font-bold transition-colors; }
   .workspace-tab:hover { color: var(--foreground); border-color: var(--glass-border-strong); }
   .workspace-tab-active, .workspace-tab-active:hover { background: var(--primary); border-color: var(--primary); color: var(--primary-contrast); }
+  .workspace-tabs-small { @apply -mt-2; }
+  .workspace-tabs-small .workspace-tab { border-color: transparent; background: transparent; @apply min-h-[36px] px-3 text-[13px]; }
+  .workspace-tabs-small .workspace-tab:hover { background: var(--row-hover); }
+  .workspace-tabs-small .workspace-tab-active, .workspace-tabs-small .workspace-tab-active:hover { background: var(--primary-soft); color: var(--primary); }
+  .page-body { padding-bottom: calc(96px + env(safe-area-inset-bottom)); @apply mx-auto max-w-[1600px] px-4 pt-4 sm:px-6 sm:pt-5 lg:pb-8; }
+  .stop-button { border: 1px solid color-mix(in srgb, var(--negative) 32%, transparent); background: color-mix(in srgb, var(--negative) 7%, var(--surface)); color: var(--negative); @apply inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-extrabold; }
+  .mobile-nav { background: var(--surface); border-top: 1px solid var(--glass-border); padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); @apply fixed inset-x-0 bottom-0 z-30 mx-auto grid grid-cols-5; }
+  .mobile-nav button { color: var(--muted); @apply grid min-h-[54px] place-content-center justify-items-center gap-1 rounded-md text-xs font-bold; }
+  .mobile-nav .mobile-nav-active { background: var(--primary-soft); color: var(--primary); }
+  .more-sheet { background: var(--surface); padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); @apply absolute inset-x-0 bottom-0 mx-auto max-w-xl rounded-t-3xl outline-none; }
   .table-selected { background: var(--primary-soft); }
   .numeric { font-variant-numeric: tabular-nums; }
   .muted-cell { color: var(--muted) !important; @apply text-xs; }

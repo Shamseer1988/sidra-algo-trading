@@ -7,6 +7,7 @@ import { Activity, BellRing, Database, Radio, RefreshCw, Wifi } from "lucide-rea
 
 import { api, ApiError, type DataQuality, type DayType, type MarketRegime, type MarketSession, type Overview, type PaperSignal, type PortfolioLive, type SafetyStatus, type ScannerStatus, type TelegramStatus, type TradingControls, type User } from "./api";
 import { DeskBanner } from "./layout/desk-banner";
+import { MobileNav } from "./layout/mobile-nav";
 import { TerminalHeader } from "./layout/terminal-header";
 import { TerminalSidebar } from "./layout/terminal-sidebar";
 import { AuditPanel } from "../features/audit/audit-panel";
@@ -27,8 +28,8 @@ import { TodayChecksPanel } from "../features/reports/today-checks-panel";
 import { SystemHealthPanel } from "../features/system/system-health-panel";
 import { WorkspaceTabs } from "./layout/workspace-tabs";
 import { TableLabels } from "./table-labels";
-import { deskState, deskVisible } from "../lib/desks";
-import { defaultTab, isSettingsAddress, navigationSections, settingsLocation, workspaceMeta, workspaceTabs, type WorkspaceId } from "../lib/navigation";
+import { deskState } from "../lib/desks";
+import { defaultTab, isSettingsAddress, isWorkspace, placeOf, workspaceTabs, type Area, type AreaView, type WorkspaceId } from "../lib/navigation";
 import { usePolling } from "../lib/use-polling";
 import { CheckCircle2, XCircle, Info, X } from "lucide-react";
 
@@ -87,7 +88,6 @@ export function AppShell() {
   // Reports asks the same question of a different thing: not what is open now,
   // but what a month came to. Its own choice, its own memory.
   const reportSource = useOrderSource(active === "reports", "reports");
-  const [menuOpen, setMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [loading, setLoading] = useState(true);
   // State, not a ref: the writer below must not run until the address read here
@@ -127,8 +127,8 @@ export function AppShell() {
         wsPart = "scanner";
         tabPart = "signals";
       }
-      if (wsPart && wsPart in workspaceMeta) {
-        const nextWs = wsPart as WorkspaceId;
+      if (wsPart && isWorkspace(wsPart)) {
+        const nextWs = wsPart;
         setActive(nextWs);
         const validTabs = workspaceTabs[nextWs];
         if (tabPart && (validTabs?.some((item) => item.id === tabPart) || (nextWs === "settings" && isSettingsAddress(tabPart)))) {
@@ -215,11 +215,11 @@ export function AppShell() {
   usePolling(loadPortfolioDesk, 60000, Boolean(signedIn));
   useEffect(() => { const reload = () => void loadPortfolioDesk(); window.addEventListener("sidra:controls-saved", reload); return () => window.removeEventListener("sidra:controls-saved", reload); }, [loadPortfolioDesk]);
   const desks = useMemo(() => deskState(controls, portfolioOn), [controls, portfolioOn]);
-  // A screen whose desk was just switched off is not left on display.
-  useEffect(() => {
-    const item = navigationSections.flatMap((section) => section.items).find((entry) => entry.id === active);
-    if (item && !deskVisible(item.desk, desks)) { setActive("dashboard"); setTab(defaultTab("dashboard")); }
-  }, [active, desks]);
+  const place = placeOf(active, tab);
+  // The accent colour belongs to the area. On the root element, not on <main>,
+  // because popups are drawn outside it.
+  const areaId = place.area.id;
+  useEffect(() => { document.documentElement.dataset.area = areaId; return () => { delete document.documentElement.dataset.area; }; }, [areaId]);
   // Session, data quality, regime and day type are shown on the Scanner screens only.
   const marketShown = Boolean(signedIn) && active === "scanner";
   useEffect(() => { if (marketShown) void loadMarketState(); }, [loadMarketState, marketShown]);
@@ -285,8 +285,9 @@ export function AppShell() {
   const selectWorkspace = (workspace: WorkspaceId) => {
     setActive(workspace);
     setTab(defaultTab(workspace));
-    setMenuOpen(false);
   };
+  const openView = (view: AreaView) => { setActive(view.workspace); setTab(view.tab); window.scrollTo({ top: 0 }); };
+  const openArea = (area: Area) => openView(area.tabs[0].views[0]);
   async function scannerAction(action: "start" | "stop") { try { setScanner(action === "start" ? await api.startScanner() : await api.stopScanner()); setMessage(`Scanner ${action === "start" ? "start requested" : "stopped"}.`); void load(); } catch (error) { setMessage(error instanceof Error ? error.message : "Scanner control failed"); } }
   // The emergency-stop and paper-tracking handlers lived here and were passed
   // down to three separate cards. TradingCard owns both actions now, next to
@@ -302,10 +303,8 @@ export function AppShell() {
   if (!user || !overview || !scanner || !safety || !telegram || !controls) return null;
 
   const refreshAll = () => { void load(); void loadMarketState(); };
-  const tabs = workspaceTabs[active];
   const showing = tab ?? defaultTab(active);
-  // Settings sections are addressed by their old tab ids; the strip highlights the guided tab that holds them.
-  const highlighted = (active === "settings" && showing ? settingsLocation(showing).tab : showing) ?? "";
+  const deskOn = { intraday: desks.intraday, swing: desks.swing, portfolio: desks.portfolio }[areaId as string];
 
   let content: ReactNode;
   switch (active) {
@@ -364,7 +363,44 @@ export function AppShell() {
       break;
   }
 
-  return <main className="min-h-screen bg-terminal-950 text-slate-200"><TableLabels /><TerminalSidebar active={active} collapsed={collapsed} menuOpen={menuOpen} user={user} desks={desks} onSelect={selectWorkspace} onToggle={() => setCollapsed((value) => !value)} onSignOut={() => void signOut()} /><div className={`min-h-screen transition-[padding] duration-200 ${collapsed ? "lg:pl-[76px]" : "lg:pl-64"}`}><TerminalHeader active={active} overview={overview} scanner={scanner} safety={safety} user={user} onOpenNavigation={() => setMenuOpen((value) => !value)} onOpenControls={() => selectWorkspace("risk")} /><div className="mx-auto max-w-[1600px] p-4 sm:p-6"><DeskBanner state={desks} onOpenSettings={() => { setActive("settings"); setTab("general"); setMenuOpen(false); }} /><SetupBanner isAdmin={Boolean(isAdmin)} onOpen={() => { setActive("settings"); setTab("setup"); setMenuOpen(false); }} />{tabs && showing && <WorkspaceTabs tabs={tabs} active={highlighted} onSelect={setTab} actions={active === "orders" ? <SourceToggle source={orderSource.source} setSource={orderSource.setSource} /> : active === "reports" && showing !== "strategies" && showing !== "quality" ? <SourceToggle source={reportSource.source} setSource={reportSource.setSource} /> : null} />}{content}</div></div><Toaster toasts={toasts} onDismiss={dismissToast} /></main>;
+  const sourceToggle = active === "orders" ? <SourceToggle source={orderSource.source} setSource={orderSource.setSource} /> : active === "reports" && showing !== "strategies" && showing !== "quality" ? <SourceToggle source={reportSource.source} setSource={reportSource.setSource} /> : null;
+  const views = place.tab.views;
+
+  return (
+    <main className="min-h-screen bg-terminal-950 text-slate-200">
+      <TableLabels />
+      <TerminalSidebar active={areaId} collapsed={collapsed} user={user} onSelect={openArea} onToggle={() => setCollapsed((value) => !value)} onSignOut={() => void signOut()} />
+      <div className={`min-h-screen transition-[padding] duration-200 ${collapsed ? "lg:pl-[76px]" : "lg:pl-60"}`}>
+        <TerminalHeader area={place.area} deskOn={deskOn} overview={overview} scanner={scanner} safety={safety} user={user} onOpenControls={() => selectWorkspace("risk")} />
+        <div className="page-body">
+          <DeskBanner state={desks} onOpenSettings={() => { setActive("settings"); setTab("general"); }} />
+          <SetupBanner isAdmin={Boolean(isAdmin)} onOpen={() => { setActive("settings"); setTab("setup"); }} />
+          {place.area.tabs.length > 1 && (
+            <WorkspaceTabs
+              label={place.area.label}
+              tabs={place.area.tabs}
+              active={place.tab.id}
+              onSelect={(id) => { const next = place.area.tabs.find((item) => item.id === id); if (next) openView(next.views[0]); }}
+              actions={views.length > 1 ? null : sourceToggle}
+            />
+          )}
+          {views.length > 1 && (
+            <WorkspaceTabs
+              small
+              label={place.tab.label}
+              tabs={views.map((view) => ({ id: `${view.workspace}/${view.tab}`, label: view.label }))}
+              active={`${place.view.workspace}/${place.view.tab}`}
+              onSelect={(id) => { const next = views.find((view) => `${view.workspace}/${view.tab}` === id); if (next) openView(next); }}
+              actions={sourceToggle}
+            />
+          )}
+          {content}
+        </div>
+      </div>
+      <MobileNav active={areaId} user={user} onSelect={openArea} onSignOut={() => void signOut()} />
+      <Toaster toasts={toasts} onDismiss={dismissToast} />
+    </main>
+  );
 }
 
 function Toaster({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: number) => void }) {

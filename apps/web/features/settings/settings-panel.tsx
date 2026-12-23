@@ -32,11 +32,11 @@ const TAB_COPY: Record<string, { title: string; copy: string }> = {
     copy: "What both desks share: which desks trade, where live orders go, and a short read of each desk's own settings.",
   },
   intraday: {
-    title: "Desks & Trading › Intraday",
+    title: "Intraday settings",
     copy: "Capital, risk, daily limits, the trading window, order entry, signals and indicator periods. Hover the (i) beside any setting for what it does and when a change applies.",
   },
   swing: {
-    title: "Desks & Trading › Swing",
+    title: "Swing settings",
     copy: "The swing desk's capital and limits.",
   },
   connections: {
@@ -77,10 +77,9 @@ const TAB_COPY: Record<string, { title: string; copy: string }> = {
   },
 };
 
-/** Sections inside a guided tab. Buttons, not tabs: the tab strip above is the only tablist. */
-function SectionStrip({ tab, active, desks, onSelect }: { tab: string; active: string | null; desks: DeskState; onSelect: (id: string) => void }) {
-  // A desk that is off has nothing to set. Its section stays while it is the one open.
-  const sections = settingsSections[tab]?.filter((item) => item.id !== "swing" || desks.swing || active === "swing");
+/** Sections inside a guided tab. Each desk's own settings are in that desk's Settings tab. */
+function SectionStrip({ tab, active, onSelect }: { tab: string; active: string | null; onSelect: (id: string) => void }) {
+  const sections = tab === "desks" ? undefined : settingsSections[tab];
   if (!sections) return null;
   return (
     <div className="mt-4 flex flex-wrap gap-2" data-testid="settings-sections">
@@ -130,7 +129,7 @@ export function SettingsPanel({
           <p className="page-copy">{meta.copy}</p>
         </div>
       </div>
-      <SectionStrip tab={location.tab} active={location.section} desks={desks} onSelect={(id) => onOpen?.("settings", id)} />
+      <SectionStrip tab={location.tab} active={location.section} onSelect={(id) => onOpen?.("settings", id)} />
 
       {current === "intraday" ? (
         <TradingControlsForm isAdmin={isAdmin} onMessage={onMessage} />

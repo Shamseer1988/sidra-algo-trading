@@ -23,11 +23,17 @@ export function WorkspaceTabs({
   active,
   onSelect,
   actions,
+  label,
+  small = false,
 }: {
   tabs: WorkspaceTab[];
   active: string;
   onSelect: (tab: string) => void;
   actions?: ReactNode;
+  /** What the strip chooses, for a screen reader: two strips can be on one page. */
+  label?: string;
+  /** The second strip: the views inside a tab. */
+  small?: boolean;
 }) {
   const strip = useRef<HTMLDivElement>(null);
   // On a narrow screen the row slides; the tab being shown is brought into it.
@@ -40,8 +46,8 @@ export function WorkspaceTabs({
     if (own.left < box.left || own.right > box.right) row.scrollLeft += own.left - box.left - (box.width - own.width) / 2;
   }, [active, tabs]);
   return (
-    <div className="workspace-tabs">
-      <div ref={strip} role="tablist">
+    <div className={`workspace-tabs ${small ? "workspace-tabs-small" : ""}`}>
+      <div ref={strip} role="tablist" aria-label={label}>
         {tabs.map((tab) => (
           <button
             key={tab.id}
