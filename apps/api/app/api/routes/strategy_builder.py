@@ -54,7 +54,8 @@ ABOUT: dict[str, str] = {
     ),
     "gap-fade-5m-v1": (
         "Shorts a gap-up (+1% or more) whose first 5-minute candle is red on 5x its usual volume, on the first "
-        "1-minute close below that candle's low (till 12:15). Stop at its high, target 1.5R, flat at 3 PM. Paper only."
+        "1-minute close below that candle's low (till 12:15). Stop at its high, target 1.5R, flat at 3 PM. "
+        "Only the 3 strongest first 5-minute volumes, at most Rs 1 lakh a position. Paper only."
     ),
     "results-orb-v1": (
         "Only on shares whose quarterly results came out overnight: enters on the first 5-minute close beyond the "
@@ -141,6 +142,8 @@ TEMPLATE_OVERRIDES: dict[str, dict] = {
         "minimum_score": 0,
         "minimum_rr": 1.5,
         "min_share_price": 50.0,
+        "max_position_value": 100_000.0,
+        "top_by_opening_volume": 3,
         "exit_rules": {
             "target_rr": 1.5,
             "trailing_rule": "NONE",

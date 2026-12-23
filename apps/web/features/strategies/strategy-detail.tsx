@@ -157,6 +157,18 @@ export function StrategyDetailView({
               <dt>Minimum score</dt>
               <dd>{String(detail.limits.minimum_score)} / 100</dd>
             </div>
+            <div>
+              <dt>Largest position</dt>
+              <dd>
+                {detail.limits.max_position_value ? `₹${Number(detail.limits.max_position_value).toLocaleString("en-IN")}` : "no cap"}
+              </dd>
+            </div>
+            {detail.limits.top_by_opening_volume ? (
+              <div>
+                <dt>First 5-minute volume</dt>
+                <dd>top {String(detail.limits.top_by_opening_volume)} only</dd>
+              </div>
+            ) : null}
           </dl>
           <p className="mt-4 text-xs text-slate-500">
             {detail.signals_last_30_days} signal{detail.signals_last_30_days === 1 ? "" : "s"} in the last 30 days
