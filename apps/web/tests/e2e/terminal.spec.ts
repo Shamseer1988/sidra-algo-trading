@@ -1132,6 +1132,7 @@ const MOCK_HISTORY_TRADE_DETAIL = {
  */
 const PLACES: Record<string, [string, string?, string?]> = {
   Dashboard: ["Home"],
+  Intraday: ["Intraday", "Dashboard"],
   "Scanner & Universe": ["Intraday", "Scanner"],
   "Scanner & Universe/Scanner": ["Intraday", "Scanner", "Live scan"],
   Strategies: ["Intraday", "Strategies"],
@@ -1527,6 +1528,33 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(strip).toContainText("Tomorrow closed: Guru Nanak Jayanti. Next:");
     await expect(strip).toContainText(`3 of ${MOCK_CONTROLS.maximum_daily_trades}`);
     await expect(page.getByText("command center", { exact: false }).filter({ hasText: /^(Live|Paper) command/ })).toHaveCount(0);
+  });
+
+  test("2z-2. Intraday dashboard: today, what is open, and a month of one ledger at a time", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const asked: string[] = [];
+    await page.route("**/api/v1/history/overview*", async (route: Route) => {
+      asked.push(new URL(route.request().url()).search);
+      await route.fallback();
+    });
+    await page.goto("/");
+    await go(page, "Intraday");
+    await expect(page.getByRole("article", { name: "Paper today" })).toBeVisible();
+    await expect(page.getByTestId("scanner-card")).toBeVisible();
+    await expect(page.getByRole("article", { name: "Open on paper" })).toContainText("stop");
+    const month = page.getByTestId("month-panel");
+    await expect(month.getByRole("button", { name: "Paper" })).toHaveAttribute("aria-pressed", "true");
+    await expect(month).toContainText("Too few to judge a strategy");
+    await expect.poll(() => asked.some((query) => query.includes("mode=PAPER"))).toBe(true);
+    await expect(month.getByRole("img")).toHaveAttribute("aria-label", /Total so far/);
+    await month.getByRole("button", { name: "Live" }).click();
+    await expect(month).toContainText("Live result, day by day");
+    await shot(page, "intraday-dashboard");
+    await month.scrollIntoViewIfNeeded();
+    await month.getByRole("img").hover();
+    await shot(page, "intraday-month");
+    await month.getByRole("button", { name: "Open reports" }).click();
+    await expect(page.getByRole("tab", { name: "Performance & calendar" })).toHaveAttribute("aria-selected", "true");
   });
 
   test("2z-1. Dashboard: one figure that cannot be read does not blank the others", async ({ page }) => {
@@ -2291,7 +2319,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
       await menu(page).getByRole("button", { name: area, exact: true }).click();
       return page.getByRole("tablist", { name: area, exact: true }).getByRole("tab");
     };
-    await expect(await tabs("Intraday")).toHaveText(["Scanner", "Strategies", "Orders", "Reports", "Risk", "Settings"]);
+    await expect(await tabs("Intraday")).toHaveText(["Dashboard", "Scanner", "Strategies", "Orders", "Reports", "Risk", "Settings"]);
     await expect(await tabs("Swing")).toHaveText(["Dashboard", "Tomorrow's plan", "Live desk", "Reports", "Backtest", "Settings"]);
     await expect(await tabs("Portfolio")).toHaveText(["Dashboard", "Month plan", "Books", "Reports", "Research", "Settings"]);
     await expect(await tabs("Admin")).toHaveText(["System health", "Diagnostics", "Audit log"]);
@@ -3991,7 +4019,7 @@ const THEME_SCREENS: [string, string | undefined][] = [
 ];
 
 const PHONE_SCREENS = [
-  "dashboard", "portfolio/overview", "portfolio/books", "portfolio/live", "portfolio/settings",
+  "dashboard", "intraday", "portfolio/overview", "portfolio/books", "portfolio/live", "portfolio/settings",
   "strategies/control", "strategies/builder", "scanner/scanner", "scanner/watchlist", "scanner/universe", "scanner/signals", "scanner/market",
   "orders/orders", "orders/positions", "history/trades", "reports/calendar", "reports/strategies", "reports/quality", "risk",
   "research/studies", "research/data", "swing/portfolio", "swing/plan", "swing/live", "swing/history", "swing/backtest",

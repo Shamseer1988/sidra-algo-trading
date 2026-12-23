@@ -7,6 +7,7 @@ import { Activity, BellRing, Database, Radio, RefreshCw, Wifi } from "lucide-rea
 
 import { api, ApiError, type DataQuality, type DayType, type MarketRegime, type MarketSession, type Overview, type PaperSignal, type PortfolioLive, type SafetyStatus, type ScannerStatus, type TelegramStatus, type TradingControls, type User } from "./api";
 import { DeskBanner } from "./layout/desk-banner";
+import { IntradayDashboard } from "../features/intraday/intraday-dashboard";
 import { MobileNav } from "./layout/mobile-nav";
 import { TerminalHeader } from "./layout/terminal-header";
 import { TerminalSidebar } from "./layout/terminal-sidebar";
@@ -310,6 +311,9 @@ export function AppShell() {
   switch (active) {
     case "dashboard":
       content = <Dashboard services={services} scanner={scanner} safety={safety} signals={signals} canOperate={Boolean(canOperate)} onStart={() => void scannerAction("start")} onStop={() => void scannerAction("stop")} onRefresh={() => { setGlanceRevision((value) => value + 1); refreshAll(); }} onOpenOrders={() => { orderSource.setSource("paper"); selectWorkspace("orders"); setTab("positions"); }} onOpenHistory={() => selectWorkspace("history")} onOpenReports={() => { selectWorkspace("reports"); setTab("strategies"); }} onOpenPortfolio={() => selectWorkspace("portfolio")} revision={glanceRevision} controls={controls} intraday={desks.intraday} portfolio={portfolio} />;
+      break;
+    case "intraday":
+      content = <IntradayDashboard scanner={scanner} safety={safety} signals={signals} controls={controls} canOperate={Boolean(canOperate)} revision={glanceRevision} onStart={() => void scannerAction("start")} onStop={() => void scannerAction("stop")} onRefresh={() => { setGlanceRevision((value) => value + 1); refreshAll(); }} onOpenPositions={() => { orderSource.setSource("paper"); selectWorkspace("orders"); setTab("positions"); }} onOpenHistory={() => selectWorkspace("history")} onOpenStrategies={() => { selectWorkspace("reports"); setTab("strategies"); }} onOpenReports={() => selectWorkspace("reports")} onOpenSignals={() => { selectWorkspace("scanner"); setTab("signals"); }} />;
       break;
     case "strategies":
       content = showing === "builder" ? <StrategyBuilder isAdmin={Boolean(isAdmin)} onMessage={setMessage} onOpenControlCenter={() => setTab("control")} onOpenPortfolio={() => selectWorkspace("portfolio")} /> : <StrategiesPanel isAdmin={Boolean(isAdmin)} onMessage={setMessage} onOpenBuilder={() => setTab("builder")} onOpenPortfolio={() => selectWorkspace("portfolio")} />;

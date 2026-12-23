@@ -44,6 +44,8 @@ export function DayGlance({
   onOpenOrders,
   onOpenHistory,
   onOpenReports,
+  middle,
+  bars = true,
 }: {
   revision: number;
   controls: TradingControls;
@@ -51,6 +53,10 @@ export function DayGlance({
   onOpenOrders: () => void;
   onOpenHistory: () => void;
   onOpenReports: () => void;
+  /** Drawn between the day's cards and the strategies, given the paper day already read. */
+  middle?: (paper: PaperDay | null) => ReactNode;
+  /** Live net by day beside the strategies; off where the page has its own month chart. */
+  bars?: boolean;
 }) {
   const [glance, setGlance] = useState<Glance | null>(null);
   const [period, setPeriod] = useState<"today" | "month">("today");
@@ -180,7 +186,9 @@ export function DayGlance({
         </Card>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[1.15fr_.85fr]">
+      {middle?.(paper)}
+
+      <div className={bars ? "grid gap-4 xl:grid-cols-[1.15fr_.85fr]" : ""}>
         <article className="panel p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -255,7 +263,7 @@ export function DayGlance({
           </Note>
         </article>
 
-        <DailyBars days={glance.days} />
+        {bars && <DailyBars days={glance.days} />}
       </div>
     </div>
   );
