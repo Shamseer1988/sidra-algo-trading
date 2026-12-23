@@ -49,3 +49,7 @@ in P stay good in U?); how the best-CAGR-in-P member did in U; result without it
 The lake lacks some sessions (1 Feb 2026, a Sunday Budget session, at least). The old loader reads a previous-close mismatch as a
 corporate action and so hides that day's move. Here, on a day when over 30% of shares mismatch, only gaps outside 0.72-1.60 count as
 corporate actions. The missing sessions are listed in the results.
+
+## Amendment 1 (before any result was seen)
+The first run stopped with an error before printing anything: the lake starts in January 2008, so a year of history does not
+exist on 1 January 2009. Window U starts on 1 February 2009 instead.
