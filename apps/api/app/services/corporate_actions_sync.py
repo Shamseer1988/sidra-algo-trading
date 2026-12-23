@@ -35,6 +35,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import AuditLog, CorporateEvent
+from app.services.code_changes import is_code_change
 from app.services.market_calculations import CompletedCandle
 from app.services.swing_data import (
     ADJUSTING_EVENTS,
@@ -300,6 +301,9 @@ async def upsert_corporate_events(
         detected=len(candidates),
         skipped_market_gap_dates=[d.isoformat() for d in (skipped_market_gap_dates or [])],
     )
+    # A split that changed the share's code is in ``code_changes.csv``, and the new
+    # code's history is already adjusted: an event here would adjust it twice.
+    candidates = [c for c in candidates if not is_code_change(c.instrument_token, c.ex_date)]
     if not candidates:
         return report
 
