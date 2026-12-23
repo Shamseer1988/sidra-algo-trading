@@ -49,3 +49,41 @@ All needed for PASS. Gates 1-5 alone would mean "as good as what already runs", 
   (2/5/10/20%, or none).
 - Does the score work? On every R0 signal without the daily cap: thirds by score, rank correlation of the score and
   of each part with net R, and weights fitted on 2023-24 then tried on 2025-26.
+
+---
+
+## Results (23 Dec 2026)
+
+Run once from 76b579a. R0 reproduced (904 trades, +0.069R). 9 rule tests passed.
+
+**V1 FAILS 5/6: it works about as well as the rule already on paper, not better. V1-2R FAILS 3/6.** The sealed
+June-November 2026 files were not read.
+
+| Rule | Trades | Win | Net R | CI | 1.5x costs | 8 bps | Rs a year | Max DD Rs | Rs a month against R0 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| R0 app rule today | 904 | 54.2% | +0.069 | +0.019 to +0.115 | +0.035 | +0.017 | +13,106 | 11,310 | - |
+| R0 + rank top 5 | 904 | 54.1% | +0.066 | +0.016 to +0.112 | +0.032 | +0.015 | +12,577 | 11,310 | -44 (-170 to +92) |
+| R0 + rank top 3 | 862 | 53.8% | +0.059 | +0.012 to +0.104 | +0.026 | +0.009 | +10,721 | 11,491 | -199 (-496 to +76) |
+| R0 + no chase 0.25% | 657 | 54.9% | +0.089 | +0.028 to +0.146 | +0.052 | +0.033 | +12,281 | 8,204 | -69 (-440 to +278) |
+| R0 + no chase 0.5% | 839 | 54.9% | +0.078 | +0.028 to +0.126 | +0.043 | +0.025 | +13,866 | 9,103 | +63 (-140 to +287) |
+| R0 + no chase 1.0% | 892 | 54.4% | +0.072 | +0.023 to +0.118 | +0.038 | +0.020 | +13,614 | 11,310 | +42 (-93 to +176) |
+| R0 + pause after 2 losses | 903 | 54.2% | +0.068 | +0.019 to +0.115 | +0.035 | +0.017 | +13,046 | 11,516 | -5 (-15 to +0) |
+| R0 + one per industry | 883 | 54.2% | +0.070 | +0.021 to +0.117 | +0.037 | +0.019 | +13,156 | 11,620 | +4 (-142 to +141) |
+| R0 + out 15:10 | 904 | 52.5% | +0.061 | +0.008 to +0.111 | +0.028 | +0.010 | +11,639 | 14,126 | -122 (-253 to +11) |
+| R0 + target 2R | 904 | 53.7% | +0.062 | +0.017 to +0.105 | +0.029 | +0.011 | +11,775 | 12,079 | -111 (-323 to +91) |
+| R0 + band rule off | 1252 | 54.2% | +0.036 | -0.011 to +0.082 | +0.005 | -0.011 | +9,629 | 13,001 | -290 (-911 to +360) |
+| R0 + band from own moves | 1240 | 54.1% | +0.039 | -0.008 to +0.085 | +0.008 | -0.008 | +10,193 | 12,838 | -243 (-850 to +379) |
+| V1 proposal | 834 | 52.6% | +0.060 | +0.001 to +0.117 | +0.026 | +0.008 | +10,676 | 11,893 | -203 (-456 to +51) |
+| V1-2R | 834 | 52.0% | +0.049 | -0.007 to +0.100 | +0.015 | -0.004 | +8,594 | 12,558 | -376 (-750 to -9) |
+
+CI is 95%, but 97.5% for V1 and V1-2R.
+
+**Reading.**
+- There is little to rank: 1,360 setups at 09:20 in 41 months, 16 days with more than five, and the cap of three drops only 92 of 996 signals.
+- The score does not predict the result: rank correlation -0.014 (about 0.062 is needed at 5%). Thirds from low to high score: +0.044, +0.132, +0.021R. Relative volume, the heaviest weight, correlates slightly negatively (-0.061).
+- Liquidity (+0.091) and a normal candle range (+0.066) pass that line, but these are two of seven looks on seen data. A hypothesis, no more.
+- The pause after two losses changed one trade in 904. The daily loss lock cannot act before the third trade.
+- Out at 15:10 and the 2R target were each slightly worse than 15:00 and 1.5R; neither difference is significant.
+- The 0.5% no-chase cap was the only new control with a hint of help (+Rs 63 a month, DD 9,103 against 11,310), inside noise.
+- Removing or narrowing the band rule did not help. The earlier `band_study.py` own-band figure (+0.022R, 986 trades) was affected by a bug: with under 250 days of history it compared each close with itself and assumed a 2% band. Here it is +0.039R on 1,240 trades, still below the app's rule.
+- At 2x costs every version is near zero. Spread was not tested: there is no historical spread data.
