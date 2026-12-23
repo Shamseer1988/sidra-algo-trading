@@ -78,7 +78,7 @@ export function DiagnosticsPanel({ onMessage }: { onMessage: (message: string) =
               role="radio"
               aria-checked={item.name === chosen}
               onClick={() => setChosen(item.name)}
-              className={`rounded-md border p-3 text-left ${item.name === chosen ? "border-emerald-500/60 bg-emerald-950/20" : "border-slate-800 hover:border-slate-600"}`}
+              className={`rounded-md border p-3 text-left ${item.name === chosen ? "border-[var(--primary)] bg-[var(--primary-soft)]" : "border-slate-800 hover:border-slate-600"}`}
             >
               <span className="block text-sm font-semibold text-white">{item.title}</span>
               <span className="mt-1 block text-xs leading-5 text-slate-400">{item.help}</span>

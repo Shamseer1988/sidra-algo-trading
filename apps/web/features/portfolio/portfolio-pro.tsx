@@ -43,8 +43,8 @@ const monthLabel = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateStri
 const W = 640;
 const H = 220;
 const PAD = { left: 48, right: 16, top: 12, bottom: 28 };
-const STRATEGY = "#38bdf8"; // sky-400: the rule
-const BENCH = "#94a3b8"; // slate-400, dashed: NIFTY SIP
+const STRATEGY = "var(--chart-rule)"; // the rule
+const BENCH = "var(--chart-benchmark)"; // dashed: NIFTY SIP
 
 function scale(min: number, max: number, from: number, to: number) {
   const span = max - min || 1;

@@ -170,7 +170,7 @@ export function StrategyRulesForm({
               return (
                 <label
                   key={item.instrument_token}
-                  className={`cursor-pointer rounded border px-2 py-1 text-xs ${on ? "border-emerald-500/60 text-emerald-300" : "border-slate-700 text-slate-400"}`}
+                  className={`cursor-pointer rounded border px-2 py-1 text-xs ${on ? "border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]" : "border-slate-700 text-slate-400"}`}
                 >
                   <input disabled={disabled} type="checkbox" className="sr-only" checked={on} onChange={() => toggleShare(item.instrument_token)} />
                   {item.symbol}

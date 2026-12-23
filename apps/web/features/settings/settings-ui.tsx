@@ -73,7 +73,7 @@ export function SectionNav({
             onClick={() => onSelect(section.id)}
             className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
               on
-                ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-300"
+                ? "border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]"
                 : "border-slate-700 text-slate-400 hover:border-slate-500 hover:text-slate-200"
             }`}
           >

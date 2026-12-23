@@ -14,11 +14,11 @@ function applyTheme(preference: ThemePreference) {
 }
 
 export function ThemeSwitcher() {
-  const [preference, setPreference] = useState<ThemePreference>("system");
+  const [preference, setPreference] = useState<ThemePreference>("light");
 
   useEffect(() => {
     const stored = window.localStorage.getItem("sidra-theme") as ThemePreference | null;
-    const next = stored && ["light", "dark", "system"].includes(stored) ? stored : "system";
+    const next = stored && ["light", "dark", "system"].includes(stored) ? stored : "light";
     setPreference(next);
     applyTheme(next);
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -42,7 +42,7 @@ export function ThemeSwitcher() {
           applyTheme(next);
         }}
       >
-        <option value="light">Light</option>
+        <option value="light">Milk</option>
         <option value="dark">Dark</option>
         <option value="system">System</option>
       </select>
