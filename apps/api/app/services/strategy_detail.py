@@ -224,7 +224,7 @@ PROFILES["gap-fade-5m-v1"] = StrategyProfile(
     regime="Gap-up mornings (+1% or more) in liquid shares whose first 5 minutes are red on 5x volume.",
     entry=(
         "Arms at 09:20, shorts on the first 1-minute close below the first 5-minute low until 12:15. Stop at "
-        "that candle's high, target 2R, squared off at 3 PM."
+        "that candle's high, target 1.5R (2R until 23 Dec 2026), squared off at 3 PM."
     ),
     does_not="It never buys, skips shares near a price band, and is not proven for live orders.",
 )

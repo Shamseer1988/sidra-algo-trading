@@ -33,7 +33,8 @@ CONTROLS = {
     "maximum_open_exposure_percent": 100,
     "stop_atr_multiple": 2.1,
     "min_stop_distance_percent": 0.8,
-    "exit_rules": TEMPLATE_OVERRIDES["gap-fade-5m-v1"]["exit_rules"],
+    # Pinned to the 2R this study was run at; the template moved to 1.5R later.
+    "exit_rules": {**TEMPLATE_OVERRIDES["gap-fade-5m-v1"]["exit_rules"], "target_rr": 2.0},
 }
 BASELINE_SESSIONS = 10  # the app's rvol_baseline_sessions
 
