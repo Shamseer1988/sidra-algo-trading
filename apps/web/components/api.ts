@@ -1048,7 +1048,7 @@ export const api = {
   strategyDemotion: () => request<StrategyDemotion>("/settings/strategies/demotion"),
   setStrategyMode: (id: string, mode: StrategyMode, confirmLive: boolean, reason: string | null) =>
     request<PaperStrategy[]>(`/settings/strategies/${encodeURIComponent(id)}/mode`, { method: "PUT", body: JSON.stringify({ mode, confirm_live: confirmLive, reason }) }),
-  swingHistory: () => request<SwingPosition[]>("/swing/history"),
+  swingHistory: (limit = 100) => request<SwingPosition[]>(`/swing/history?limit=${limit}`),
   scannerDay: (sessionDate?: string) => request<ScannerDay>(`/scanner/day${historyQuery({ session_date: sessionDate })}`),
   scannerEvaluation: (id: string) => request<ScannerEvaluation>(`/scanner/evaluations/${encodeURIComponent(id)}`),
   evaluationPage: (filter: Record<string, string | undefined>) => request<EvaluationPage>(`/scanner/evaluations/page${historyQuery(filter)}`),

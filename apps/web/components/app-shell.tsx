@@ -343,7 +343,7 @@ export function AppShell() {
       content = <SettingsPanel tab={showing ?? "setup"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} telegram={telegram} onTelegram={() => void telegramAction()} onRegisterWebhook={() => void registerTelegramWebhook()} desks={desks} onOpen={(workspace, next) => { selectWorkspace(workspace as WorkspaceId); if (next) setTab(next); }} />;
       break;
     case "swing":
-      content = <SwingWorkspace tab={showing ?? "portfolio"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
+      content = <SwingWorkspace tab={showing ?? "portfolio"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} onOpen={setTab} />;
       break;
     case "portfolio":
       content = <PortfolioWorkspace tab={showing ?? "overview"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
@@ -377,7 +377,8 @@ export function AppShell() {
       <div className={`min-h-screen transition-[padding] duration-200 ${collapsed ? "lg:pl-[76px]" : "lg:pl-60"}`}>
         <TerminalHeader area={place.area} deskOn={deskOn} overview={overview} scanner={scanner} safety={safety} user={user} onOpenControls={() => selectWorkspace("risk")} />
         <div className="page-body">
-          <DeskBanner state={desks} onOpenSettings={() => { setActive("settings"); setTab("general"); }} />
+          {/* The swing screens say "paper only" themselves; the same line twice is noise. */}
+          {!(areaId === "swing" && desks.swing && desks.intraday) && <DeskBanner state={desks} onOpenSettings={() => { setActive("settings"); setTab("general"); }} />}
           <SetupBanner isAdmin={Boolean(isAdmin)} onOpen={() => { setActive("settings"); setTab("setup"); }} />
           {place.area.tabs.length > 1 && (
             <WorkspaceTabs

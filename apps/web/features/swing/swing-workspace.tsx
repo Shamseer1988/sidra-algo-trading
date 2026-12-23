@@ -4,7 +4,10 @@ import { CalendarClock, History, Layers, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { Paged } from "../../components/paged";
+import { StatRow, StatTile } from "../../components/charts";
 import { api, type SwingPosition, type SwingSummary } from "../../components/api";
+import { ClosedLine, SwingResults } from "./swing-results";
+import { STRATEGY_LABELS, REASON_LABELS } from "./labels";
 import { SwingLivePanel } from "./swing-live-panel";
 import { SwingBacktestPanel, SwingDataPanel } from "./swing-tools";
 
@@ -52,31 +55,16 @@ const price = (value: number | null | undefined) =>
 const tone = (value: number | null | undefined) =>
   value === null || value === undefined || value === 0 ? "" : value > 0 ? "text-emerald-500" : "text-rose-500";
 
-const STRATEGY_LABELS: Record<string, string> = {
-  "swing-trend-pullback-v1": "Trend Pullback",
-  "swing-base-breakout-v1": "Base Breakout",
-};
+/** The most the server returns: enough for years of this desk, so the reports read the whole record. */
+const HISTORY_LIMIT = 500;
 
-const REASON_LABELS: Record<string, string> = {
-  "not triggered": "Price never reached the buy level",
-  "gapped above trigger": "Opened too far above the buy level",
-  "no candle": "No price data that day",
-  stop: "Stop hit",
-  "stop same day": "Bought and stopped the same day",
-  "breakeven stop": "Stopped at entry after taking half",
-  trail: "Trailing exit",
-  time: "Holding limit reached",
-  results: "Sold before results",
-  "corporate action": "A split or bonus was read as a price fall",
-};
-
-export function SwingWorkspace({ tab, isAdmin = false, onMessage }: { tab: string; isAdmin?: boolean; onMessage: (message: string) => void }) {
+export function SwingWorkspace({ tab, isAdmin = false, onMessage, onOpen }: { tab: string; isAdmin?: boolean; onMessage: (message: string) => void; onOpen?: (tab: string) => void }) {
   const [summary, setSummary] = useState<SwingSummary | null>(null);
   const [history, setHistory] = useState<SwingPosition[] | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [next, past] = await Promise.all([api.swingSummary(), api.swingHistory()]);
+      const [next, past] = await Promise.all([api.swingSummary(), api.swingHistory(HISTORY_LIMIT)]);
       setSummary(next);
       setHistory(past);
     } catch (error) {
@@ -112,63 +100,57 @@ export function SwingWorkspace({ tab, isAdmin = false, onMessage }: { tab: strin
         </button>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Metric label="Invested" value={rupees(summary.invested)} note={`of ${rupees(summary.capital)} paper capital`} />
-        <Metric
-          label="Open P&L"
-          value={rupees(summary.unrealised)}
-          note="at the last daily close"
-          valueClass={tone(summary.unrealised)}
-        />
-        <Metric
-          label="Open risk"
-          value={rupees(summary.open_risk)}
-          note={`limit ${rupees(summary.heat_cap)} · ${rupees(summary.risk_per_trade)} a trade`}
-          meter={summary.heat_cap ? summary.open_risk / summary.heat_cap : 0}
-        />
-        <Metric
-          label="Closed P&L"
-          value={rupees(summary.realised)}
-          note={`${summary.closed_trades} closed trade${summary.closed_trades === 1 ? "" : "s"}, after charges`}
-          valueClass={tone(summary.realised)}
-        />
-      </div>
-
       {tab === "plan" ? (
         <PlanTable rows={summary.planned} />
       ) : tab === "history" ? (
-        <HistoryTable rows={history ?? []} />
+        <>
+          <SwingResults rows={history ?? []} truncated={(history?.length ?? 0) >= HISTORY_LIMIT} />
+          <HistoryTable rows={history ?? []} />
+        </>
       ) : (
-        <PortfolioTable rows={summary.open_positions} limit={summary.max_open_positions} />
+        <>
+          <StatRow label="Swing desk now">
+            <StatTile label="Open result" value={rupees(summary.unrealised)} tone={sign(summary.unrealised)} note="At the last daily close" />
+            <StatTile label="Closed result" value={rupees(summary.realised)} tone={sign(summary.realised)} note={`${summary.closed_trades} closed trade${summary.closed_trades === 1 ? "" : "s"}, after charges`} />
+            <StatTile label="Invested" value={rupees(summary.invested)} note={`of ${rupees(summary.capital)} paper capital`} />
+            <StatTile label="Open risk" value={rupees(summary.open_risk)} note={`Limit ${rupees(summary.heat_cap)}, ${rupees(summary.risk_per_trade)} a trade`} meter={summary.heat_cap ? summary.open_risk / summary.heat_cap : 0} />
+          </StatRow>
+          <PortfolioTable rows={summary.open_positions} limit={summary.max_open_positions} />
+          <div className="grid gap-4 xl:grid-cols-[1.15fr_.85fr]">
+            <ClosedLine rows={history ?? []} onOpen={onOpen ? () => onOpen("history") : undefined} />
+            <NextPlan rows={summary.planned} onOpen={onOpen ? () => onOpen("plan") : undefined} />
+          </div>
+        </>
       )}
     </section>
   );
 }
 
-function Metric({
-  label,
-  value,
-  note,
-  valueClass,
-  meter,
-}: {
-  label: string;
-  value: string;
-  note: string;
-  valueClass?: string;
-  meter?: number;
-}) {
+const sign = (value: number) => (value > 0 ? ("good" as const) : value < 0 ? ("bad" as const) : undefined);
+
+function NextPlan({ rows, onOpen }: { rows: SwingPosition[]; onOpen?: () => void }) {
   return (
-    <div className="glass-inset rounded-md p-4">
-      <p className="eyebrow">{label}</p>
-      <p className={`mt-2 numeric text-xl font-semibold ${valueClass || "text-white"}`}>{value}</p>
-      {meter !== undefined && (
-        <div className="mt-2 h-1.5 overflow-hidden rounded bg-slate-700/40">
-          <div className={`h-full ${meter > 0.9 ? "bg-amber-400" : "bg-sky-400"}`} style={{ width: `${Math.min(100, meter * 100)}%` }} />
-        </div>
+    <article className="panel p-5" aria-label="Next session's plan">
+      <div className="mb-1 flex items-center justify-between gap-3">
+        <h3 className="text-base font-bold text-white">Next session&apos;s plan</h3>
+        {onOpen && <button className="secondary-button px-3 py-1.5 text-xs" onClick={onOpen}>Open plan</button>}
+      </div>
+      {!rows.length ? (
+        <p className="py-3 text-sm text-slate-400">Nothing is planned for the next session.</p>
+      ) : (
+        <ul>
+          {rows.map((row) => (
+            <li key={row.id} className="flex items-center justify-between gap-3 border-b border-slate-800 py-3 last:border-0 last:pb-0">
+              <span className="min-w-0">
+                <b className="block truncate text-sm text-white">{row.symbol}</b>
+                <span className="block text-xs text-slate-400">{STRATEGY_LABELS[row.strategy] ?? row.strategy}, stop {price(row.initial_stop)}</span>
+              </span>
+              <span className="numeric shrink-0 text-sm font-bold text-white">Buy at {price(row.entry_trigger)}</span>
+            </li>
+          ))}
+        </ul>
       )}
-      <p className="mt-1 text-xs text-slate-500">{note}</p>
-    </div>
+    </article>
   );
 }
 

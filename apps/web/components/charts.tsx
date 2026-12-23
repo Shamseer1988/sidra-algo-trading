@@ -3,12 +3,24 @@
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useState } from "react";
 
 /** One figure with its name above and what it means below. */
-export function StatTile({ label, value, note, tone }: { label: string; value: ReactNode; note?: ReactNode; tone?: "good" | "bad" }) {
+export function StatTile({ label, value, note, tone, meter }: {
+  label: string;
+  value: ReactNode;
+  note?: ReactNode;
+  tone?: "good" | "bad";
+  /** How much of a limit is used, 0 to 1. The figures must also say it. */
+  meter?: number;
+}) {
   const color = tone === "good" ? "var(--positive)" : tone === "bad" ? "var(--negative)" : "var(--foreground)";
   return (
     <div className="panel min-w-0 p-4">
       <dt className="text-xs font-semibold" style={{ color: "var(--muted)" }}>{label}</dt>
       <dd className="mt-1 text-xl font-bold sm:text-2xl" style={{ color }}>{value}</dd>
+      {meter !== undefined && (
+        <dd aria-hidden className="my-1.5 h-1.5 overflow-hidden rounded-full" style={{ background: "var(--glass-muted)" }}>
+          <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, meter * 100))}%`, background: meter > 0.9 ? "var(--warning)" : "var(--primary)" }} />
+        </dd>
+      )}
       {note && <dd className="mt-0.5 text-xs" style={{ color: "var(--muted)" }}>{note}</dd>}
     </div>
   );
