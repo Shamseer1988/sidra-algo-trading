@@ -168,8 +168,19 @@ def holding_period(buy_date: date, today: date) -> dict:
     }
 
 
-def live_holdings(lots: list[dict], closes: dict[str, float | None], today: date) -> list[dict]:
-    """One row per lot, with cost, value, P&L and the STCG/LTCG tag. Weight is filled by ``with_weights``."""
+def live_holdings(
+    lots: list[dict],
+    closes: dict[str, float | None],
+    today: date,
+    close_dates: dict[str, date] | None = None,
+) -> list[dict]:
+    """One row per lot, with cost, value, P&L and the STCG/LTCG tag. Weight is filled by ``with_weights``.
+
+    A lot bought after its last daily close (``close_dates``) is valued at its
+    buying price until that day's close is in, and marked ``at_cost``: the close
+    before the purchase is not a price the desk ever held the share at, and
+    valuing at it showed a loss or gain that had not happened.
+    """
     rows = []
     for lot in lots:
         quantity = int(lot["quantity"])
@@ -177,7 +188,9 @@ def live_holdings(lots: list[dict], closes: dict[str, float | None], today: date
         bought = date.fromisoformat(lot["buy_date"])
         close = closes.get(lot["token"])
         cost = price * quantity
-        value = close * quantity if close is not None else None
+        closed_on = (close_dates or {}).get(lot["token"])
+        at_cost = close is not None and closed_on is not None and closed_on < bought
+        value = cost if at_cost else close * quantity if close is not None else None
         rows.append(
             {
                 "token": lot["token"],
@@ -188,6 +201,7 @@ def live_holdings(lots: list[dict], closes: dict[str, float | None], today: date
                 "buy_price": round(price, 2),
                 "cost": round(cost, 2),
                 "last_close": close,
+                "at_cost": at_cost,
                 "value": round(value, 2) if value is not None else None,
                 "pnl": round(value - cost, 2) if value is not None else None,
                 "pnl_pct": round((value / cost - 1) * 100, 2) if value is not None and cost else None,
@@ -198,7 +212,7 @@ def live_holdings(lots: list[dict], closes: dict[str, float | None], today: date
 
 
 def with_weights(rows: list[dict], cash: float) -> float:
-    """Set ``weight_pct`` on each row; returns the book value (holdings at last close + cash)."""
+    """Set ``weight_pct`` on each row; returns the book value (the rows' values + cash)."""
     total = cash + sum(row["value"] or 0 for row in rows)
     for row in rows:
         row["weight_pct"] = round(row["value"] / total * 100, 2) if row["value"] is not None and total else None

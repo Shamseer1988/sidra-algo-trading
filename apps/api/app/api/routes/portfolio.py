@@ -605,15 +605,18 @@ async def live_analytics(session: DbSession, _: CurrentUser) -> dict:
     book = await pl.book(session)
     lots = list((book or {}).get("lots") or [])
     closes: dict[str, float | None] = {}
-    as_of: str | None = None
+    close_dates: dict[str, date] = {}
     daily = await load_daily_many(session, sorted({lot["token"] for lot in lots}), from_date=today - timedelta(days=15))
     for token, bars in daily.items():
         last = bars[-1:]
         closes[token] = float(last[0].close) if last else None
-        if last and (as_of is None or last[0].session_date.isoformat() > as_of):
-            as_of = last[0].session_date.isoformat()
+        if last:
+            close_dates[token] = last[0].session_date
     cash = float((book or {}).get("cash") or 0)
-    holdings = pa.live_holdings(lots, closes, today)
+    holdings = pa.live_holdings(lots, closes, today, close_dates)
+    # The day of the closes the value really uses; none while every share is still at its buying price.
+    used = [close_dates[row["token"]] for row in holdings if row["token"] in close_dates and not row["at_cost"]]
+    as_of = max(used).isoformat() if used else None
     value = pa.with_weights(holdings, cash)
     # What was paid in is the starting money plus every monthly SIP; the book
     # keeps them apart. Leaving the SIPs out showed each deposit as profit.

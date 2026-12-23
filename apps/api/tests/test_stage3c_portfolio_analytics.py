@@ -58,6 +58,66 @@ def test_live_holdings_weights_and_sector_allocation() -> None:
     assert round(sum(s["weight_pct"] for s in sectors), 1) == 100.0
 
 
+def test_a_share_bought_after_its_last_close_is_valued_at_its_buying_price() -> None:
+    """23 Dec 2026: bought at 88.97, valued at the 22 Dec close of 84.37, shown as a 5% loss."""
+    lots = [{"token": "T1", "symbol": "MAHABANK", "quantity": 2, "buy_date": "2026-12-23", "price": "88.97"}]
+    bought = date(2026, 12, 23)
+
+    (row,) = pa.live_holdings(lots, {"T1": 84.37}, bought, {"T1": date(2026, 12, 22)})
+    assert row["at_cost"] is True and row["value"] == 177.94
+    assert row["pnl"] == 0 and row["pnl_pct"] == 0
+
+    # The buying day's own close is a real price for it, gain or loss.
+    (row,) = pa.live_holdings(lots, {"T1": 87.0}, bought, {"T1": bought})
+    assert row["at_cost"] is False and row["value"] == 174.0 and row["pnl"] == -3.94
+
+    # No candle at all stays unknown; it is not passed off as a price.
+    (row,) = pa.live_holdings(lots, {"T1": None}, bought, {})
+    assert row["at_cost"] is False and row["value"] is None
+
+
+@pytest.mark.parametrize(
+    ("closed_on", "gain", "as_of"),
+    [(date(2026, 12, 22), -0.63, "2026-12-22"), (date(2026, 12, 23), -5.23, "2026-12-23")],
+)
+async def test_the_live_gain_uses_only_closes_from_the_buying_day_on(
+    monkeypatch: pytest.MonkeyPatch, closed_on: date, gain: float, as_of: str
+) -> None:
+    from app.services import portfolio_live as pl
+    from app.services import swing_data
+
+    book = {
+        "started_on": "2026-12-23",
+        "contributed": "100000",
+        "cash": "98910.40",
+        "lots": [
+            {"token": "NEW", "symbol": "MAHABANK", "quantity": 1, "buy_date": "2026-12-23", "price": "88.97"},
+            {"token": "OLD", "symbol": "HDFCBANK", "quantity": 1, "buy_date": "2026-11-10", "price": "1000"},
+        ],
+    }
+    bars = {
+        "NEW": [SimpleNamespace(session_date=closed_on, close=84.37)],
+        "OLD": [SimpleNamespace(session_date=date(2026, 12, 22), close=1000)],
+    }
+    session = AsyncMock()
+    session.scalars = AsyncMock(return_value=SimpleNamespace(all=lambda: []))
+    settings = SimpleNamespace(variant="V3_SHARPE_MOM20", enabled=False, mode="MANUAL")
+    monkeypatch.setattr(pl, "live_settings", AsyncMock(return_value=settings))
+    monkeypatch.setattr(pl, "book", AsyncMock(return_value=book))
+    monkeypatch.setattr(swing_data, "load_daily_many", AsyncMock(return_value=bars))
+    monkeypatch.setattr(portfolio_routes, "_today", lambda: date(2026, 12, 23))
+
+    out = await portfolio_routes.live_analytics(session, None)
+    assert out["book"]["gain"] == gain
+    assert out["book"]["prices_as_of"] == as_of
+
+    # Every share still at its buying price: no close is claimed.
+    book["lots"] = book["lots"][:1]
+    if closed_on < date(2026, 12, 23):
+        out = await portfolio_routes.live_analytics(session, None)
+        assert out["book"]["prices_as_of"] is None
+
+
 def test_sleeve_plan_validation_and_presets() -> None:
     default = pa.SleevePlan()
     assert default.preset() == "V3_100" and default.rebalance_day == 1

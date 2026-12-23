@@ -4471,6 +4471,20 @@ test.describe("Stage 3C flagship dashboard & Monthly portfolio pro", () => {
     await expect(overview.getByTestId("execution-stepper")).toBeVisible();
   });
 
+  test("a share bought today is shown at its buying price until the day's close is in", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockStage3cPortfolio(page);
+    const bought = { ...STAGE3C_ANALYTICS.holdings[1], token: "T3", symbol: "MAHABANK", quantity: 1, buy_date: "2026-12-08", buy_price: 88.97, cost: 88.97, last_close: 84.37, at_cost: true, value: 88.97, pnl: 0, pnl_pct: 0, weight_pct: 0.1, days_held: 0, days_to_ltcg: 366 };
+    await page.route("**/api/v1/portfolio/live/analytics", async (route: Route) => { await route.fulfill({ json: { ...STAGE3C_ANALYTICS, holdings: [...STAGE3C_ANALYTICS.holdings, bought] } }); });
+    await page.goto("/");
+    await go(page, "Monthly portfolio", "Overview");
+    const overview = page.getByTestId("portfolio-overview");
+    await expect(overview).toContainText("at the close of 2026-12-07; 1 new share at buying price until the day's close is in");
+    const holdings = overview.getByTestId("live-holdings");
+    await expect(holdings.getByRole("row", { name: /MAHABANK/ })).toContainText("at buying price");
+    await expect(holdings.getByRole("row", { name: /TRENT/ })).not.toContainText("at buying price");
+  });
+
   test("the live desk names its next plan day, and a one-share rehearsal is made and cleared", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await mockStage3cPortfolio(page);

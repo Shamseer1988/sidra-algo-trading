@@ -194,6 +194,13 @@ export function SectorBars({ sectors }: { sectors: PortfolioSectorSlice[] }) {
 
 // ------------------------------------------------------------------ holdings, ledger
 
+/** Which prices the live gain uses: the last daily close, or the buying price until a new share has one. */
+function gainNote(asOf: string | null, rows: PortfolioHoldingRow[]): string | undefined {
+  const atCost = new Set(rows.filter((row) => row.at_cost).map((row) => row.token)).size;
+  const fresh = atCost ? `${atCost} new ${atCost === 1 ? "share" : "shares"} at buying price until the day's close is in` : "";
+  return [asOf ? `at the close of ${asOf}` : "", fresh].filter(Boolean).join("; ") || undefined;
+}
+
 export function HoldingsTable({ rows, tdsNote }: { rows: PortfolioHoldingRow[]; tdsNote: string }) {
   if (!rows.length) return <p className="text-sm text-slate-500">The live book holds no shares yet.</p>;
   return (
@@ -221,7 +228,10 @@ export function HoldingsTable({ rows, tdsNote }: { rows: PortfolioHoldingRow[]; 
               <td className="text-xs text-slate-400">{row.buy_date} · {row.days_held}d</td>
               <td className="text-right font-mono tabular-nums">{row.quantity}</td>
               <td className="text-right font-mono tabular-nums">{rupees(row.cost)}</td>
-              <td className="text-right font-mono tabular-nums">{rupees(row.value)}</td>
+              <td className="text-right font-mono tabular-nums">
+                {rupees(row.value)}
+                {row.at_cost ? <span className="block text-[10px] text-slate-500">at buying price</span> : null}
+              </td>
               <td className={`text-right font-mono tabular-nums ${tone(row.pnl)}`}>
                 {rupees(row.pnl)}
                 <span className="block text-[10px]">{signed(row.pnl_pct)}</span>
@@ -423,7 +433,7 @@ export function PortfolioOverviewPanel({ onMessage }: { onMessage: (m: string) =
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Tile label="Live book value" value={rupees(book?.value)} note={book ? `in ${rupees(book.contributed)}, cash ${rupees(book.cash)}` : "No live book yet: the first plan creates it"} />
-        <Tile label="Live gain" value={rupees(book?.gain)} valueClass={tone(book?.gain)} note={book?.prices_as_of ? `at the close of ${book.prices_as_of}` : undefined} />
+        <Tile label="Live gain" value={rupees(book?.gain)} valueClass={tone(book?.gain)} note={gainNote(book?.prices_as_of ?? null, data.holdings)} />
         <Tile label="Rule XIRR vs NIFTY SIP" value={`${pctOf(curve.xirr)} / ${pctOf(curve.benchmark_xirr)}`} valueClass={tone(excess)} note={excess === null ? "Needs at least one month" : `${excess >= 0 ? "+" : ""}${(excess * 100).toFixed(1)}%/yr; paper book of the rule`} />
         <Tile label="Rule max drawdown" value={curve.max_drawdown_pct === null ? "—" : `${curve.max_drawdown_pct.toFixed(1)}%`} note="Monthly, unitised NAV" />
       </div>
