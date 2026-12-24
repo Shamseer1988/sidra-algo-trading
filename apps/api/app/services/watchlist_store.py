@@ -46,9 +46,10 @@ WATCHLIST_KEY = "intraday_watchlist"
 NSE_INSTRUMENTS_URL = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
 MASTER_TTL_SECONDS = 12 * 3600
 MAX_SHARES = 600  # the 500 most traded shares, and a few more
-# The most shares a strategy with live orders may evaluate. A list longer than
-# this must name its live-eligible shares explicitly (see SavedWatchlist).
-LIVE_MAX_SHARES = 100
+# The most shares a strategy with live orders may evaluate: the whole list (his decision, 25 Dec 2026).
+LIVE_MAX_SHARES = MAX_SHARES
+# A list longer than this must say which shares are live, or say outright that all are (see SavedWatchlist).
+LIVE_CHOICE_ABOVE = 100
 PRE_OPEN_CUTOFF = (9, 0)  # IST: changes saved before this apply the same session
 
 # The indices offered as the benchmark. Each is checked against Upstox's own
@@ -72,15 +73,17 @@ class SavedWatchlist(BaseModel):
     # The shares a strategy with live orders may evaluate; paper-only strategies
     # scan every share above. None means all of them, which is how every list
     # saved before this field existed behaves, so a stored list keeps trading
-    # exactly as it did. A list longer than LIVE_MAX_SHARES must set it: growing
-    # the scan to the NIFTY 200 for paper must never hand 200 shares to a live
-    # strategy by accident.
+    # exactly as it did. A list longer than LIVE_CHOICE_ABOVE must set this or
+    # ``live_all``: growing the scan to the NIFTY 200 for paper must never hand
+    # 200 shares to a live strategy by accident.
     live_instruments: list[str] | None = None
+    # Chosen on the screen: every listed share is live, including those a refresh brings in later.
+    live_all: bool = False
 
 
 def live_eligible(saved: SavedWatchlist | None) -> frozenset[str] | None:
     """The shares live strategies may evaluate, or None for every scanned share."""
-    if saved is None or saved.live_instruments is None:
+    if saved is None or saved.live_all or saved.live_instruments is None:
         return None
     return frozenset(saved.live_instruments)
 
@@ -233,11 +236,13 @@ async def describe(keys: list[str], names: dict[str, str] | None = None) -> list
     return rows
 
 
-async def validate(instruments: list[str], benchmark: str, live_instruments: list[str] | None = None) -> SavedWatchlist:
+async def validate(
+    instruments: list[str], benchmark: str, live_instruments: list[str] | None = None, live_all: bool = False
+) -> SavedWatchlist:
     """Refuse anything that is not a known NSE equity, or a benchmark not on the list.
 
-    ``live_instruments`` must be a subset of the list, at most LIVE_MAX_SHARES,
-    and is required once the list itself is longer than that.
+    ``live_instruments`` must be a subset of the list, at most LIVE_MAX_SHARES.
+    A list longer than LIVE_CHOICE_ABOVE needs either it or ``live_all``, never both.
     """
     keys = list(dict.fromkeys(key.strip() for key in instruments if key.strip()))
     if not keys:
@@ -245,6 +250,8 @@ async def validate(instruments: list[str], benchmark: str, live_instruments: lis
     if len(keys) > MAX_SHARES:
         raise WatchlistError(f"At most {MAX_SHARES} shares.")
     live: list[str] | None = None
+    if live_all and live_instruments is not None:
+        raise WatchlistError("Choose either every share for live strategies or a list of them, not both.")
     if live_instruments is not None:
         live = list(dict.fromkeys(key.strip() for key in live_instruments if key.strip()))
         outside = [key for key in live if key not in keys]
@@ -252,9 +259,9 @@ async def validate(instruments: list[str], benchmark: str, live_instruments: lis
             raise WatchlistError(f"A live-eligible share must also be in the watchlist: {', '.join(outside[:5])}.")
         if len(live) > LIVE_MAX_SHARES:
             raise WatchlistError(f"At most {LIVE_MAX_SHARES} live-eligible shares.")
-    elif len(keys) > LIVE_MAX_SHARES:
+    elif len(keys) > LIVE_CHOICE_ABOVE and not live_all:
         raise WatchlistError(
-            f"A watchlist of more than {LIVE_MAX_SHARES} shares needs its live-eligible list: "
+            f"A watchlist of more than {LIVE_CHOICE_ABOVE} shares needs its live-eligible list: "
             "the shares a strategy with live orders may trade."
         )
     if benchmark not in BENCHMARKS:
@@ -266,4 +273,4 @@ async def validate(instruments: list[str], benchmark: str, live_instruments: lis
     _, indices = await _upstox_master()
     if indices and benchmark not in indices:
         raise WatchlistError(f"Upstox does not list the index {BENCHMARKS[benchmark]}.")
-    return SavedWatchlist(instruments=keys, benchmark=benchmark, live_instruments=live)
+    return SavedWatchlist(instruments=keys, benchmark=benchmark, live_instruments=live, live_all=live_all)

@@ -26,11 +26,13 @@ function Names({ title, shares, tone }: { title: string; shares: WatchShare[]; t
 
 export function WatchlistRefreshPanel({
   status,
+  liveAll,
   isAdmin,
   unsaved,
   onSaved,
   onMessage,
 }: {
+  liveAll: boolean;
   status: NonNullable<WatchlistView["refresh"]>;
   isAdmin: boolean;
   unsaved: boolean;
@@ -74,7 +76,7 @@ export function WatchlistRefreshPanel({
         <div className="min-w-0">
           <p className="text-sm font-semibold text-white">NSE top 500 by traded value</p>
           <p className="mt-1 text-xs text-slate-400">
-            Ranked to {status.as_of}. New shares are for paper strategies only. Live shares and shares you added yourself stay.
+            Ranked to {status.as_of}. {liveAll ? "Every share is live, so new shares go to live strategies too. Shares you added yourself stay." : "New shares are for paper strategies only. Live shares and shares you added yourself stay."}
           </p>
           {status.short_history.length > 0 && (
             <p className="mt-1 text-xs text-amber-400">
@@ -117,7 +119,7 @@ export function WatchlistRefreshPanel({
         >
           {!nothing && (
             <div className="space-y-4">
-              <Names title="Coming in, paper only" shares={preview.added} tone="text-emerald-400" />
+              <Names title={liveAll ? "Coming in, paper and live" : "Coming in, paper only"} shares={preview.added} tone="text-emerald-400" />
               <Names title="Going out" shares={preview.removed} tone="text-rose-400" />
               <p className="text-xs text-slate-400">{preview.count} shares after this. It applies from the next session the scanner starts.</p>
               <label className="field-label block">

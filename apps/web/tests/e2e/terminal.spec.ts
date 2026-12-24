@@ -4022,15 +4022,16 @@ test.describe("Subscriptions", () => {
     refresh: { automatic: true, as_of: "2026-12-16", short_history: [] },
   };
 
-  async function mockWatchlist(page: Page) {
+  async function mockWatchlist(page: Page, extra: Record<string, unknown> = {}) {
     const saved: Record<string, unknown>[] = [];
+    const view = { ...VIEW, ...extra };
     await page.route("**/api/v1/watchlist", async (route) => {
       if (route.request().method() === "PUT") {
         const body = route.request().postDataJSON() as Record<string, unknown>;
         saved.push(body);
-        await route.fulfill({ json: { ...VIEW, source: "screen" } });
+        await route.fulfill({ json: { ...view, source: "screen" } });
       } else {
-        await route.fulfill({ json: VIEW });
+        await route.fulfill({ json: view });
       }
     });
     await page.route("**/api/v1/watchlist/search*", async (route) => {
@@ -4082,7 +4083,49 @@ test.describe("Subscriptions", () => {
       confirm: true,
       // No live list was ever set here, so the screen sends null: the server keeps the previous list.
       live_instruments: null,
+      live_all: false,
     });
+  });
+
+  test("every share is made live with one button, after the confirmation says so", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const saved = await mockWatchlist(page, { live_instruments: [VIEW.shares[0].instrument_key], live_max_shares: 600, live_ranked_to: 33 });
+    await page.goto("/");
+    await go(page, "Scanner & Universe", "Watchlist");
+    await expect(page.getByTestId("live-ranking-note")).toContainText("only the 33 best-ranked");
+    await expect(page.getByLabel("Live-eligible TCS")).not.toBeChecked();
+    await page.getByRole("button", { name: "Make every share live" }).click();
+    await expect(page.getByLabel("Live-eligible TCS")).toBeChecked();
+    await page.getByRole("button", { name: "Save changes" }).click();
+    const confirm = page.getByTestId("save-confirm");
+    await expect(confirm).toContainText("Live shares: 1 → every share (2), and each one a refresh brings in");
+    await expect(confirm).toContainText("any share on this list with real money");
+    await shot(page, "subscriptions-every-share-live");
+    await confirm.getByLabel("Why (kept in the audit log)").fill("same shares as paper");
+    await confirm.getByLabel(/I have checked the company names/).check();
+    await confirm.getByRole("button", { name: "Yes, save the watchlist" }).click();
+    await expect.poll(() => saved.length).toBe(1);
+    expect(saved[0]).toMatchObject({ live_instruments: null, live_all: true });
+  });
+
+  test("unticking one share, or clearing them all, ends every-share-live", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const saved = await mockWatchlist(page, { live_all: true, live_instruments: null });
+    await page.goto("/");
+    await go(page, "Scanner & Universe", "Watchlist");
+    await expect(page.getByTestId("watchlist-refresh")).toContainText("new shares go to live strategies too");
+    await page.getByRole("button", { name: "Clear all Live ticks" }).click();
+    await expect(page.getByLabel("Live-eligible SBIN")).not.toBeChecked();
+    await page.getByRole("button", { name: "Discard changes" }).click();
+    await page.getByLabel("Live-eligible TCS").click();
+    await page.getByRole("button", { name: "Save changes" }).click();
+    const confirm = page.getByTestId("save-confirm");
+    await expect(confirm).toContainText("Live shares: 2 → 1");
+    await confirm.getByLabel("Why (kept in the audit log)").fill("SBIN only");
+    await confirm.getByLabel(/I have checked the company names/).check();
+    await confirm.getByRole("button", { name: "Yes, save the watchlist" }).click();
+    await expect.poll(() => saved.length).toBe(1);
+    expect(saved[0]).toMatchObject({ live_instruments: ["NSE_EQ|INE062A01020"], live_all: false });
   });
 
   test("a refresh shows what comes in and goes out, and saves only after a yes", async ({ page }) => {

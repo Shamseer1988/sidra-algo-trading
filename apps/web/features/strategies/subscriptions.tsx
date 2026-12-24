@@ -1,6 +1,6 @@
 "use client";
 
-import { Gauge, ListPlus, Plus, Save, Search, ShieldAlert, Undo2, X } from "lucide-react";
+import { CheckCheck, Gauge, ListPlus, Plus, Save, Search, ShieldAlert, Undo2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { Paged } from "../../components/paged";
@@ -38,6 +38,8 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
   // The shares a strategy with live orders may trade. null: every listed share
   // (no separate list saved), which is how the account has always run.
   const [live, setLive] = useState<Set<string> | null>(null);
+  // Chosen here: every share is live, including those a refresh brings in later.
+  const [liveAll, setLiveAll] = useState(false);
 
   function take(next: WatchlistView) {
     setView(next);
@@ -45,6 +47,7 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
     setRemoved(new Set());
     setBenchmark(next.benchmark);
     setLive(next.live_instruments ? new Set(next.live_instruments) : null);
+    setLiveAll(Boolean(next.live_all));
   }
 
   function addNifty200() {
@@ -53,12 +56,27 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
     const extra = view.nifty200.filter((member) => !present.has(member.instrument_key)).map((member) => ({ ...member, added: true }));
     // Before the list grows, freeze what live strategies may trade at today's list:
     // the new shares are for paper strategies only.
-    if (live === null) setLive(new Set(shares.filter((share) => !removed.has(share.instrument_key)).map((share) => share.instrument_key)));
+    if (live === null && !liveAll) setLive(new Set(shares.filter((share) => !removed.has(share.instrument_key)).map((share) => share.instrument_key)));
     setShares((current) => [...current, ...extra]);
-    onMessage(`${extra.length} NIFTY 200 shares added for paper strategies. Live strategies keep today's list. Save to apply.`);
+    onMessage(
+      liveAll
+        ? `${extra.length} NIFTY 200 shares added. Every share is live, so live strategies get them too. Save to apply.`
+        : `${extra.length} NIFTY 200 shares added for paper strategies. Live strategies keep today's list. Save to apply.`,
+    );
+  }
+
+  function chooseEveryShare() {
+    setLive(null);
+    setLiveAll(true);
+  }
+
+  function chooseNoShare() {
+    setLive(new Set());
+    setLiveAll(false);
   }
 
   function toggleLive(key: string) {
+    setLiveAll(false);
     setLive((current) => {
       const next = new Set(current ?? shares.map((share) => share.instrument_key));
       if (next.has(key)) next.delete(key);
@@ -97,7 +115,7 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
   const kept = shares.filter((share) => !removed.has(share.instrument_key));
   const benchmarkChanged = view !== null && benchmark !== view.benchmark;
   const savedLive = view?.live_instruments ? [...view.live_instruments].sort().join(",") : null;
-  const liveChanged = (live ? [...live].sort().join(",") : null) !== savedLive;
+  const liveChanged = liveAll !== Boolean(view?.live_all) || (live ? [...live].sort().join(",") : null) !== savedLive;
   const dirty = added.length > 0 || removing.length > 0 || benchmarkChanged || liveChanged;
   const isLive = (key: string) => live === null || live.has(key);
   const liveCount = live === null ? kept.length : kept.filter((share) => live.has(share.instrument_key)).length;
@@ -143,6 +161,7 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
           reason,
           confirm: true,
           live_instruments: live === null ? null : keptKeys.filter((key) => live.has(key)),
+          live_all: liveAll,
         }),
       );
       onMessage("Watchlist saved.");
@@ -217,10 +236,18 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
               <h3 className="font-semibold text-white">The shares the intraday scanner streams and can trade</h3>
               <p className="mt-1 text-xs text-slate-400">{view.applies}</p>
               <p className="mt-1 text-xs text-slate-400" data-testid="live-scope-note">
-                {live === null
+                {liveAll
+                  ? "Every share is live, and so is every share a refresh brings in later: a strategy with live orders may trade any of them."
+                  : live === null
                   ? "Every listed share is live-eligible: a strategy with live orders may trade any of them."
                   : "Strategies with live orders evaluate only the shares ticked Live; paper strategies scan the whole list."}
               </p>
+              {Boolean(view.live_ranked_to) && (
+                <p className="mt-1 text-xs text-amber-400" data-testid="live-ranking-note">
+                  &quot;Rank the watchlist daily&quot; is on, so live strategies scan only the {view.live_ranked_to} best-ranked of these each day. Turn it off in
+                  Intraday, Settings, Signals &amp; universe, to scan them all.
+                </p>
+              )}
             </div>
           </div>
           {isAdmin && (
@@ -229,6 +256,18 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
                 <button className="secondary-button" onClick={addNifty200} data-testid="add-nifty200">
                   <ListPlus className="h-4 w-4" />
                   Add the NIFTY 200 for paper
+                </button>
+              )}
+              {!liveAll && (
+                <button className="secondary-button" onClick={chooseEveryShare}>
+                  <CheckCheck className="h-4 w-4" />
+                  Make every share live
+                </button>
+              )}
+              {liveCount > 0 && (
+                <button className="secondary-button" onClick={chooseNoShare}>
+                  <X className="h-4 w-4" />
+                  Clear all Live ticks
                 </button>
               )}
               {dirty && (
@@ -245,7 +284,16 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
           )}
         </div>
 
-        {view.refresh && <WatchlistRefreshPanel status={view.refresh} isAdmin={isAdmin} unsaved={dirty} onSaved={take} onMessage={onMessage} />}
+        {view.refresh && (
+          <WatchlistRefreshPanel
+            liveAll={Boolean(view.live_all)}
+            status={view.refresh}
+            isAdmin={isAdmin}
+            unsaved={dirty}
+            onSaved={take}
+            onMessage={onMessage}
+          />
+        )}
 
         {isAdmin && (
           <div className="relative mt-4 max-w-xl">
@@ -428,13 +476,18 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
                 Benchmark: {view.benchmark_name} → {nameOf(benchmark)}
               </li>
             )}
+            {liveChanged && (
+              <li className="text-amber-400">
+                Live shares: {view.live_instruments ? view.live_instruments.length : view.shares.length} → {liveAll ? `every share (${kept.length}), and each one a refresh brings in` : liveCount}
+              </li>
+            )}
           </ul>
           <p className="mt-3 text-xs text-slate-400">
             {kept.length} share{kept.length === 1 ? "" : "s"} after this change. {view.applies}
           </p>
           <p className="mt-3 flex items-start gap-2 rounded-md border border-rose-500/40 bg-rose-950/20 p-3 text-xs leading-5 text-rose-200">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-            A live strategy can trade any share on this list with real money, under the usual limits. An added share has no paper or backtest record here yet.
+            {live === null ? "A live strategy can trade any share on this list with real money" : "A live strategy can trade the shares ticked Live with real money"}, under the usual limits. An added share has no paper or backtest record here yet.
           </p>
           <label className="field-label mt-4 block">
             Why (kept in the audit log)
