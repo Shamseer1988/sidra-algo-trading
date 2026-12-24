@@ -344,19 +344,17 @@ PIN = {"commit": OTHER_COMMIT, "allow_changed": ["apps/web/features/manual/", "C
 NOW = datetime(2026, 12, 28, 6, 0, tzinfo=UTC)
 
 
-def _snapshot(commit: str = OTHER_COMMIT, age: int = 20) -> str:
+def _reported(commit: str = OTHER_COMMIT, age: int = 20) -> str:
     return json.dumps({"commit": commit, "observed_at": (NOW - timedelta(seconds=age)).isoformat()})
 
 
 def _pinned(snapshot: str | None, files: list | None = None, pin: dict | None = None):  # noqa: ANN202
     files = ["CLAUDE.md", "apps/web/features/manual/ticket.tsx"] if files is None else files
-    return verify.remote_check(
-        "scanner-worker", snapshot, COMMIT, build_info, NOW, pin or PIN, lambda _commit: files
-    )
+    return verify.remote_check("scanner-worker", snapshot, COMMIT, build_info, NOW, pin or PIN, lambda _commit: files)
 
 
 def test_a_pinned_worker_shows_pinned_and_never_ok():
-    check = _pinned(_snapshot())
+    check = _pinned(_reported())
     assert check.state == "PINNED" and "2 changed file(s)" in check.notes[-1]
     verdict = verify.Verdict(COMMIT, SOURCE, [check])
     assert verdict.state == "PINNED" and "RESULT: PINNED" in verify.render(verdict)
@@ -366,13 +364,13 @@ def test_a_pinned_worker_shows_pinned_and_never_ok():
     ("snapshot", "files", "words"),
     [
         (None, None, "no snapshot"),
-        (_snapshot(age=301), None, "stale"),
-        (_snapshot(commit="c" * 40), None, "not the pinned commit"),
-        (_snapshot(commit=OTHER_COMMIT[:12]), None, "not the pinned commit"),
-        (_snapshot(commit="not-a-commit"), None, "no build commit"),
-        (_snapshot(), ["apps/api/app/services/live_risk.py"], "not allowed by the pin"),
-        (_snapshot(), ["apps/web/features/manualx.tsx"], "not allowed by the pin"),
-        (_snapshot(), ["CLAUDE.md.bak"], "not allowed by the pin"),
+        (_reported(age=301), None, "stale"),
+        (_reported(commit="c" * 40), None, "not the pinned commit"),
+        (_reported(commit=OTHER_COMMIT[:12]), None, "not the pinned commit"),
+        (_reported(commit="not-a-commit"), None, "no build commit"),
+        (_reported(), ["apps/api/app/services/live_risk.py"], "not allowed by the pin"),
+        (_reported(), ["apps/web/features/manualx.tsx"], "not allowed by the pin"),
+        (_reported(), ["CLAUDE.md.bak"], "not allowed by the pin"),
     ],
 )
 def test_a_pin_does_not_pass_anything_else(snapshot, files, words):
@@ -381,7 +379,7 @@ def test_a_pin_does_not_pass_anything_else(snapshot, files, words):
 
 
 def test_a_pin_fails_when_git_cannot_say_what_changed():
-    check = verify.remote_check("scanner-worker", _snapshot(), COMMIT, build_info, NOW, PIN, lambda _commit: None)
+    check = verify.remote_check("scanner-worker", _reported(), COMMIT, build_info, NOW, PIN, lambda _commit: None)
     assert check.state == "FAIL"
 
 
@@ -429,7 +427,7 @@ def test_the_pin_file_must_be_a_private_plain_file(tmp_path):
 
 
 def test_a_refused_pin_file_fails_the_whole_check_and_api_and_web_stay_strict():
-    reader = {key: _snapshot(COMMIT) for key in verify.REMOTE_SNAPSHOT_KEYS.values()}.get
+    reader = {key: _reported(COMMIT) for key in verify.REMOTE_SNAPSHOT_KEYS.values()}.get
     common = {"remote_services": tuple(verify.REMOTE_SNAPSHOT_KEYS), "remote_reader": reader, "now": NOW}
     local = {"api": _python(), "web": {"commit": COMMIT}}
     good = verify.evaluate(COMMIT, SOURCE, _runner(local), build_info, **common)
