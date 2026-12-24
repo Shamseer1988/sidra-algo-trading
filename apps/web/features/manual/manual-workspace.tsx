@@ -280,7 +280,7 @@ function DataTab({ isAdmin, onMessage }: Props) {
       </Panel>
 
       {data.unknown_sector.length ? (
-        <Panel title={`Sector not known: ${data.unknown_sector.length}`} note="NSE's Total Market list does not name these. The sector limit counts all of them together as one sector.">
+        <Panel title={`Sector not known: ${data.unknown_sector.length}`} note="These have no sector yet. The sector limit counts all of them together as one sector.">
           <p className="break-words text-sm text-slate-300">{data.unknown_sector.join(", ")}</p>
         </Panel>
       ) : null}

@@ -147,6 +147,12 @@ def test_sectors_come_from_nse_and_a_changed_isin_is_found_by_symbol():
     assert universe.describe("NSE_EQ|INE000MANUA1", "NEWCO").sector == universe.UNKNOWN_SECTOR
 
 
+def test_every_top_traded_share_has_one_of_nses_sectors():
+    nse_sectors = {row["Industry"] for row in universe._rows("nifty_total_market.csv")}
+    for row in universe._rows("top_traded_500.csv"):
+        assert universe.describe(f"NSE_EQ|{row['ISIN Code']}").sector in nse_sectors, row["Symbol"]
+
+
 async def test_the_universe_is_the_saved_watchlist_without_indices(monkeypatch):
     async def saved(session):  # noqa: ANN001, ARG001
         return SimpleNamespace(instruments=[INFY.instrument_token, "NSE_INDEX|Nifty 50", INFY.instrument_token])

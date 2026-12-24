@@ -5,8 +5,11 @@ a change there is a change here. Read only: the watchlist is never written.
 
 Sectors come from ``app/data/nifty_total_market.csv``, NSE's own Nifty Total
 Market constituents file (``ind_niftytotalmarket_list.csv``, downloaded 24 Dec
-2026). A share it does not list is ``Unknown``; the sector limit counts all
-Unknown shares as ONE sector, so a missing sector can never loosen the limit.
+2026). The 79 watchlist shares it does not list are in ``sector_additions.csv``,
+placed by hand on 24 Dec 2026 under the same NSE sector names, by each company's
+main business; NSE's file wins once it lists them. A share in neither is
+``Unknown``; the sector limit counts all Unknown shares as ONE sector, so a
+missing sector can never loosen the limit.
 """
 
 from __future__ import annotations
@@ -47,6 +50,9 @@ def known_shares() -> dict[str, Share]:
     for row in _rows("top_traded_500.csv"):
         token = f"NSE_EQ|{row['ISIN Code']}"
         found[token] = Share(token, row["Symbol"], row["Symbol"], UNKNOWN_SECTOR)
+    for row in _rows("sector_additions.csv"):
+        token = f"NSE_EQ|{row['ISIN Code']}"
+        found[token] = Share(token, row["Symbol"], row["Symbol"], row["Industry"])
     for row in _rows("nifty_total_market.csv"):
         token = f"NSE_EQ|{row['ISIN Code']}"
         found[token] = Share(token, row["Symbol"], row["Company Name"], row["Industry"] or UNKNOWN_SECTOR)
