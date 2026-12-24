@@ -99,6 +99,15 @@ def test_with_no_live_list_todays_shares_become_the_live_list():
     assert wr.make_plan(saved, [key(1)], ranking(key(2)), {key(2)}, set()).live == [key(1)]
 
 
+def test_with_every_share_live_new_ones_are_live_and_dropped_ones_still_leave():
+    ranked, dropped, held, by_hand, new = (key(n) for n in range(1, 6))
+    saved = SavedWatchlist(instruments=[ranked, dropped, held, by_hand], benchmark=NIFTY, live_all=True)
+    change = wr.make_plan(saved, [ranked, dropped, held], ranking(new, ranked), {new, ranked}, {held})
+    assert change.live_all and change.live is None
+    assert change.removed == [dropped]
+    assert change.instruments == [ranked, held, by_hand, new]
+
+
 def test_the_list_never_grows_past_its_limit(monkeypatch):
     monkeypatch.setattr(watchlist_store, "MAX_SHARES", 2)
     saved = SavedWatchlist(instruments=[key(1)], benchmark=NIFTY, live_instruments=[])
@@ -199,6 +208,32 @@ async def test_a_plan_made_before_another_save_is_refused(stored):
     async with SessionLocal() as session:
         with pytest.raises(wr.RefreshError, match="changed meanwhile"):
             await wr.apply_plan(session, change, user=None, reason="x")
+
+
+async def _set_live(**live):
+    async with SessionLocal() as session:
+        row = await session.get(ApplicationSetting, watchlist_store.WATCHLIST_KEY)
+        row.value = {**row.value, **live}
+        await session.commit()
+
+
+async def test_the_scheduled_run_keeps_every_share_live(stored):
+    await _set_live(live_instruments=None, live_all=True)
+    message = await wr.run_scheduled(get_settings(), EVENING)
+    saved, _ = await _saved()
+    assert saved.live_all and saved.live_instruments is None and stored[3] in saved.instruments
+    assert "In (paper and live)" in message
+
+
+async def test_a_live_choice_made_after_the_plan_is_not_overwritten(stored):
+    await _set_live(live_instruments=None, live_all=True)
+    async with SessionLocal() as session:
+        change = await wr.plan(session, CALENDAR, EVENING)
+    await _set_live(live_instruments=[stored[2]], live_all=False)
+    async with SessionLocal() as session:
+        with pytest.raises(wr.RefreshError, match="changed meanwhile"):
+            await wr.apply_plan(session, change, user=None, reason="x")
+    assert (await _saved())[0].live_instruments == [stored[2]]
 
 
 # --- the candles a new share needs -------------------------------------------------------------

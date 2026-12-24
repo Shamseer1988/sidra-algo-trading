@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
 from app.db.models import ApplicationSetting, AuditLog, User, UserRole
-from app.services import watchlist_refresh, watchlist_store
+from app.services import universe, watchlist_refresh, watchlist_store
 from app.services.trading_calendar import MARKET_TIMEZONE, load_trading_calendar
 from app.services.trading_symbols import resolve_script_names
 
@@ -51,6 +51,10 @@ class WatchlistView(BaseModel):
     live_max_shares: int = watchlist_store.LIVE_MAX_SHARES
     # None: every share above is live-eligible (no separate list saved).
     live_instruments: list[str] | None = None
+    # Every share, and every share a refresh brings in later, was chosen for live.
+    live_all: bool = False
+    # Live strategies scan only this many of today's best-ranked shares; None when the daily ranking is off.
+    live_ranked_to: int | None = None
     # The NIFTY 200 members, so the screen can add them all for paper strategies.
     nifty200: list[ShareView] = []
     refresh: RefreshStatus
@@ -76,6 +80,8 @@ class SaveRequest(BaseModel):
     # kept (narrowed to shares still in the watchlist), so a save from an older
     # screen can never widen what live strategies see.
     live_instruments: list[str] | None = None
+    # True: every listed share is live, now and after each refresh. Left out, the saved choice is kept.
+    live_all: bool | None = None
 
 
 def _applies_now() -> str:
@@ -99,6 +105,8 @@ async def _view(session, settings) -> WatchlistView:  # noqa: ANN001
         shares.append(ShareView(**share, live_eligible=live is None or share["instrument_key"] in live))
     return WatchlistView(
         live_instruments=sorted(live) if live is not None else None,
+        live_all=bool(saved and saved.live_all),
+        live_ranked_to=await universe.configured_universe_size(settings) if await universe.ranking_is_on(settings) else None,
         nifty200=[
             ShareView(
                 instrument_key=member.instrument_token,
@@ -165,11 +173,14 @@ async def save(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Confirm the change first.")
     previous = await watchlist_store.load(session)
     live = request.live_instruments
-    if live is None and previous is not None and previous.live_instruments is not None:
+    live_all = request.live_all
+    if live_all is None:
+        live_all = live is None and previous is not None and previous.live_all
+    if not live_all and live is None and previous is not None and previous.live_instruments is not None:
         wanted = set(request.instruments)
         live = [key for key in previous.live_instruments if key in wanted]
     try:
-        saved = await watchlist_store.validate(request.instruments, request.benchmark, live)
+        saved = await watchlist_store.validate(request.instruments, request.benchmark, live, live_all)
     except watchlist_store.WatchlistError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
     before = watchlist_store.apply(settings, previous)
@@ -193,6 +204,7 @@ async def save(
                 "benchmark_to": saved.benchmark,
                 "count": len(saved.instruments),
                 "live_eligible": None if saved.live_instruments is None else len(saved.live_instruments),
+                "live_all": saved.live_all,
                 "reason": request.reason,
             },
         )
@@ -243,7 +255,7 @@ async def preview_refresh(
     names = await resolve_script_names(session, change.removed)
     return RefreshPreview(
         as_of=change.as_of.isoformat(),
-        added=[ShareView(**s, live_eligible=False) for s in await watchlist_store.describe(change.added)],
+        added=[ShareView(**s, live_eligible=change.live_all) for s in await watchlist_store.describe(change.added)],
         removed=[ShareView(**s, live_eligible=False) for s in await watchlist_store.describe(change.removed, names)],
         count=len(change.instruments),
     )

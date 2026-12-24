@@ -5,9 +5,10 @@ last close Rs 50 or more, funds left out (their ISINs do not start INE). It is b
 
 What a refresh may change is narrow on purpose:
 
-* a share comes in only when it newly entered the ranking, and it comes in for paper strategies only;
+* a share comes in only when it newly entered the ranking, and it comes in for paper strategies only,
+  unless "every share live" was chosen on the screen;
 * a share goes out only when an earlier ranking brought it in and it has dropped out. A share added by hand,
-  a live-eligible share and a share with an open position all stay;
+  a share on a chosen live list and a share with an open position all stay;
 * a share taken out by hand while still ranked is not brought back.
 
 New shares have no stored 1-minute candles, so their usual volume is unknown and a volume rule cannot read them.
@@ -73,8 +74,12 @@ class Plan:
     added: list[str]
     removed: list[str]
     instruments: list[str]
-    live: list[str] | None
+    live: list[str] | None  # None: every share is live
     members: list[str]  # what this refresh vouches for: only these may be taken out by a later one
+
+    @property
+    def live_all(self) -> bool:
+        return self.live is None
 
 
 @dataclass
@@ -158,15 +163,23 @@ async def latest_ranking(calendar: TradingCalendar, now: datetime | None = None)
 # --- what would change ------------------------------------------------------------
 
 
+def _live_list(saved: watchlist_store.SavedWatchlist) -> list[str] | None:
+    """The live list a refresh keeps, or None when every share was chosen for live."""
+    if saved.live_all:
+        return None
+    # With neither saved every listed share is live, so today's list is frozen as the live one.
+    return list(saved.instruments if saved.live_instruments is None else saved.live_instruments)
+
+
 def make_plan(
     saved: watchlist_store.SavedWatchlist, previous: Iterable[str], ranking: Ranking, known: set[str], held: set[str]
 ) -> Plan:
     """The new list. ``previous`` is what the last refresh vouched for, ``held`` the shares with an open position."""
     before, ranked = set(previous), set(ranking.keys)
     current = set(saved.instruments)
-    # With no live list saved every listed share is live, so today's list is frozen as the live one.
-    live = list(saved.instruments if saved.live_instruments is None else saved.live_instruments)
-    protected = set(live) | held
+    live = _live_list(saved)
+    # With every share live, being live says nothing about one share: only an open position keeps it.
+    protected = set(live or []) | held
     removed = [k for k in saved.instruments if k in before and k not in ranked and k not in protected]
     gone = set(removed)
     kept = [k for k in saved.instruments if k not in gone]
@@ -224,10 +237,11 @@ async def apply_plan(session: AsyncSession, change: Plan, *, user: User | None, 
     saved = await watchlist_store.load(session)
     if row is None or saved is None:
         raise RefreshError("The watchlist is no longer saved on this screen.")
-    if [k for k in saved.instruments if k not in set(change.removed)] + change.added != change.instruments:
+    unchanged = [k for k in saved.instruments if k not in set(change.removed)] + change.added == change.instruments
+    if not unchanged or _live_list(saved) != change.live:
         raise RefreshError("The watchlist changed meanwhile. Refresh again.")
     try:
-        value = await watchlist_store.validate(change.instruments, saved.benchmark, change.live)
+        value = await watchlist_store.validate(change.instruments, saved.benchmark, change.live, change.live_all)
     except watchlist_store.WatchlistError as exc:
         raise RefreshError(str(exc)) from exc
     user_id = user.id if user else None
@@ -243,6 +257,7 @@ async def apply_plan(session: AsyncSession, change: Plan, *, user: User | None, 
                 "added": change.added,
                 "removed": change.removed,
                 "count": len(change.instruments),
+                "live_all": change.live_all,
                 "reason": reason,
             },
         )
@@ -338,7 +353,7 @@ async def run_scheduled(settings: Settings, now: datetime | None = None) -> str 
 
     lines = [
         f"Watchlist refreshed: NSE top 500 to {change.as_of:%d %b %Y}, {len(change.instruments)} shares.",
-        f"In (paper only): {listed(change.added)}",
+        f"In ({'paper and live' if change.live_all else 'paper only'}): {listed(change.added)}",
         f"Out: {listed(change.removed)}",
     ]
     if history.short:

@@ -14,7 +14,7 @@ export type BuilderExisting = { id: string; name: string; strategy_type: string;
 export type BuilderCatalog = { templates: BuilderTemplate[]; strategies: BuilderExisting[] };
 export type BuilderInstrument = { instrument_token: string; symbol: string };
 export type WatchShare = { instrument_key: string; symbol: string; name: string; in_nifty200: boolean; known: boolean; sector: string | null; live_eligible?: boolean };
-export type WatchlistView = { source: string; benchmark: string; benchmark_name: string; benchmarks: { key: string; name: string }[]; shares: WatchShare[]; applies: string; max_shares: number; updated_at: string | null; live_max_shares?: number; live_instruments?: string[] | null; nifty200?: WatchShare[]; refresh?: { automatic: boolean; as_of: string; short_history: string[] } };
+export type WatchlistView = { source: string; benchmark: string; benchmark_name: string; benchmarks: { key: string; name: string }[]; shares: WatchShare[]; applies: string; max_shares: number; updated_at: string | null; live_max_shares?: number; live_instruments?: string[] | null; live_all?: boolean; live_ranked_to?: number | null; nifty200?: WatchShare[]; refresh?: { automatic: boolean; as_of: string; short_history: string[] } };
 export type WatchlistRefresh = { as_of: string; added: WatchShare[]; removed: WatchShare[]; count: number };
 export type WatchSearchResult = { instrument_key: string; symbol: string; name: string; in_nifty200: boolean; source: string; sector: string | null };
 export type User = { email: string; role: "ADMIN" | "TRADER" | "VIEWER"; is_active: boolean };
@@ -1258,7 +1258,7 @@ export const api = {
   deleteStrategy: (id: string) => request<PaperStrategy[]>(`/strategy-builder/strategies/${encodeURIComponent(id)}`, { method: "DELETE" }),
   watchlist: () => request<WatchlistView>("/watchlist"),
   searchWatchlist: (q: string) => request<WatchSearchResult[]>(`/watchlist/search?q=${encodeURIComponent(q)}`),
-  saveWatchlist: (body: { instruments: string[]; benchmark: string; reason: string; confirm: boolean; live_instruments?: string[] | null }) => request<WatchlistView>("/watchlist", { method: "PUT", body: JSON.stringify(body) }),
+  saveWatchlist: (body: { instruments: string[]; benchmark: string; reason: string; confirm: boolean; live_instruments?: string[] | null; live_all: boolean }) => request<WatchlistView>("/watchlist", { method: "PUT", body: JSON.stringify(body) }),
   previewWatchlistRefresh: () => request<WatchlistRefresh>("/watchlist/refresh/preview", { method: "POST" }),
   applyWatchlistRefresh: (body: { as_of: string; reason: string; confirm: boolean }) => request<WatchlistView>("/watchlist/refresh", { method: "POST", body: JSON.stringify(body) }),
   setWatchlistAutoRefresh: (enabled: boolean) => request<WatchlistView>("/watchlist/refresh/automatic", { method: "PUT", body: JSON.stringify({ enabled }) }),

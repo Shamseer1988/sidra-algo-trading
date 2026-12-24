@@ -156,8 +156,8 @@ async def test_a_save_is_stored_audited_and_shown_and_reset_returns_to_env(admin
 # --- the live-eligible list (3 Dec 2026) ----------------------------------------------
 #
 # Growing the scan to the NIFTY 200 for paper strategies must never hand those
-# shares to a strategy with live orders. A list longer than LIVE_MAX_SHARES must
-# name its live-eligible shares, a save that leaves them out keeps the saved
+# shares to a strategy with live orders. A list longer than LIVE_CHOICE_ABOVE must
+# name its live-eligible shares or say that all are, a save that leaves them out keeps the saved
 # ones, and the scanner offers a live strategy only those.
 
 
@@ -184,7 +184,7 @@ async def test_live_list_must_be_inside_the_watchlist():
 
 
 async def test_a_long_list_needs_a_live_list(monkeypatch):
-    many = [f"NSE_EQ|INE{k:09d}" for k in range(watchlist_store.LIVE_MAX_SHARES + 1)]
+    many = [f"NSE_EQ|INE{k:09d}" for k in range(505)]
 
     async def master(force=False):
         return ({k: Listing(k, k[-5:], k, False, "Upstox NSE list") for k in many}, {"NSE_INDEX|Nifty 50": "Nifty 50"})
@@ -194,8 +194,59 @@ async def test_a_long_list_needs_a_live_list(monkeypatch):
         await watchlist_store.validate(many, "NSE_INDEX|Nifty 50")
     saved = await watchlist_store.validate(many, "NSE_INDEX|Nifty 50", many[:33])
     assert len(saved.instruments) == len(many) and len(saved.live_instruments) == 33
-    with pytest.raises(watchlist_store.WatchlistError, match="live-eligible shares"):
-        await watchlist_store.validate(many, "NSE_INDEX|Nifty 50", many)
+    saved = await watchlist_store.validate(many, "NSE_INDEX|Nifty 50", many)  # as many as the list holds
+    assert len(saved.live_instruments) == 505 and not saved.live_all
+    saved = await watchlist_store.validate(many, "NSE_INDEX|Nifty 50", live_all=True)
+    assert saved.live_instruments is None and watchlist_store.live_eligible(saved) is None
+    with pytest.raises(watchlist_store.WatchlistError, match="not both"):
+        await watchlist_store.validate(many, "NSE_INDEX|Nifty 50", many[:33], live_all=True)
+
+
+async def test_every_share_live_is_only_ever_said_outright(admin):
+    async def save(**live):
+        async with SessionLocal() as session:
+            return await routes.save(
+                routes.SaveRequest(
+                    instruments=[OUTSIDE, ADANIPORTS],
+                    benchmark="NSE_INDEX|Nifty 50",
+                    reason="live choice",
+                    confirm=True,
+                    **live,
+                ),
+                session,
+                get_settings(),
+                admin,
+            )
+
+    assert not (await save(live_instruments=[ADANIPORTS])).live_all
+    # Neither an older screen nor "not all" on its own widens a chosen list.
+    assert (await save()).live_instruments == [ADANIPORTS]
+    assert (await save(live_all=False)).live_instruments == [ADANIPORTS]
+    view = await save(live_all=True)
+    assert view.live_all and view.live_instruments is None and all(s.live_eligible for s in view.shares)
+    assert (await save()).live_all  # left out: the choice is kept
+    view = await save(live_instruments=[])
+    assert view.live_instruments == [] and not view.live_all and not any(s.live_eligible for s in view.shares)
+
+
+async def test_the_screen_says_when_the_ranking_narrows_live_strategies(admin, monkeypatch):
+    from app.services import universe
+
+    async def on(_settings):
+        return True
+
+    async def off(_settings):
+        return False
+
+    async def size(_settings):
+        return 33
+
+    monkeypatch.setattr(universe, "configured_universe_size", size)
+    async with SessionLocal() as session:
+        monkeypatch.setattr(universe, "ranking_is_on", on)
+        assert (await routes._view(session, get_settings())).live_ranked_to == 33
+        monkeypatch.setattr(universe, "ranking_is_on", off)
+        assert (await routes._view(session, get_settings())).live_ranked_to is None
 
 
 async def test_a_save_without_a_live_list_keeps_the_saved_one(admin):
