@@ -31,8 +31,9 @@ from app.db.session import SessionLocal
 from app.services import telegram, telegram_config
 from app.services.manual_desk import analysis, config, facts, fundamentals, notify, paper, scorecard, tracking, universe
 from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle
+from tests import manual_desk_ready as ready
 
-INDEX = "NSE_INDEX|Manual Score"from tests import manual_desk_ready as ready
+INDEX = "NSE_INDEX|Manual Score"
 
 TOKENS = [f"NSE_EQ|INE000MANSC{n}" for n in range(4)]
 SHARES = [universe.Share(token, f"SCORE{n}", f"Score {n}", "Realty") for n, token in enumerate(TOKENS)]
