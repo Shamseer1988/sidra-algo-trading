@@ -22,7 +22,7 @@ from sqlalchemy import delete, select
 from app import manual_ai_worker as worker
 from app.api.routes import manual_desk as routes
 from app.core.config import get_settings
-from app.core.request_redis import request_redis
+from app.core.request_redis import close_request_redis, request_redis
 from app.db.models import ApplicationSetting, ManualBrief, ManualIdea, ManualNews, MarketCandle
 from app.db.session import SessionLocal
 from app.services import telegram, telegram_config
@@ -284,6 +284,7 @@ async def desk(monkeypatch):
     await clear()
     yield settings
     await clear()
+    await close_request_redis()
 
 
 async def _store(bars: list[CompletedCandle]) -> None:
