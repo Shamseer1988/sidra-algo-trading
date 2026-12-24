@@ -5281,7 +5281,10 @@ async function mockManual(page: Page) {
           { id: "fii_dii", label: "FII / DII", ok: true, last_ok: "2026-12-24T12:40:00+00:00" },
           { id: "deals", label: "Bulk and block deals", ok: false, detail: "ReadTimeout", last_ok: "2026-12-23T12:40:00+00:00" },
           { id: "surveillance", label: "ASM / GSM lists" },
+          { id: "results", label: "Results dates", ok: false, state: "PARTIAL", detail: "NSE's two results lists do not agree" },
         ],
+        stale: ["Unknown: the last read of results dates was not complete."],
+        results: [{ day: "2026-12-29", symbol: "INFY", status: "WITHDRAWN" }],
         flows: [{ ...news, id: "f1", kind: "FII_DII", day: "2026-12-23", symbol: null, category: "FII", headline: "", detail: { buy: 10367.89, sell: 10353.56, net: 14.33 } }],
         filings_day: "2026-12-24",
         filings: [{ ...news, id: "n1", kind: "FILING", day: "2026-12-24", published_at: "2026-12-24T08:19:47+00:00", category: "Bagging/Receiving of orders/contracts", headline: "Infosys has informed the Exchange about a large order", url: "https://nsearchives.nseindia.in/corporate/x.pdf" }],
@@ -5356,6 +5359,9 @@ test.describe("Manual Desk", () => {
     await expect(page.getByTestId("manual-sources").getByRole("listitem").filter({ hasText: "ASM" })).toContainText("Not read");
     await expect(page.getByTestId("manual-flows")).toContainText("14.33");
     await expect(page.getByTestId("manual-surveillance")).toContainText("MARSONS");
+    await expect(page.getByTestId("manual-sources").getByRole("listitem").filter({ hasText: "Results dates" })).toContainText("Incomplete");
+    await expect(page.getByTestId("manual-stale")).toContainText("No new ideas");
+    await expect(page.getByTestId("manual-results")).toContainText("no longer listed by NSE");
     await expect(page.getByTestId("manual-filings").getByRole("link", { name: "Filing" })).toHaveAttribute("rel", "noopener noreferrer");
     await shot(page, "manual-today");
   });

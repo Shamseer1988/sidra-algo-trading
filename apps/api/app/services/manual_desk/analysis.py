@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import ROUND_DOWN, Decimal
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -19,10 +20,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.services.manual_desk.config import ManualDeskSettings
 from app.services.manual_desk.facts import LEVEL_LEGEND, as_decimal
+from app.services.market_calculations import MARKET_TIMEZONE
 from app.services.swing_backtest import CostModel
 
 # Change it whenever the wording changes: results are only comparable within one version.
-PROMPT_VERSION = "2026-12-24.2"
+PROMPT_VERSION = "2026-12-26.1"
 DAILY, WEEKLY, MORNING = "DAILY", "WEEKLY", "MORNING"
 MAX_WATCH = 20
 MIN_STOP_ATR, MAX_STOP_ATR = Decimal("1"), Decimal("3")
@@ -194,7 +196,7 @@ def reward(plan: Plan, quantity: int, costs: CostModel | None = None) -> Decimal
     return ((plan.target - plan.entry) * quantity - charges) / ((plan.entry - plan.stop) * quantity)
 
 
-def check_pick(answer: Pick, share: dict, desk: ManualDeskSettings) -> Checked:
+def check_pick(answer: Pick, share: dict, desk: ManualDeskSettings, results_as_of: str | None = None) -> Checked:
     """Turn level ids into prices and refuse what breaks a rule."""
     levels = share["levels"]
     missing = [name for name in (answer.entry_level, answer.stop_level, answer.target_level) if name not in levels]
@@ -230,8 +232,11 @@ def check_pick(answer: Pick, share: dict, desk: ManualDeskSettings) -> Checked:
         found.notes.append(f"{pledged:g}% of the promoters' shares are pledged.")
     if share.get("results_on"):
         found.notes.append(f"Results on {share['results_on']}.")
+    elif results_as_of:
+        listed = datetime.fromisoformat(results_as_of).astimezone(MARKET_TIMEZONE)
+        found.notes.append(f"No results date listed by NSE as of {listed:%d %b, %I:%M %p}.")
     else:
-        found.notes.append("The app does not know the next results date; check it before buying.")
+        found.notes.append("Results dates unknown; check before buying.")
     return found
 
 
@@ -248,7 +253,7 @@ def check(answer: DailyAnswer, kind: str, facts: dict, desk: ManualDeskSettings)
             if share is None or pick.symbol in seen:
                 continue  # a share it was not offered, or named twice: nothing to show for it
             seen.add(pick.symbol)
-            found = check_pick(pick, share, desk)
+            found = check_pick(pick, share, desk, facts.get("results_as_of"))
             if group is results[0] and pick.symbol in still_open:
                 found.refused.append("An earlier idea in this share is still open.")
             if sum(not row.refused for row in group) >= most:

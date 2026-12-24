@@ -231,6 +231,21 @@ def test_deals_have_a_stable_identity():
     assert first[0].detail["value"] == 1_749_826_000
 
 
+def _meeting(day: date, symbol: str = "INFY", **changes) -> dict:
+    return {
+        "bm_symbol": symbol,
+        "bm_date": f"{day:%d-%b-%Y}",
+        "bm_purpose": "Financial Results",
+        "bm_desc": "To consider the financial results",
+        "sm_isin": "INE009A01021",
+        "bm_timestamp": "20-Dec-2026 18:00:00",
+    } | changes
+
+
+def _event(day: date, symbol: str = "INFY", **changes) -> dict:
+    return {"symbol": symbol, "purpose": "Financial Results", "bm_desc": "", "date": f"{day:%d-%b-%Y}"} | changes
+
+
 def _listed(symbol: str, isin: str) -> dict:
     return {"symbol": symbol, "isin": isin, "survDesc": "Stage I"}
 
@@ -275,11 +290,24 @@ def exchange(monkeypatch):
         "/api/snapshot-capital-market-largedeal": {"BULK_DEALS_DATA": [DEAL], "BLOCK_DEALS_DATA": []},
         "/api/reportASM": ASM,
         "/api/reportGSM": [],
+        nse.FEED_PATHS[nse.BOARD]: [],
+        nse.FEED_PATHS[nse.EVENTS]: [],
     }
+    due = datetime.now(MARKET_TIMEZONE).date() + timedelta(days=10)
+    bodies[nse.FEED_PATHS[nse.BOARD]] = [_meeting(due)]
+    bodies[nse.FEED_PATHS[nse.EVENTS]] = [_event(due)]
 
     def answer(request: httpx.Request) -> httpx.Response:
         path = request.url.path
-        return httpx.Response(503) if path in broken else httpx.Response(200, json=bodies[path])
+        if path in broken:
+            return httpx.Response(503)
+        body = bodies[path]
+        if path in nse.FEED_PATHS.values():
+            asked = request.url.params
+            since, to = (datetime.strptime(asked[name], "%d-%m-%Y").date() for name in ("from_date", "to_date"))
+            name = "bm_date" if path == nse.FEED_PATHS[nse.BOARD] else "date"
+            body = [row for row in body if since <= datetime.strptime(row[name], "%d-%b-%Y").date() <= to]
+        return httpx.Response(200, json=body)
 
     async def shares(session, settings, desk):  # noqa: ANN001, ARG001
         return [INFY]
@@ -291,8 +319,10 @@ def exchange(monkeypatch):
 
 
 async def _count() -> int:
+    """The facts stored; the notes of each read attempt are not counted."""
     async with SessionLocal() as session:
-        return await session.scalar(select(func.count()).select_from(ManualNews))
+        query = select(func.count()).select_from(ManualNews).where(ManualNews.kind != nse.SOURCE_READ)
+        return await session.scalar(query)
 
 
 async def test_nothing_is_read_while_the_desk_is_off(clean, exchange):
@@ -305,7 +335,7 @@ async def test_reading_twice_stores_once(clean, exchange):
     assert all(source["ok"] for source in state.values()) and set(state) == set(collect.SOURCES)
     stored = await _count()
     await collect.run(get_settings(), only_if_enabled=False)
-    assert await _count() == stored == 5
+    assert await _count() == stored == 6
     async with SessionLocal() as session:
         view = await collect.market_view(session, get_settings())
     assert [row["symbol"] for row in view["filings"]] == ["INFY"]
@@ -328,7 +358,7 @@ async def test_nse_out_of_reach_fails_every_source(clean, exchange, monkeypatch)
 
     monkeypatch.setattr(nse, "open_client", refuse)
     state = await collect.run(get_settings(), only_if_enabled=False)
-    assert [source["ok"] for source in state.values()] == [False] * 4
+    assert [source["ok"] for source in state.values()] == [False] * 5
 
 
 def test_a_missed_evening_is_caught_up_but_never_more_than_a_week():

@@ -14,6 +14,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from urllib.parse import unquote
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -28,7 +29,7 @@ from app.core.request_redis import close_request_redis, request_redis
 from app.db.models import ApplicationSetting, ManualBrief, ManualIdea, ManualNews, MarketCandle
 from app.db.session import SessionLocal
 from app.services import telegram, telegram_config
-from app.services.manual_desk import analysis, briefs, config, facts, history, nse, tracking, universe
+from app.services.manual_desk import analysis, briefs, collect, config, facts, history, nse, tracking, universe
 from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle
 from app.services.trading_calendar import TradingCalendar
 
@@ -101,7 +102,7 @@ def test_what_is_left_out_and_why():
     assert facts._unusable(row, {TOKENS[0]}, enough, TODAY) == "under ASM or GSM"
     assert facts._unusable({**row, "turnover_crore": 1.0}, set(), enough, TODAY) == "too little trading"
     soon = (TODAY + timedelta(days=3)).isoformat()
-    assert facts._unusable({**row, "results_on": soon}, set(), enough, TODAY) == "results within 3 days"
+    assert facts._unusable({**row, "results_on": soon}, set(), enough, TODAY) == facts.RESULTS_DUE
     # A bigger desk needs a busier share: 20% of one crore inside 1% of a day.
     assert facts.minimum_turnover(config.ManualDeskSettings(capital=10_000_000)) == 200_000_000
 
@@ -287,6 +288,10 @@ async def desk(monkeypatch):
     async def recent_candles(settings, day, now):  # noqa: ANN001, ARG001
         return {}
 
+    async def no_read(settings, *, only_if_enabled=True):  # noqa: ANN001, ARG001
+        return None
+
+    monkeypatch.setattr(collect, "run", no_read)
     monkeypatch.setattr(universe, "shares", shares)
     monkeypatch.setattr(history, "last_session", last_session)
     monkeypatch.setattr(history, "recent_candles", recent_candles)
@@ -307,7 +312,26 @@ async def _store(bars: list[CompletedCandle]) -> None:
 async def _ready(settings, last: date = TODAY) -> None:  # noqa: ANN001
     for token in (INDEX, *TOKENS):
         await _store(_series(260, last, token=token))
+    await _read_sources()
     await _beat(settings)
+
+
+async def _read_sources(state: str = "OK", only: tuple[str, ...] = tuple(collect.SOURCES)) -> None:
+    """A read of each source just now, as the collector writes it down."""
+    at = datetime.now(UTC).isoformat()
+    async with SessionLocal() as session:
+        for name in only:
+            session.add(
+                ManualNews(
+                    kind=nse.SOURCE_READ,
+                    external_id=f"source:{uuid4().hex}",
+                    day=TODAY,
+                    category=name,
+                    headline=name,
+                    detail={"state": state, "at": at, "snapshot": None},
+                )
+            )
+        await session.commit()
 
 
 async def _beat(settings, login: bool = True) -> None:  # noqa: ANN001
@@ -778,3 +802,57 @@ def test_web_searches_are_counted_across_the_models_that_ran():
         "modelUsage": {"claude-sonnet-5-6": {"webSearchRequests": 0}, "claude-haiku-5-5": {"webSearchRequests": 14}},
     }
     assert worker.read_answer(json.dumps(body))["usage"]["web_searches"] == 14
+
+
+# --- publication ----------------------------------------------------------------------------
+
+
+async def test_nothing_is_published_while_a_critical_source_is_not_complete(desk):
+    await _ready(desk)
+    await _read_sources("PARTIAL", only=("results",))
+    await briefs.start(desk, "DAILY")
+    async with SessionLocal() as session:
+        brief = await session.scalar(select(ManualBrief))
+        assert brief.status == "FAILED" and brief.failure_detail.startswith(briefs.NOT_PUBLISHED)
+        assert "results dates" in brief.failure_detail and brief.facts["shares"]
+    assert await request_redis(desk.redis_url).llen(worker.JOBS_KEY) == 0
+
+
+async def test_a_source_that_fails_while_the_ai_works_stops_the_answer(desk):
+    await _ready(desk)
+    await briefs.start(desk, "DAILY")
+    job = await _job(desk)
+    await _read_sources("FAILED", only=("surveillance",))
+    view = await _reply(desk, job, ok=True, output=_answer(ideas=[_idea("SHARE0")]))
+    assert view["last_run"]["status"] == "FAILED" and view["ideas"] == []
+
+
+async def test_results_dates_keep_a_share_from_being_offered_or_published(desk):
+    await _ready(desk)
+
+    def due(share: int) -> ManualNews:
+        return ManualNews(
+            kind=nse.RESULTS_DATE,
+            external_id=f"due-{share}",
+            day=TODAY + timedelta(days=1),
+            instrument_token=TOKENS[share],
+            symbol=f"SHARE{share}",
+            headline="Financial Results",
+            detail={"type": "announcement", "status": "ACTIVE"},
+        )
+
+    async with SessionLocal() as session:
+        session.add(due(0))
+        await session.commit()
+    await briefs.start(desk, "DAILY")
+    job = await _job(desk)
+    async with SessionLocal() as session:
+        brief = await session.scalar(select(ManualBrief))
+        assert {share["symbol"] for share in brief.facts["shares"]} == {"SHARE1", "SHARE2"}
+        assert brief.facts["left_out"] == {facts.RESULTS_DUE: 1}
+        session.add(due(1))  # announced while the AI was working
+        await session.commit()
+    view = await _reply(desk, job, ok=True, output=_answer(ideas=[_idea("SHARE1"), _idea("SHARE2")]))
+    assert [row["symbol"] for row in view["ideas"]] == ["SHARE2"]
+    assert "No results date listed by NSE as of" in " ".join(view["ideas"][0]["detail"]["notes"])
+    assert [(row["symbol"], row["status"]) for row in view["history"]] == [("SHARE1", "REFUSED")]

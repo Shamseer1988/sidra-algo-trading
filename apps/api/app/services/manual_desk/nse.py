@@ -1,4 +1,4 @@
-"""Read NSE's public reports: filings, FII/DII, bulk and block deals, surveillance.
+"""Read NSE's public reports: filings, FII/DII, bulk and block deals, surveillance, results dates.
 
 Seen working from the LAN on 24 Dec 2026, with no login: a page is opened first
 for NSE's cookies, then the JSON its own website uses. ``parse_*`` are pure and
@@ -12,8 +12,9 @@ and only links to NSE's own hosts are kept.
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
 
@@ -30,6 +31,22 @@ HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 FILING, FII_DII, BULK, BLOCK, SURVEILLANCE = "FILING", "FII_DII", "BULK_DEAL", "BLOCK_DEAL", "SURVEILLANCE"
+RESULTS_DATE, SOURCE_READ = "RESULTS_DATE", "SOURCE_READ"
+# Written once and never changed or pruned: what was known on a day stays known.
+PRESERVED = (RESULTS_DATE, SOURCE_READ)
+
+# Results dates are asked for this far ahead, and again in parts to see that nothing was left out.
+RESULTS_DAYS = 90
+RESULTS_WINDOW = 30
+BOARD, EVENTS = "board_meetings", "event_calendar"
+FEED_PATHS = {BOARD: "/api/corporate-board-meetings", EVENTS: "/api/event-calendar"}
+_RESULTS = re.compile(r"\bfinancial\s+results\b|\bquarterly\s+results\b", re.IGNORECASE)
+_MEETING_OFF = re.compile(
+    r"\bmeeting\b[^.]{0,80}\b(cancell?ed|called off)\b|\bcancell?ation of (the )?(board )?meeting\b", re.IGNORECASE
+)
+_MEETING_MOVED = re.compile(
+    r"\bmeeting\b[^.]{0,80}\b(postponed|rescheduled|adjourned)\b|\b(postponement|rescheduling) of\b", re.IGNORECASE
+)
 # Paperwork that says nothing about the business. Everything else is kept.
 ROUTINE = frozenset(
     {
@@ -169,6 +186,118 @@ def parse_deals(body: Any, universe: list[Share]) -> list[Item]:
     return list(items.values())
 
 
+@dataclass(frozen=True)
+class Meeting:
+    """One row of a results feed."""
+
+    feed: str
+    symbol: str
+    day: date
+    purpose: str
+    isin: str | None = None
+    intimated_at: datetime | None = None
+    cancelled: bool = False
+    moved: bool = False
+
+    @property
+    def token(self) -> str | None:
+        return f"NSE_EQ|{self.isin}" if self.isin else None
+
+
+def parse_meetings(body: Any, feed: str, since: date, until: date) -> list[Meeting]:
+    """The results meetings in one answer. Every row must be readable and inside the dates asked for."""
+    board = feed == BOARD
+    names = ("bm_symbol", "bm_date", "bm_purpose") if board else ("symbol", "date", "purpose")
+    needed = (*names, "sm_isin", "bm_timestamp") if board else names
+    found = []
+    for row in _records(body, *needed):
+        symbol, purpose = str(row.get(names[0]) or "").strip(), str(row.get(names[2]) or "").strip()
+        if not symbol or not purpose:
+            raise NseFormatError("a meeting has no symbol or no purpose")
+        day = _day(row.get(names[1]))
+        if not since <= day <= until:
+            raise NseFormatError("a meeting outside the dates asked for")
+        text = f"{purpose}. {row.get('bm_desc') or ''}"
+        isin, intimated = None, None
+        if board:
+            isin = str(row.get("sm_isin") or "").strip()
+            try:
+                intimated = datetime.strptime(str(row.get("bm_timestamp")).strip(), "%d-%b-%Y %H:%M:%S")
+            except ValueError as exc:
+                raise NseFormatError(f"unreadable time {row.get('bm_timestamp')!r}") from exc
+            intimated = intimated.replace(tzinfo=MARKET_TIMEZONE)
+            if not isin:
+                raise NseFormatError("a board meeting has no ISIN")
+        if "result" not in purpose.lower() and not _RESULTS.search(text):
+            continue
+        found.append(
+            Meeting(
+                feed,
+                symbol,
+                day,
+                purpose[:200],
+                isin,
+                intimated,
+                cancelled=bool(_MEETING_OFF.search(text)),
+                moved=bool(_MEETING_MOVED.search(text)),
+            )
+        )
+    return found
+
+
+@dataclass(frozen=True)
+class Meetings:
+    rows: list[Meeting]
+    problem: str | None  # why the answer cannot be called complete
+
+
+async def fetch_meetings(client: httpx.AsyncClient, today: date) -> Meetings:
+    """Results meetings for the coming 90 days, from both of NSE's feeds.
+
+    Without a date range these pages give only the first rows, and they say
+    nothing about it. So the range is always sent, the same days are asked for
+    again in parts, and the two feeds are compared.
+    """
+    until = today + timedelta(days=RESULTS_DAYS - 1)
+
+    async def read(feed: str, since: date, to: date) -> tuple[list[Meeting], int]:
+        body = await _json(
+            client, FEED_PATHS[feed], index="equities", from_date=f"{since:%d-%m-%Y}", to_date=f"{to:%d-%m-%Y}"
+        )
+        return parse_meetings(body, feed, since, to), len(body)
+
+    def keys(rows: list[Meeting]) -> set[tuple]:
+        return {(row.symbol, row.day, row.purpose, row.intimated_at) for row in rows}
+
+    async def once() -> Meetings:
+        rows: list[Meeting] = []
+        problems = []
+        for feed in (BOARD, EVENTS):
+            whole, count = await read(feed, today, until)
+            if not count:
+                raise NseFormatError("NSE gave no meetings at all for 90 days")
+            parts: list[Meeting] = []
+            for start in range(0, RESULTS_DAYS, RESULTS_WINDOW):
+                since = today + timedelta(days=start)
+                parts += (await read(feed, since, min(since + timedelta(days=RESULTS_WINDOW - 1), until)))[0]
+            if keys(parts) != keys(whole):
+                problems.append(f"NSE's {feed.replace('_', ' ')} did not give the same rows in parts")
+            rows += whole + parts
+        pairs = [{(row.symbol, row.day) for row in rows if row.feed == feed} for feed in (BOARD, EVENTS)]
+        if pairs[0] != pairs[1]:
+            problems.append("NSE's two results lists do not agree")
+        return Meetings(list(dict.fromkeys(rows)), "; ".join(problems) or None)
+
+    found = await once()
+    if found.problem is None:
+        return found
+    again = await once()
+    if again.problem is None:
+        return again
+    # Both tries are kept: a date seen by either keeps the share out.
+    return Meetings(list(dict.fromkeys(found.rows + again.rows)), again.problem)
+
+
 def parse_surveillance(asm: Any, gsm: Any, today: date) -> Item:
     """Every share under ASM or GSM, whole market, as one record for the day."""
     if not isinstance(asm, dict) or not {"longterm", "shortterm"} <= set(asm):
@@ -181,9 +310,11 @@ def parse_surveillance(asm: Any, gsm: Any, today: date) -> Item:
         listed[f"NSE_EQ|{row['isin']}"] = {"symbol": str(row["symbol"]), "measure": str(row["survDesc"])[:200]}
     if not listed:
         raise NseFormatError("both surveillance lists are empty")
+    # A list that changes during the day is a second record; nothing already read is rewritten.
+    content = "|".join(f"{token}:{row['measure']}" for token, row in sorted(listed.items()))
     return Item(
         kind=SURVEILLANCE,
-        external_id=today.isoformat(),
+        external_id=f"{today.isoformat()}:{hashlib.sha256(content.encode()).hexdigest()[:12]}",
         day=today,
         headline=f"{len(listed)} shares under ASM or GSM",
         detail={"shares": listed},
@@ -204,10 +335,13 @@ async def open_client(transport: httpx.AsyncBaseTransport | None = None) -> http
 async def _json(client: httpx.AsyncClient, path: str, **params: str) -> Any:
     response = await client.get(path, params=params)
     response.raise_for_status()
+    if response.status_code != 200 or "json" not in response.headers.get("content-type", ""):
+        raise NseFormatError("NSE did not answer with data")
     return response.json()
 
 
-async def fetch_filings(client: httpx.AsyncClient, universe: list[Share], since: date, today: date) -> list[Item]:
+async def fetch_filings_body(client: httpx.AsyncClient, since: date, today: date) -> list:
+    """The whole market's filings, so that an empty answer can be told from a quiet watchlist."""
     body = await _json(
         client,
         "/api/corporate-announcements",
@@ -215,7 +349,7 @@ async def fetch_filings(client: httpx.AsyncClient, universe: list[Share], since:
         from_date=since.strftime("%d-%m-%Y"),
         to_date=today.strftime("%d-%m-%Y"),
     )
-    return parse_filings(body, universe)
+    return _records(body)
 
 
 async def fetch_fii_dii(client: httpx.AsyncClient) -> list[Item]:
