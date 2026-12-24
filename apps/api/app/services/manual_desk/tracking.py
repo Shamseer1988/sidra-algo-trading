@@ -139,9 +139,9 @@ def follow(
 
 async def update(session: AsyncSession, recent: Mapping[str, list[CompletedCandle]] | None = None) -> int:
     """Replay every open buy idea. The caller commits. ``recent`` is ``history.recent_candles``."""
-    ideas = (
-        await session.scalars(select(ManualIdea).where(ManualIdea.list_name == "BUY", ManualIdea.status.in_(OPEN)))
-    ).all()
+    await records.lock(session)  # the morning check writes to the same rows
+    query = select(ManualIdea).where(ManualIdea.list_name == "BUY", ManualIdea.status.in_(OPEN))
+    ideas = (await session.scalars(query.execution_options(populate_existing=True))).all()
     if not ideas:
         return 0
     tokens = list({idea.instrument_token for idea in ideas})

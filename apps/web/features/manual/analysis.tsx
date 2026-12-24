@@ -3,7 +3,7 @@
 import { ExternalLink, Sparkles } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 
-import { api, type ManualAnalysis, type ManualBrief, type ManualIdea, type ManualSource, type ManualStance } from "../../components/api";
+import { api, type ManualAnalysis, type ManualBrief, type ManualDrop, type ManualIdea, type ManualSource, type ManualStance } from "../../components/api";
 import { Paged } from "../../components/paged";
 import { formatPrice } from "../../lib/formatting";
 import { usePolling } from "../../lib/use-polling";
@@ -24,6 +24,7 @@ const CONNECTION: Record<ManualAnalysis["connection"]["status"], { label: string
 };
 const KIND: Record<ManualBrief["kind"], string> = { DAILY: "Daily analysis", MORNING: "Morning check", WEEKLY: "Weekend review" };
 const VERDICT = { KEEP: { label: "Keep", pill: "status-good" }, CAUTION: { label: "Caution", pill: "status-muted" }, DROP: { label: "Drop", pill: "status-bad" } };
+const CHECKED = { ...VERDICT, NOT_CHECKED: { label: "Not checked", pill: "status-bad" } };
 const ENDED: Partial<Record<ManualIdea["status"], string>> = { TARGET: "Target", STOP: "Stop", TIME: "Time up", EXPIRED: "Not bought" };
 const ENTRY = { MARKET: "Buy at the next open, near", TRIGGER: "Buy when it rises to", LIMIT: "Buy when it falls to" };
 
@@ -140,6 +141,13 @@ export function AnalysisPanels({ isAdmin, onMessage }: Props) {
           <p className="whitespace-pre-line break-words text-sm text-slate-300">{morning.result.market.view}</p>
           <p className="mt-2 whitespace-pre-line break-words text-sm text-slate-400">{morning.result.market.global_cues}</p>
           <Sources rows={morning.result.market.sources} />
+          {morning.result.verdicts?.length ? (
+            <ul className="mt-3 space-y-1 text-sm">
+              {morning.result.verdicts.map((row) => (
+                <li key={row.symbol} className="break-words"><span className={`status-pill ${CHECKED[row.verdict].pill}`}>{CHECKED[row.verdict].label}</span> <b className="text-slate-200">{row.symbol}</b> <span className="text-slate-400">{row.why}</span></li>
+              ))}
+            </ul>
+          ) : null}
         </Panel>
       ) : null}
 
@@ -202,7 +210,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 // --- Ideas -------------------------------------------------------------------------------
 
 export function IdeasTab({ isAdmin, onMessage }: Props) {
-  const { data, waiting } = useAnalysis(onMessage);
+  const { data, load, waiting } = useAnalysis(onMessage);
   if (!data) return waiting;
   const { plan, last_run: last } = data;
   const refused = data.history.filter((idea) => idea.status === "REFUSED");
@@ -213,6 +221,13 @@ export function IdeasTab({ isAdmin, onMessage }: Props) {
     <div className="space-y-5" data-testid="manual-ideas">
       {plan && last && last.status === "FAILED" && last.id !== plan.id ? (
         <p className="text-sm text-amber-300" data-testid="manual-old-picks">The latest analysis failed. These ideas are from {day(plan.day)} or earlier.</p>
+      ) : null}
+      {data.drops?.length ? (
+        <Panel title="Dropped by the morning check" note="Nothing can be approved or filled in these shares until you set the DROP aside with a reason. Doing so places no order." testId="manual-drops">
+          <ul className="space-y-4 text-sm">
+            {data.drops.map((drop) => <DropRow key={drop.id} drop={drop} isAdmin={isAdmin} onMessage={onMessage} onResolved={load} />)}
+          </ul>
+        </Panel>
       ) : null}
       <Panel title="Open ideas" note="Prices come from the app's own price levels, not from the AI. Every idea is followed to its end, whether or not you take it.">
         {data.ideas.length ? (
@@ -256,6 +271,33 @@ export function IdeasTab({ isAdmin, onMessage }: Props) {
         </Panel>
       ) : null}
     </div>
+  );
+}
+
+function DropRow({ drop, isAdmin, onMessage, onResolved }: { drop: ManualDrop; isAdmin: boolean; onMessage: Props["onMessage"]; onResolved: () => Promise<void> }) {
+  const [reason, setReason] = useState("");
+  const [sending, setSending] = useState(false);
+  async function resolve() {
+    setSending(true);
+    try {
+      onMessage((await api.resolveManualDrop(drop.id, { idea_id: drop.idea_ids[0] ?? null, brief_id: drop.brief_id, reason })).detail);
+      await onResolved();
+    } catch (error) {
+      onMessage(said(error, "Could not set the DROP aside"));
+    } finally {
+      setSending(false);
+    }
+  }
+  return (
+    <li data-testid={`manual-drop-${drop.symbol}`}>
+      <p className="break-words"><span className="status-pill status-bad">Drop</span> <b className="text-slate-200">{drop.symbol}</b> <span className="text-slate-400">{day(drop.day)}: {drop.why}</span></p>
+      {isAdmin ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <input aria-label={`Why set aside the DROP on ${drop.symbol}`} className="field-input min-w-0 flex-1" maxLength={1000} placeholder="Why you set it aside (at least 30 characters)" value={reason} onChange={(event) => setReason(event.target.value)} />
+          <button className="secondary-button" disabled={sending || reason.trim().length < 30} onClick={() => void resolve()}>Set aside</button>
+        </div>
+      ) : null}
+    </li>
   );
 }
 

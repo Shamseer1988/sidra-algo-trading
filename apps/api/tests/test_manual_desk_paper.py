@@ -30,9 +30,10 @@ from app.db.models import (
     MarketCandle,
 )
 from app.db.session import SessionLocal
-from app.services.manual_desk import config, history, nse, paper, tickets, universe
+from app.services.manual_desk import collect, config, history, nse, paper, tickets, universe
 from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle
 from app.services.trading_calendar import TradingCalendar
+from tests import manual_desk_ready as ready
 
 TOKENS = [f"NSE_EQ|INE000MANPP{n}" for n in range(4)]
 SHARES = [
@@ -42,6 +43,8 @@ SUN = date(2026, 12, 6)
 MON, TUE, WED, THU, FRI = (SUN + timedelta(days=n) for n in range(1, 6))
 CALENDAR = TradingCalendar(confirmed_years={2026}, holiday_labels={date(2026, 1, 26): "Republic Day"})
 SETTINGS = get_settings()
+SYMBOLS = [share.symbol for share in SHARES]
+PREPARED: set[date] = set()  # sessions already given their reads and morning check, per test
 
 
 def at(day: date, hour: int = 19, minute: int = 0) -> datetime:
@@ -56,6 +59,7 @@ def bar(day: date, open_: float, high: float, low: float, close: float, token: s
 @pytest.fixture
 async def desk(monkeypatch):
     async def clear() -> None:
+        PREPARED.clear()
         async with SessionLocal() as session:
             for model in (ManualFill, ManualOrder, ManualPosition, ManualIdea, ManualBrief, ManualNews):
                 await session.execute(delete(model))
@@ -78,6 +82,8 @@ async def desk(monkeypatch):
     monkeypatch.setattr(universe, "describe", lambda token, *_: SHARES[TOKENS.index(token)])
     monkeypatch.setattr(history, "runtime_calendar", calendar)
     monkeypatch.setattr(tickets, "runtime_calendar", calendar)
+    monkeypatch.setattr(paper, "runtime_calendar", calendar)
+    monkeypatch.setattr(collect, "runtime_calendar", calendar)
     monkeypatch.setattr(history, "last_price", last_price)
     await clear()
     await configure()
@@ -92,6 +98,9 @@ async def desk(monkeypatch):
             )
         )
         await session.commit()
+    # Placed on Sunday: Friday's check has been made and the facts were read since its close.
+    await ready.morning(SUN - timedelta(days=2), SYMBOLS)
+    await ready.reads(at(SUN, 9, 30))
     yield
     await clear()
 
@@ -140,6 +149,10 @@ async def look(now: datetime | None = None, **changes) -> dict:  # noqa: ANN003
 
 async def play(day: date, *bars: CompletedCandle) -> None:
     await store(*bars)
+    for when in sorted({day, *(row.session_date for row in bars)}):
+        if when not in PREPARED:
+            PREPARED.add(when)
+            await ready.session_ready(when, SYMBOLS)
     async with SessionLocal() as session:
         await paper.play(session, day)
         await session.commit()
@@ -184,6 +197,11 @@ async def test_the_form_shows_the_rupees_and_the_size_the_limits_allow(desk):
         ({"order_type": "LIMIT"}, "Give the entry price"),
         ({"symbol": "NOTOURS"}, "not one of the shares"),
         ({"symbol": "PAPER1"}, "less than a year"),
+        ({"target": None}, "Give a target"),
+        ({"stop": "99", "quantity": 300}, "0.2 times a normal day"),
+        ({"stop": "80", "quantity": 100}, "5.0 times a normal day"),
+        ({"target": "110"}, "must pay 1.5"),
+        ({"order_type": "TRIGGER", "price": "109", "stop": "101", "target": "130", "quantity": 100}, "2 times a normal"),
     ],
 )
 async def test_an_order_outside_a_limit_is_not_stored(desk, changes, words):
@@ -197,8 +215,9 @@ async def test_an_order_outside_a_limit_is_not_stored(desk, changes, words):
 async def test_orders_that_wait_count_against_every_shared_limit(desk):
     for token in TOKENS:
         await past(token)
-    narrow = {"stop": "98", "target": "110"}
-    await place(quantity=1000, **narrow)  # Rs 1,00,000 in Realty, risk Rs 2,000
+    narrow = {"stop": "96", "target": "110"}
+    await configure(risk_per_trade_percent=1)
+    await place(quantity=1000, **narrow)  # Rs 1,00,000 in Realty, risk Rs 4,000
     second = await look(symbol="PAPER1", quantity=501, **narrow)
     assert [row["id"] for row in second["checks"] if not row["ok"]] == ["sector"]
     assert second["suggested"] == 500
@@ -228,16 +247,65 @@ async def test_the_desk_must_be_on_and_the_calendar_known(desk):
     assert found["first_session"] is None and "holiday list" in " ".join(found["blocks"])
 
 
-async def test_what_a_person_should_know_first_is_said(desk):
+async def test_surveillance_and_results_due_refuse_the_order(desk):
     await past()
     async with SessionLocal() as session:
         shares = {TOKENS[0]: {"symbol": "PAPER0", "measure": "ASM"}}
         session.add(ManualNews(kind=nse.SURVEILLANCE, external_id="s", day=SUN, headline="", detail={"shares": shares}))
-        session.add(CorporateEvent(instrument_token=TOKENS[0], symbol="PAPER0", event_type="RESULTS", ex_date=TUE))
+        session.add(CorporateEvent(instrument_token=TOKENS[0], symbol="PAPER0", event_type="RESULTS", ex_date=WED))
         await session.commit()
-    said = " ".join((await look(target=None, stop="99"))["warnings"])
-    for words in ("No target", "0.2 times a normal day", "Results on 08 Dec", "ASM or GSM"):
-        assert words in said
+    blocks = " ".join((await look())["blocks"])
+    assert "Results on 09 Dec" in blocks and "ASM or GSM" in blocks
+
+
+async def test_results_beyond_the_third_session_only_warn(desk):
+    await past()
+    async with SessionLocal() as session:
+        session.add(CorporateEvent(instrument_token=TOKENS[0], symbol="PAPER0", event_type="RESULTS", ex_date=THU))
+        await session.commit()
+    found = await look()
+    assert found["blocks"] == [] and "Results on 10 Dec, while you may still hold it" in " ".join(found["warnings"])
+
+
+async def test_old_facts_old_prices_and_a_missing_morning_check_refuse_the_order(desk):
+    await past()
+    blocks = " ".join((await look(at(MON, 19)))["blocks"])
+    for words in ("Out of date: results dates", "price of PAPER0 is out of date", "morning check of 07 Dec"):
+        assert words in blocks
+    await ready.reads(at(MON, 18, 10))
+    await ready.morning(MON, SYMBOLS)
+    await store(bar(MON, 100, 102, 98, 100))
+    assert (await look(at(MON, 19)))["blocks"] == []
+    await ready.reads(at(MON, 18, 30), state="PARTIAL", only=("results",))
+    assert "was not complete" in " ".join((await look(at(MON, 19)))["blocks"])
+
+
+async def test_an_idea_past_its_date_or_replaced_cannot_be_approved(desk):
+    await past()
+
+    async def idea(day: date, **changes) -> ManualIdea:  # noqa: ANN003
+        async with SessionLocal() as session:
+            row = ManualIdea(
+                session_date=day,
+                instrument_token=TOKENS[0],
+                symbol="PAPER0",
+                sector="Realty",
+                list_name="BUY",
+                status="PENDING",
+                detail={},
+                created_at=at(day),
+                **changes,
+            )
+            session.add(row)
+            await session.commit()
+            return row
+
+    old = await idea(SUN - timedelta(days=9), valid_until=SUN - timedelta(days=2))
+    assert "past its date" in " ".join((await look(idea_id=old.id))["blocks"])
+    first = await idea(SUN - timedelta(days=2), valid_until=THU)
+    assert (await look(idea_id=first.id))["blocks"] == []
+    await idea(SUN, valid_until=FRI)
+    assert "newer idea" in " ".join((await look(idea_id=first.id))["blocks"])
 
 
 @pytest.mark.parametrize("changes", [{"quantity": 0}, {"stop": "nan"}, {"stop": "-1"}, {"broker": "UPSTOX"}])
@@ -260,7 +328,15 @@ def test_a_form_that_makes_no_sense_is_not_read(changes):
         ({}, [(90, 95, 89, 94)], "CANCELLED", None, None),
         ({"order_type": "TRIGGER", "price": "103", "quantity": 300}, [(101, 102, 99, 101)], "PENDING", None, None),
         ({"order_type": "TRIGGER", "price": "103", "quantity": 300}, [(101, 121, 99, 119)], "FILLED", 103, None),
-        ({"order_type": "TRIGGER", "price": "103", "quantity": 300}, [(104, 106, 103, 105)], "FILLED", 104, None),
+        (
+            {"order_type": "TRIGGER", "price": "103", "quantity": 300, "target": "125"},
+            [(104, 106, 103, 105)],
+            "FILLED",
+            104,
+            None,
+        ),
+        # At 104 the old target pays too little, so it is not bought.
+        ({"order_type": "TRIGGER", "price": "103", "quantity": 300}, [(104, 106, 103, 105)], "HELD", None, None),
         ({"order_type": "LIMIT", "price": "97"}, [(101, 121, 96, 119)], "FILLED", 97, None),
         ({"order_type": "LIMIT", "price": "97"}, [(101, 104, 99, 102)] * 5, "EXPIRED", None, None),
     ],
@@ -287,7 +363,11 @@ async def test_orders_are_filled_from_the_day_after(desk, changes, days, status,
 
 async def test_a_day_that_had_opened_is_not_used_and_a_repeat_changes_nothing(desk):
     await past()
-    await place(at(MON, 11))
+    await ready.morning(MON, SYMBOLS)
+    PREPARED.add(MON)
+    await ready.reads(at(MON, 8, 10))
+    await store(bar(SUN - timedelta(days=1), 100, 102, 98, 100, TOKENS[1]))
+    await place(at(MON, 9, 20), quantity=300)
     await play(MON, bar(MON, 100, 130, 80, 100))
     assert (await only(ManualOrder)).status == "PENDING"
     await play(TUE, bar(TUE, 102, 104, 100, 103))
@@ -295,7 +375,7 @@ async def test_a_day_that_had_opened_is_not_used_and_a_repeat_changes_nothing(de
     async with SessionLocal() as session:
         assert len((await session.scalars(select(ManualFill))).all()) == 1
         position = (await session.scalars(select(ManualPosition))).one()
-        assert (position.entry_date, position.entry_price, position.open_quantity) == (TUE, 102, 400)
+        assert (position.entry_date, position.entry_price, position.open_quantity) == (TUE, 102, 300)
 
 
 async def test_a_missed_day_is_played_when_its_price_comes(desk):
@@ -330,6 +410,175 @@ async def test_a_split_before_the_entry_cancels_the_order(desk):
     await play(MON, bar(MON, 50, 52, 49, 51))
     order = await only(ManualOrder)
     assert order.status == "CANCELLED" and "split" in order.reason
+
+
+# --- what is checked again before the buying ---------------------------------------------
+
+
+async def _entry() -> ManualOrder:
+    async with SessionLocal() as session:
+        return (await session.scalars(select(ManualOrder).where(ManualOrder.side == "BUY"))).one()
+
+
+@pytest.mark.parametrize(
+    ("prices", "status", "words"),
+    [
+        ((106, 108, 105, 107), "HELD", "too far above"),  # over half an ATR worse than approved
+        ((102, 104, 100, 103), "FILLED", None),  # exactly half an ATR
+        ((107, 109, 106, 108), "HELD", "1.8 times a normal day"),
+        ((93, 95, 92.5, 94), "HELD", "1.8 times a normal day"),
+        ((92, 99, 91, 98), "CANCELLED", "opened past the stop"),  # even though the price came back
+    ],
+)
+async def test_the_opening_price_is_judged_before_buying(desk, prices, status, words):
+    await past()
+    await place(quantity=300)
+    await play(MON, bar(MON, *prices))
+    order = await _entry()
+    assert order.status == status and (words is None or words in order.reason)
+
+
+async def test_a_gap_holds_a_waiting_order_even_when_its_price_is_not_reached(desk):
+    await past()
+    await place(order_type="TRIGGER", price="108", quantity=100, stop="100", target="130")
+    await play(MON, bar(MON, 93, 94, 92, 93))
+    assert (await _entry()).status == "CANCELLED"
+
+
+@pytest.mark.parametrize(
+    ("spoil", "words"),
+    [
+        ("morning_missing", "morning check was not completed"),
+        ("morning_late", "morning check was not completed"),
+        ("morning_other", "did not cover it"),
+        ("stale", "was not complete"),
+        ("surveillance", "ASM or GSM"),
+        ("results", "Results on"),
+    ],
+)
+async def test_what_was_known_before_the_open_can_hold_the_order(desk, spoil, words):
+    await past()
+    await place()
+    PREPARED.add(MON)
+    await ready.reads(at(MON, 8, 10))
+    if spoil == "morning_late":
+        await ready.morning(MON, SYMBOLS, at(MON, 9, 16))
+    elif spoil == "morning_other":
+        await ready.morning(MON, ["ELSE"])
+    elif spoil != "morning_missing":
+        await ready.morning(MON, SYMBOLS)
+    async with SessionLocal() as session:
+        if spoil == "surveillance":
+            shares = {TOKENS[0]: {"symbol": "PAPER0", "measure": "ASM"}}
+            row = ManualNews(kind=nse.SURVEILLANCE, external_id="late", day=MON, headline="", detail={})
+            row.detail = {"shares": shares}
+            session.add(row)
+        if spoil == "results":
+            event = CorporateEvent(instrument_token=TOKENS[0], symbol="PAPER0", event_type="RESULTS", ex_date=TUE)
+            session.add(event)
+        await session.commit()
+    if spoil == "stale":
+        await ready.reads(at(MON, 9, 0), state="FAILED", only=("filings",))
+    await play(MON, bar(MON, 101, 105, 99, 104))
+    order = await _entry()
+    assert order.status == "HELD" and words in order.reason
+    # Held is final: a good next day does not fill it, and a new approval replaces it.
+    await play(TUE, bar(TUE, 101, 105, 99, 104))
+    assert (await _entry()).status == "HELD"
+    async with SessionLocal() as session:
+        assert (await session.scalars(select(ManualFill))).all() == []
+
+
+async def test_a_new_approval_replaces_a_held_order_and_keeps_its_row(desk):
+    await past()
+    await place(quantity=300)
+    await play(MON, bar(MON, 106, 108, 105, 107))
+    await place(at(MON, 19), quantity=300, stop="96", target="125")
+    async with SessionLocal() as session:
+        rows = (await session.scalars(select(ManualOrder).order_by(ManualOrder.submitted_at))).all()
+    assert [(row.status, row.reason) for row in rows] == [
+        ("CANCELLED", "Replaced by a new approval."),
+        ("PENDING", None),
+    ]
+
+
+async def test_what_happens_later_in_the_day_cannot_change_the_decision(desk):
+    """Only the open and the fill price are judged; the high and low only say the price was reached."""
+    await past()
+    await place()
+    await play(MON, bar(MON, 101, 150, 99, 140))
+    assert (await only(ManualPosition)).entry_price == 101
+
+
+async def test_a_session_is_allocated_oldest_first_and_across_shares(desk):
+    for token in TOKENS:
+        await past(token)
+    await configure(max_positions=2)
+    for minute, symbol in enumerate(("PAPER2", "PAPER0")):
+        await place(at(SUN, 19, minute), symbol=symbol, quantity=100)
+    await configure(max_positions=1)  # lowered after the approvals: the older one wins
+    await play(MON, *[bar(MON, 100, 104, 98, 103, token) for token in (TOKENS[0], TOKENS[2])])
+    async with SessionLocal() as session:
+        rows = {row.symbol: row.status for row in (await session.scalars(select(ManualOrder))).all()}
+    assert rows == {"PAPER2": "FILLED", "PAPER0": "HELD"}
+
+
+async def test_money_freed_in_a_session_does_not_buy_in_it(desk):
+    for token in TOKENS:
+        await past(token)
+    await configure(max_positions=1)
+    await place(quantity=300)
+    await play(MON, bar(MON, 100, 104, 98, 103))
+    await configure(max_positions=2)
+    held = await only(ManualPosition)
+    await store(bar(MON, 100, 104, 98, 103, TOKENS[3]))
+    await ready.reads(at(MON, 18, 10))
+    await place(at(MON, 19), symbol="PAPER3", quantity=300)
+    await act(tickets.sell, held.id, tickets.Sale(purpose="EXIT"), None, at(MON, 19, 5))
+    await configure(max_positions=1)
+    # The sale at Tuesday's open is played first, and still does not make room that day.
+    await play(TUE, bar(TUE, 100, 104, 98, 103), bar(TUE, 100, 104, 98, 103, TOKENS[3]))
+    async with SessionLocal() as session:
+        orders = (await session.scalars(select(ManualOrder))).all()
+    assert {(row.symbol, row.side, row.status) for row in orders} == {
+        ("PAPER0", "BUY", "FILLED"),
+        ("PAPER0", "SELL", "FILLED"),
+        ("PAPER3", "BUY", "HELD"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("changes", "prices", "exit_"),
+    [
+        ({}, (101, 121, 91, 110), ("STOP", 92)),  # both touched: the stop
+        ({}, (101, 121, 99, 110), ("TARGET", 120)),  # a market order may take its target that day
+        ({"order_type": "LIMIT", "price": "97"}, (101, 121, 96, 110), None),  # the high may have come first
+        ({"order_type": "TRIGGER", "price": "103", "quantity": 300}, (101, 121, 99, 110), None),
+        ({"order_type": "TRIGGER", "price": "103", "quantity": 300}, (101, 104, 91, 100), ("STOP", 92)),
+    ],
+)
+async def test_the_day_of_buying_takes_the_worse_and_guesses_no_order(desk, changes, prices, exit_):
+    await past()
+    await place(**changes)
+    await play(MON, bar(MON, *prices))
+    async with SessionLocal() as session:
+        sale = await session.scalar(select(ManualOrder).where(ManualOrder.side == "SELL"))
+        fill = sale and await session.scalar(select(ManualFill).where(ManualFill.order_id == sale.id))
+    assert (sale and (sale.purpose, fill.price)) == exit_
+
+
+async def test_entries_wait_for_every_price_and_then_hold_what_never_came(desk):
+    for token in TOKENS:
+        await past(token)
+    await place(quantity=300)
+    await place(symbol="PAPER3", quantity=300)
+    await play(MON, bar(MON, 100, 104, 98, 103))  # PAPER3's price is late
+    async with SessionLocal() as session:
+        assert (await session.scalars(select(ManualFill))).all() == []
+    await play(TUE, bar(TUE, 100, 104, 98, 103))
+    async with SessionLocal() as session:
+        rows = {row.symbol: row.status for row in (await session.scalars(select(ManualOrder))).all()}
+    assert rows == {"PAPER0": "FILLED", "PAPER3": "HELD"}
 
 
 # --- cancelling, selling, moving the stop ------------------------------------------------
@@ -411,6 +660,7 @@ async def test_a_month_of_losses_stops_new_trades(desk):
     await _holding()
     await play(TUE, bar(TUE, 90, 91, 85, 88))
     await past(TOKENS[3])
+    await store(bar(TUE, 100, 102, 98, 100, TOKENS[3]))
     assert (await look(at(TUE), symbol="PAPER3"))["blocks"] == []
     await configure(monthly_loss_stop_percent=0.8)
     assert "month's loss" in " ".join((await look(at(TUE), symbol="PAPER3"))["blocks"])

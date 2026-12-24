@@ -81,6 +81,10 @@ def morning_text(brief: ManualBrief, ideas: Sequence[ManualIdea]) -> str | None:
         morning = (row.detail or {}).get("morning") or {}
         if morning.get("day") == day and morning.get("verdict") in found:
             found[morning["verdict"]].append(row.symbol)
+    # A share with an order and no idea is only in the check's own list.
+    for row in (brief.result or {}).get("verdicts", []):
+        if row["verdict"] in found and row["symbol"] not in found[row["verdict"]]:
+            found[row["verdict"]].append(row["symbol"])
     if not any(found.values()):
         return None
     rows = [f"Manual Desk: morning check, {brief.session_date:%d %b}."]
@@ -88,7 +92,7 @@ def morning_text(brief: ManualBrief, ideas: Sequence[ManualIdea]) -> str | None:
         rows.append(f"Drop: {', '.join(found['DROP'])}")
     if found["CAUTION"]:
         rows.append(f"Caution: {', '.join(found['CAUTION'])}")
-    rows.append("Read why in Manual, Ideas. An order already placed stays until you cancel it.")
+    rows.append("Read why in Manual, Ideas. A waiting order for a dropped share is held and will not be filled.")
     return "\n".join(rows)
 
 

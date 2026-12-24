@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.db.models import ManualBrief, ManualIdea, ManualPosition, SwingPaperPosition
-from app.services.manual_desk import facts, history, paper, tracking
+from app.services.manual_desk import facts, history, paper, records, tracking
 from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle
 from app.services.swing_data import confirmed_adjustments_many, load_daily_many
 
@@ -72,11 +72,11 @@ async def update(
     session: AsyncSession, settings: Settings, recent: Mapping[str, list[CompletedCandle]] | None = None
 ) -> int:
     """Bring both yardsticks of every unfinished idea up to date. The caller commits."""
-    ideas = await session.scalars(
-        select(ManualIdea).where(
-            ManualIdea.list_name == "BUY", ManualIdea.status != tracking.REFUSED, ManualIdea.brief_id.is_not(None)
-        )
+    await records.lock(session)  # the morning check writes to the same rows
+    query = select(ManualIdea).where(
+        ManualIdea.list_name == "BUY", ManualIdea.status != tracking.REFUSED, ManualIdea.brief_id.is_not(None)
     )
+    ideas = await session.scalars(query.execution_options(populate_existing=True))
     unfinished = [i for i in ideas.all() if not (i.detail.get("yardstick") or {}).get("done") and _counted(i)]
     if not unfinished:
         return 0

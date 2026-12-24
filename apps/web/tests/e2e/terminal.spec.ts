@@ -5422,6 +5422,26 @@ test.describe("Manual Desk", () => {
     await shot(page, "manual-watchlist");
   });
 
+  test("a morning DROP is shown and set aside only with a reason", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockManual(page);
+    const drop = { id: "d1", symbol: "INFY", day: "2026-12-28", why: "A large order was cancelled.", brief_id: "b9", idea_ids: ["i1"] };
+    await page.route("**/api/v1/manual-desk/analysis", (route: Route) => route.fulfill({ json: { ...MANUAL_ANALYSIS, drops: [drop] } }));
+    const sent: unknown[] = [];
+    await page.route("**/api/v1/manual-desk/drops/d1/resolution", (route: Route) => {
+      sent.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: { detail: "The DROP on INFY is resolved. No order was placed." } });
+    });
+    await page.goto("/#manual/ideas");
+    const row = page.getByTestId("manual-drop-INFY");
+    await expect(row.getByRole("button", { name: "Set aside" })).toBeDisabled();
+    const reason = "The cancelled order is under one percent of yearly sales.";
+    await row.getByRole("textbox").fill(reason);
+    await row.getByRole("button", { name: "Set aside" }).click();
+    await expect(page.getByText("No order was placed.")).toBeVisible();
+    expect(sent).toEqual([{ idea_id: "i1", brief_id: "b9", reason }]);
+  });
+
   test("a paper ticket is filled from the idea, held back by a limit, reviewed and then approved", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await mockManual(page);

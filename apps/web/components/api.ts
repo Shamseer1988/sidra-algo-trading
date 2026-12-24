@@ -930,6 +930,7 @@ export type ManualBrief = {
     why_so_few?: string;
     weak?: { symbol: string; why: string }[];
     removed?: { symbol: string; why: string }[];
+    verdicts?: { symbol: string; verdict: "KEEP" | "CAUTION" | "DROP" | "NOT_CHECKED"; why: string }[];
   } | null;
 };
 export type ManualAnalysis = {
@@ -941,7 +942,9 @@ export type ManualAnalysis = {
   ideas: ManualIdea[];
   watch: ManualIdea[];
   history: ManualIdea[];
+  drops?: ManualDrop[];
 };
+export type ManualDrop = { id: string; symbol: string; day: string; why: string; brief_id: string; idea_ids: string[] };
 export type ManualScore = { count: number; won: number; average: number | null; total: number; best: number | null; worst: number | null; range: [number, number] | null; rupees?: number };
 type ManualAgainst = { count: number; ideas: number | null; yardstick: number | null };
 export type ManualScoreVersion = {
@@ -1019,7 +1022,7 @@ export type ManualOrder = {
   symbol: string;
   purpose: "ENTRY" | "BOOK" | "EXIT" | "STOP" | "TARGET";
   order_type: ManualTicket["order_type"];
-  status: "PENDING" | "FILLED" | "CANCELLED" | "EXPIRED";
+  status: "PENDING" | "FILLED" | "CANCELLED" | "EXPIRED" | "HELD";
   quantity: number;
   price: number | null;
   stop: number | null;
@@ -1218,6 +1221,8 @@ export const api = {
   manualMarket: () => request<ManualMarket>("/manual-desk/market"),
   collectManualMarket: () => request<{ detail: string }>("/manual-desk/market/collect", { method: "POST" }),
   manualAnalysis: () => request<ManualAnalysis>("/manual-desk/analysis"),
+  resolveManualDrop: (id: string, body: { idea_id: string | null; brief_id: string; reason: string }) =>
+    request<{ detail: string }>(`/manual-desk/drops/${id}/resolution`, { method: "POST", body: JSON.stringify(body) }),
   runManualAnalysis: (kind: ManualBrief["kind"]) => request<{ detail: string }>("/manual-desk/analysis", { method: "POST", body: JSON.stringify({ kind }) }),
   manualShares: () => request<ManualShare[]>("/manual-desk/shares"),
   manualBook: () => request<ManualBook>("/manual-desk/book"),

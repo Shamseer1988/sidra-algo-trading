@@ -231,7 +231,7 @@ async def _save_meetings(
                     headline=row["purpose"],
                     instrument_token=row["token"],
                     symbol=row["symbol"],
-                    detail={"type": "status", "of": row["id"], "status": wanted, "read": read_id},
+                    detail={"type": "status", "of": row["id"], "status": wanted, "read": read_id, "at": now},
                 )
             )
     await record(session, new + changes)

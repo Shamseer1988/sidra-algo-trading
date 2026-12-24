@@ -22,12 +22,22 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.db.models import ManualBrief, ManualFill, ManualIdea, ManualOrder, ManualPosition
-from app.services.manual_desk import analysis, config, facts, history, paper, tracking, universe
+from app.db.models import ManualBrief, ManualFill, ManualIdea, ManualNews, ManualOrder, ManualPosition
+from app.services.manual_desk import (
+    collect,
+    config,
+    facts,
+    history,
+    nse,
+    paper,
+    records,
+    rules,
+    tracking,
+    universe,
+)
 from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle
-from app.services.trading_calendar import runtime_calendar
+from app.services.trading_calendar import TradingCalendar, runtime_calendar
 
-STANCE_AGE = timedelta(days=7)  # an older reading of the market is no reading
 NEWS_DAYS = timedelta(days=5)
 HISTORY = 100
 Price = Field(gt=0, le=1_000_000, max_digits=12, decimal_places=2)
@@ -87,9 +97,8 @@ async def _share(session: AsyncSession, settings: Settings, desk: config.ManualD
     raise DeskError(f"{wanted} is not one of the shares this desk looks at.")
 
 
-async def _last_open(settings: Settings, now: datetime) -> datetime | None:
+async def last_open(calendar: TradingCalendar, now: datetime) -> datetime | None:
     """When the newest session opened."""
-    calendar = await runtime_calendar(settings)
     for back in range(history.RECENT_DAYS):
         day = now.date() - timedelta(days=back)
         session = calendar.session_for(day)
@@ -112,25 +121,6 @@ async def next_session(settings: Settings, now: datetime) -> date | None:
 # --- the book against the limits ---------------------------------------------------------
 
 
-async def _stance(session: AsyncSession, today: date) -> tuple[str, str | None]:
-    """The measured market state of the last analysis. Without a recent one the weakest is assumed."""
-    briefs = await session.scalars(
-        select(ManualBrief)
-        .where(ManualBrief.kind.in_(("DAILY", "WEEKLY")), ManualBrief.session_date >= today - STANCE_AGE)
-        .order_by(ManualBrief.started_at.desc())
-        .limit(10)
-    )
-    for brief in briefs.all():
-        stance = ((brief.facts or {}).get("market") or {}).get("stance")
-        if stance in ("STRONG", "RANGE", "WEAK"):
-            return stance, None
-    return "WEAK", "No analysis in the last 7 days, so the limit for a weak market is used."
-
-
-def _order_price(order: ManualOrder) -> Decimal:
-    return order.trigger_price or order.limit_price
-
-
 async def book(session: AsyncSession, desk: config.ManualDeskSettings, today: date) -> dict[str, Any]:
     """The paper money in use: holdings, and orders to buy as if they were already filled."""
     held = [row for row in await paper.open_positions(session) if row.source == paper.PAPER]
@@ -147,8 +137,8 @@ async def book(session: AsyncSession, desk: config.ManualDeskSettings, today: da
         (
             row.instrument_token,
             universe.describe(row.instrument_token, row.symbol).sector,
-            _order_price(row) * row.quantity,
-            (_order_price(row) - row.stop_price) * row.quantity,
+            paper.order_price(row) * row.quantity,
+            (paper.order_price(row) - row.stop_price) * row.quantity,
         )
         for row in waiting
     ]
@@ -160,12 +150,7 @@ async def book(session: AsyncSession, desk: config.ManualDeskSettings, today: da
         )
     )
     month = sum(sale["net"] for row in sold.all() for sale in row.detail.get("sales", []) if sale["day"] >= first)
-    stance, note = await _stance(session, today)
-    percent = {
-        "STRONG": desk.invested_strong_percent,
-        "RANGE": desk.invested_range_percent,
-        "WEAK": desk.invested_weak_percent,
-    }[stance]
+    stance, note = await paper.stance(session, today)
     return {
         "lines": lines,
         "invested": sum((line[2] for line in lines), Decimal("0")),
@@ -174,7 +159,7 @@ async def book(session: AsyncSession, desk: config.ManualDeskSettings, today: da
         "month": month,
         "stance": stance,
         "stance_note": note,
-        "invested_limit": Decimal(str(desk.capital)) * Decimal(str(percent)) / 100,
+        "invested_limit": paper.invested_limit(desk, stance),
     }
 
 
@@ -218,57 +203,62 @@ async def review(session: AsyncSession, settings: Settings, ticket: Ticket, now:
     amount, distance = entry * quantity, entry - ticket.stop
     risk = distance * quantity
     measured = facts.measure(bars)
+    atr = Decimal(str(measured["atr"]))
     now_held = await book(session, desk, today)
-    lines = now_held["lines"]
-    if any(line[0] == share.instrument_token for line in lines):
-        blocks.append(f"{share.symbol} is already held or ordered.")
-    sector = sum((line[2] for line in lines if line[1] == share.sector), Decimal("0"))
-
-    def part(percent: float) -> Decimal:
-        return capital * Decimal(str(percent)) / 100
-
-    trading = Decimal(str(measured["turnover_crore"])) * 10_000_000 * Decimal(str(desk.max_turnover_percent)) / 100
-    limits = [  # id, label, used after this order, limit, what one more share adds
-        ("risk", "Risk on this trade", risk, part(desk.risk_per_trade_percent), distance),
-        ("share", "Money in this share", amount, part(desk.max_position_percent), entry),
-        ("sector", f"Money in {share.sector}", sector + amount, part(desk.max_sector_percent), entry),
-        ("invested", "Money invested in all", now_held["invested"] + amount, now_held["invested_limit"], entry),
-        ("open_risk", "Risk open in all", now_held["open_risk"] + risk, part(desk.max_open_risk_percent), distance),
-        ("turnover", "Part of a day's trading", amount, trading, entry),
-    ]
-    room = min((limit - (used - each * quantity)) / each for _, _, used, limit, each in limits)
-    checks = [
-        {"id": name, "label": label, "used": _money(used), "limit": _money(limit), "ok": used <= limit}
-        for name, label, used, limit, _ in limits
-    ]
-    positions = now_held["count"] + 1
-    if positions > desk.max_positions:
-        blocks.append(f"{now_held['count']} shares are held or ordered; the most is {desk.max_positions}.")
-    stop_month = part(desk.monthly_loss_stop_percent)
-    if Decimal(str(now_held["month"])) <= -stop_month:
-        blocks.append(f"This month's loss has reached {stop_month:,.0f} rupees, so no new trade until next month.")
-    blocks += [f"{row['label']} is over the limit." for row in checks if not row["ok"]]
+    checks, over, suggested = rules.limit_checks(
+        desk,
+        now_held["lines"],
+        now_held["month"],
+        now_held["invested_limit"],
+        share.instrument_token,
+        share.symbol,
+        share.sector,
+        entry,
+        ticket.stop,
+        quantity,
+        measured["turnover_crore"],
+    )
+    blocks += over
     if now_held["stance_note"]:
         warnings.append(now_held["stance_note"])
 
     charges = paper.COSTS.buy(amount) + paper.COSTS.sell((ticket.target or entry) * quantity)
     reward = ((ticket.target - entry) * quantity - charges) / risk if ticket.target else None
-    if reward is None:
-        warnings.append("No target: you will have to sell it yourself, or the stop will.")
-    elif reward < analysis.MIN_REWARD:
-        warnings.append(f"The target pays only {reward:.1f} times the risk after charges.")
-    elif reward < 2:
+    blocks += rules.quality(entry, atr, ticket.stop, ticket.target, quantity)
+    if reward is not None and rules.MIN_REWARD <= reward < 2:
         warnings.append(f"The target pays {reward:.1f} times the risk, less than the usual 2.")
-    width = distance / Decimal(str(measured["atr"])) if measured["atr"] else Decimal("0")
-    if not analysis.MIN_STOP_ATR <= width.quantize(Decimal("0.01")) <= analysis.MAX_STOP_ATR:
-        warnings.append(f"The stop is {width:.1f} times a normal day's move from the entry; 1 to 3 is usual.")
-    results = (await paper.results_ahead(session, [share.instrument_token], today)).get(share.instrument_token)
+    if atr and abs(entry - close) > rules.MAX_ENTRY_ATR * atr:
+        blocks.append("The entry is more than 2 times a normal day's move from the last price.")
+
+    calendar = await runtime_calendar(settings)
+    blocks += await collect.stale(session, settings, now)
+    closed = rules.latest_close(calendar, now)
+    if closed is None or last.session_date < closed.date():
+        blocks.append(f"The price of {share.symbol} is out of date: the last one is of {last.session_date:%d %b}.")
+    listed = await records.surveillance(session)
+    if listed and share.instrument_token in listed.detail.get("shares", {}):
+        blocks.append("It is on NSE's ASM or GSM list.")
+    first = await next_session(settings, now)
+    if first is None:
+        blocks.append("The next trading day is not known. Confirm the NSE holiday list in Settings.")
+    results = (await records.results_dates(session, today)).next(share.instrument_token, share.symbol)
     if results is None:
-        warnings.append("The app does not know the next results date; check it before buying.")
-    elif results <= today + timedelta(days=facts.RESULTS_AVOID_DAYS):
-        warnings.append(f"Results on {results:%d %b}: the price can jump past the stop.")
-    if share.instrument_token in (await facts._surveillance(session, today))[0]:
-        warnings.append("It is on NSE's ASM or GSM list.")
+        warnings.append("No results date is listed by NSE for this share.")
+    elif first is not None and results <= rules.results_block_until(calendar, first - timedelta(days=1)):
+        blocks.append(f"Results on {results:%d %b}: the price can jump past the stop.")
+    elif results <= today + timedelta(days=desk.max_holding_days * 2):
+        warnings.append(f"Results on {results:%d %b}, while you may still hold it.")
+    if drop := (await records.unresolved_drops(session)).get(share.instrument_token):
+        blocks.append(f"The morning check of {drop['day']:%d %b} said DROP. Resolve it in Ideas first.")
+    if due := rules.morning_due(calendar, now):
+        checked = await session.scalar(
+            select(ManualBrief.id)
+            .where(ManualBrief.kind == "MORNING", ManualBrief.session_date == due, ManualBrief.status == "DONE")
+            .limit(1)
+        )
+        if checked is None:
+            blocks.append(f"The morning check of {due:%d %b} has not been completed, so nothing new is approved.")
+
     expires, idea = tracking.valid_until(today), None
     if ticket.idea_id:
         idea = await session.get(ManualIdea, ticket.idea_id)
@@ -276,14 +266,24 @@ async def review(session: AsyncSession, settings: Settings, ticket: Ticket, now:
             raise DeskError("That idea is for another share.")
         if idea.status not in (*tracking.OPEN, "WATCHING"):
             blocks.append("That idea has ended.")
-        elif idea.valid_until and today <= idea.valid_until < expires:
+        elif idea.valid_until and today > idea.valid_until:
+            blocks.append("That idea is past its date.")
+        elif idea.valid_until and idea.valid_until < expires:
             expires = idea.valid_until
-        if ((idea.detail or {}).get("morning") or {}).get("verdict") in ("DROP", "CAUTION"):
+        if await paper.superseded(session, idea):
+            blocks.append(f"A newer idea for {share.symbol} replaces this one.")
+        if idea.list_name == "WATCH":
+            latest = await session.scalar(
+                select(ManualBrief.id)
+                .where(ManualBrief.kind.in_(("DAILY", "WEEKLY")), ManualBrief.status == "DONE")
+                .order_by(ManualBrief.session_date.desc(), ManualBrief.finished_at.desc())
+                .limit(1)
+            )
+            if idea.brief_id != latest:
+                blocks.append("That watch list has been replaced by a newer one.")
+        if ((idea.detail or {}).get("morning") or {}).get("verdict") == "CAUTION":
             warnings.append(f"Morning check: {idea.detail['morning'].get('why', '')}")
-    first = await next_session(settings, now)
-    if first is None:
-        blocks.append("The next trading day is not known. Confirm the NSE holiday list in Settings.")
-    elif first > expires:
+    if first is not None and first > expires:
         expires = first
     return {
         "share": {
@@ -295,7 +295,7 @@ async def review(session: AsyncSession, settings: Settings, ticket: Ticket, now:
         "last": {"price": _money(close), "day": last.session_date},
         "entry": _money(entry),
         "quantity": quantity,
-        "suggested": max(0, int(room)),
+        "suggested": suggested,
         "amount": _money(amount),
         "capital_percent": _money(amount / capital * 100),
         "risk": _money(risk),
@@ -339,9 +339,65 @@ async def approve(
         expires_on=found["expires_on"],
         approved_by_user_id=user_id,
     )
+    # A held order stays in the history, marked as replaced.
+    held = await session.scalars(
+        select(ManualOrder).where(
+            ManualOrder.status == paper.HELD, ManualOrder.instrument_token == order.instrument_token
+        )
+    )
+    for old in held.all():
+        old.status, old.reason = paper.CANCELLED, "Replaced by a new approval."
     session.add(order)
     await session.flush()
     return order
+
+
+class Resolution(_Form):
+    idea_id: UUID | None = None
+    brief_id: UUID
+    reason: str = Field(min_length=30, max_length=1000)
+
+
+async def resolve_drop(
+    session: AsyncSession, drop_id: UUID, resolution: Resolution, user_id: UUID | None, now: datetime | None = None
+) -> str:
+    """A person's answer to a morning DROP. It creates and revives no order."""
+    now = now or _now()
+    await paper.lock(session)
+    found = await records.drops(session)
+    drop = next((row for row in found if row["id"] == str(drop_id)), None)
+    if drop is None:
+        raise DeskError("That DROP is not known.")
+    newest = next(row for row in found if row["token"] == drop["token"])
+    if newest["id"] != drop["id"] or newest["brief_id"] != str(resolution.brief_id):
+        raise DeskError("A newer morning check has said DROP since. Read it first.")
+    if drop["resolution"] is not None:
+        raise DeskError("That DROP is already resolved.")
+    wanted = str(resolution.idea_id) if resolution.idea_id else None
+    if (wanted not in drop["idea_ids"]) if drop["idea_ids"] else wanted is not None:
+        raise DeskError("That idea is not the one this DROP is about.")
+    if len(resolution.reason.strip()) < 30:
+        raise DeskError("Say in at least 30 characters why you set the DROP aside.")
+    detail = {
+        "idea_id": wanted,
+        "brief_id": str(resolution.brief_id),
+        "reason": resolution.reason.strip(),
+        "user_id": user_id and str(user_id),
+        "at": now.isoformat(),
+    }
+    session.add(
+        ManualNews(
+            kind=nse.DROP_CLEARED,
+            external_id=drop["id"],
+            day=now.date(),
+            instrument_token=drop["token"],
+            symbol=drop["symbol"],
+            headline=detail["reason"],
+            detail=detail,
+        )
+    )
+    await session.flush()
+    return f"The DROP on {drop['symbol']} is resolved. No order was placed."
 
 
 # --- orders and holdings -----------------------------------------------------------------
@@ -353,7 +409,7 @@ async def cancel(session: AsyncSession, settings: Settings, order_id: UUID, now:
     order = await session.get(ManualOrder, order_id)
     if order is None or order.status != paper.PENDING:
         raise DeskError("That order is no longer waiting.")
-    opened = await _last_open(settings, now)
+    opened = await last_open(await runtime_calendar(settings), now)
     through = await paper.played_through(session)
     # A session has opened that this order has not been played on. Its prices are
     # already known, so they decide first; cancelling then would be hindsight.
@@ -535,7 +591,7 @@ def _order_view(order: ManualOrder, fill: Any) -> dict:
         "order_type": order.order_type,
         "status": order.status,
         "quantity": order.quantity,
-        "price": None if order.order_type == "MARKET" else _money(_order_price(order)),
+        "price": None if order.order_type == "MARKET" else _money(paper.order_price(order)),
         "stop": _number(order.stop_price),
         "target": _number(order.target_price),
         "submitted_at": order.submitted_at,

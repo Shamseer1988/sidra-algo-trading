@@ -9,6 +9,7 @@ is untrusted until ``analysis.check`` has passed it.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -22,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.request_redis import request_redis
-from app.db.models import ManualBrief, ManualIdea
+from app.db.models import ManualBrief, ManualIdea, ManualOrder
 from app.db.session import SessionLocal
 from app.manual_ai_worker import HEARTBEAT_KEY, JOBS_KEY, RESULTS_KEY
 from app.services.manual_desk import (
@@ -32,14 +33,17 @@ from app.services.manual_desk import (
     facts,
     history,
     notify,
+    nse,
+    paper,
     records,
     rules,
     scorecard,
+    tickets,
     tracking,
 )
 from app.services.manual_desk.analysis import DAILY, MORNING, WEEKLY, Checked
 from app.services.market_calculations import MARKET_TIMEZONE
-from app.services.trading_calendar import runtime_calendar
+from app.services.trading_calendar import TradingCalendar, runtime_calendar
 
 logger = structlog.get_logger("manual_desk.briefs")
 
@@ -54,6 +58,8 @@ FAILURES = {
 }
 
 
+NOT_CHECKED = "NOT_CHECKED"
+TOO_LATE = "The morning check came after the market opened, so it does not count."
 NOT_PUBLISHED = "No picks: NSE's facts are not complete and current."
 # Making the facts can take minutes in the evening, when today's prices are fetched first.
 _making = asyncio.Lock()
@@ -74,6 +80,10 @@ async def connection(settings: Settings) -> dict[str, Any]:
 async def _open_ideas(session: AsyncSession) -> list[ManualIdea]:
     query = select(ManualIdea).where(ManualIdea.list_name == "BUY", ManualIdea.status.in_(tracking.OPEN))
     return list((await session.scalars(query.order_by(ManualIdea.session_date, ManualIdea.symbol))).all())
+
+
+async def _waiting(session: AsyncSession) -> list[ManualOrder]:
+    return [order for order in await paper.pending_orders(session) if order.purpose == paper.ENTRY]
 
 
 async def _latest_plan(session: AsyncSession) -> ManualBrief | None:
@@ -114,6 +124,16 @@ async def _facts(
             {"symbol": row.symbol, "wait_for": row.detail.get("wait_for")} for row in await _watch(session, plan)
         ]
         return {**sheet, "open_ideas": ideas, "previous_watch": previous}
+    ordered = [
+        {
+            "symbol": order.symbol,
+            "order_type": order.order_type,
+            "entry": float(price) if (price := paper.order_price(order)) else None,
+            "stop": float(order.stop_price),
+            "target": order.target_price and float(order.target_price),
+        }
+        for order in await _waiting(session)
+    ]
     today = datetime.now(MARKET_TIMEZONE).date()
     since = plan.session_date if plan else today - timedelta(days=1)
     news = [{k: v for k, v in row.items() if k != "token"} for row in await facts.news_since(session, since)]
@@ -121,6 +141,7 @@ async def _facts(
         "day": today.isoformat(),
         "last_plan": plan and {"day": plan.session_date.isoformat(), "market": (plan.result or {}).get("market")},
         "open_ideas": ideas,
+        "ordered": ordered,
         "news": news[:80],
         "market": {"flows": await facts.flows(session)},
         "warnings": [],
@@ -143,6 +164,10 @@ async def _add(session: AsyncSession, kind: str, day: date, **values: Any) -> Ma
     session.add(brief)
     await session.commit()
     return brief
+
+
+def _now() -> datetime:
+    return datetime.now(MARKET_TIMEZONE)
 
 
 async def busy(session: AsyncSession) -> bool:
@@ -298,6 +323,64 @@ def _bad_answer(exc: Exception) -> str:
     return f"The AI's answer could not be stored ({type(exc).__name__})."
 
 
+async def _morning(
+    session: AsyncSession, calendar: TradingCalendar, brief: ManualBrief, answer: analysis.MorningAnswer
+) -> list[dict]:
+    """Mark the ideas, record each DROP and hold the orders it covers. Returns what was said of each share.
+
+    A share that was asked about and not answered is "not checked", never "keep".
+    """
+    await paper.lock(session)
+    verdicts = {row.symbol: row for row in answer.ideas}
+    ideas = await _open_ideas(session)
+    orders = await _waiting(session)
+    tokens = {row.symbol: row.instrument_token for row in (*ideas, *orders)}
+    said = []
+    for symbol, token in sorted(tokens.items()):
+        row = verdicts.get(symbol)
+        if row is None:
+            said.append({"symbol": symbol, "verdict": NOT_CHECKED, "why": ""})
+            continue
+        said.append({"symbol": symbol, "verdict": row.verdict, "why": row.why})
+        mine = [idea for idea in ideas if idea.instrument_token == token]
+        for idea in mine:
+            idea.detail = {
+                **idea.detail,
+                "morning": {
+                    "day": brief.session_date.isoformat(),
+                    "verdict": row.verdict,
+                    "why": row.why,
+                    "sources": analysis.safe_sources(row.sources),
+                },
+            }
+        if row.verdict != "DROP":
+            continue
+        ordered = [order for order in orders if order.instrument_token == token]
+        idea_ids = sorted({str(idea.id) for idea in mine} | {str(o.idea_id) for o in ordered if o.idea_id})
+        await collect.record(
+            session,
+            [
+                nse.Item(
+                    kind=nse.DESK_DROP,
+                    external_id=f"{brief.id.hex}:{hashlib.sha256(token.encode()).hexdigest()[:20]}",
+                    day=brief.session_date,
+                    headline=row.why[:2000],
+                    instrument_token=token,
+                    symbol=symbol,
+                    detail={"brief_id": str(brief.id), "idea_ids": idea_ids, "at": _now().isoformat()},
+                )
+            ],
+        )
+        # An order whose earlier session is not played yet is left to the paper run, which holds it from today.
+        opened = await tickets.last_open(calendar, _now())
+        through = await paper.played_through(session)
+        for order in ordered:
+            unplayed = opened and opened > order.submitted_at and (through is None or through < opened.date())
+            if not unplayed:
+                order.status, order.reason = paper.HELD, "Morning check: DROP. Approve again to order it."
+    return said
+
+
 async def _still_allowed(session: AsyncSession, settings: Settings, day: date, ideas: list[Checked]) -> None:
     """Results dates and the ASM/GSM list as they are now, not only as they were when the AI was asked."""
     due = await records.results_dates(session, day + timedelta(days=1))
@@ -326,18 +409,12 @@ async def _accept(session: AsyncSession, settings: Settings, brief: ManualBrief,
         "usage": message.get("usage"),
     }
     if brief.kind == MORNING:
-        verdicts = {row.symbol: row for row in answer.ideas}
-        for idea in await _open_ideas(session):
-            if (row := verdicts.get(idea.symbol)) is not None:
-                idea.detail = {
-                    **idea.detail,
-                    "morning": {
-                        "day": brief.session_date.isoformat(),
-                        "verdict": row.verdict,
-                        "why": row.why,
-                        "sources": analysis.safe_sources(row.sources),
-                    },
-                }
+        calendar = await runtime_calendar(settings)
+        deadline = datetime.combine(brief.session_date, rules.MORNING_DEADLINE, tzinfo=MARKET_TIMEZONE)
+        if calendar.session_for(brief.session_date) is not None and _now() >= deadline:
+            await _fail(session, brief, TOO_LATE)
+            return
+        result["verdicts"] = await _morning(session, calendar, brief, answer)
     else:
         # A source may have failed while the AI was working.
         if stale := await collect.stale(session, settings, datetime.now(UTC)):
@@ -511,5 +588,9 @@ async def view(session: AsyncSession, settings: Settings) -> dict:
         "ideas": [_idea_view(idea) for idea in reversed(await _open_ideas(session))],
         "watch": [_idea_view(idea) for idea in await _watch(session, plan)],
         "history": [_idea_view(idea) for idea in ended.all()],
+        "drops": [
+            {name: row[name] for name in ("id", "symbol", "day", "why", "brief_id", "idea_ids")}
+            for row in (await records.unresolved_drops(session)).values()
+        ],
         "paper_only": True,
     }
