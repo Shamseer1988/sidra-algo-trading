@@ -139,6 +139,40 @@ export function StrategyRulesForm({
             </span>
           </label>
         )}
+        {draft.strategy_type === "gap-fade-5m-v1" && (
+          <label className="field-label">
+            When to sell
+            <select
+              disabled={disabled}
+              className="field-input mt-1"
+              value={draft.entry_trigger ?? "CANDLE_CLOSE"}
+              onChange={(event) => set("entry_trigger", event.target.value as PaperStrategy["entry_trigger"])}
+            >
+              <option value="CANDLE_CLOSE">After a 1-minute close below the low</option>
+              <option value="LOW_BREAK">The moment the low breaks (paper only)</option>
+            </select>
+            <span className="mt-1 block text-[11px] font-normal normal-case tracking-normal text-slate-500">
+              The low is the first 5-minute candle&apos;s. &quot;The moment&quot; can never send a live order.
+            </span>
+          </label>
+        )}
+        {draft.strategy_type === "gap-fade-5m-v1" && (
+          <label className="field-label">
+            Shares near a price band
+            <select
+              disabled={disabled}
+              className="field-input mt-1"
+              value={draft.skip_near_price_band === false ? "TRADE" : "SKIP"}
+              onChange={(event) => set("skip_near_price_band", event.target.value === "SKIP")}
+            >
+              <option value="SKIP">Skip them</option>
+              <option value="TRADE">Trade them</option>
+            </select>
+            <span className="mt-1 block text-[11px] font-normal normal-case tracking-normal text-slate-500">
+              Near means the first candle came within 1% of a 5%, 10% or 20% move.
+            </span>
+          </label>
+        )}
         {draft.strategy_type === "rs-pullback-v1" && (
           <label className="field-label">
             RS threshold % (blank = built-in)

@@ -1228,6 +1228,7 @@ GF5_MIN_PRIOR_CLOSE = Decimal("50")
 # A first candle within 1% of a circuit band level (5%, 10%, 20%) is left alone.
 GF5_BANDS = (Decimal("0.05"), Decimal("0.10"), Decimal("0.20"))
 GF5_BAND_NEAR = Decimal("0.01")
+GF5_LOW_BREAK = "LOW_BREAK"
 
 
 def _near_price_band(high: Decimal, low: Decimal, prior_close: Decimal) -> bool:
@@ -1247,6 +1248,9 @@ def evaluate_gap_fade_5m(
     prior_state: str = AWAITING,
 ) -> StrategyDecision:
     """Short a gap-up whose first 5-minute candle is red on 5x volume, once a 1-minute close breaks its low.
+
+    With ``entry_trigger`` LOW_BREAK the entry is the low itself, the price a
+    resting sell-stop gets, or the candle's open when it opened below the low.
 
     With ``top_by_opening_volume`` set, the scanner -- which alone sees every
     share -- adds ``gf5_selected`` and ``gf5_position``. When they are absent (a
@@ -1290,7 +1294,7 @@ def evaluate_gap_fade_5m(
                 next_state=GF5_DONE,
                 reason=f"First 5-minute volume {values['rvol']:.2f}x below {GF5_MIN_OPENING_RVOL}x",
             )
-        if _near_price_band(values["high"], values["low"], prior_close):
+        if controls.get("skip_near_price_band", True) and _near_price_band(values["high"], values["low"], prior_close):
             return StrategyDecision(next_state=GF5_DONE, reason="First candle within 1% of a price band")
         if closed != GF5_FIRST_CLOSE:
             # A restart after 9:20 cannot know whether the low has already broken.
@@ -1309,8 +1313,15 @@ def evaluate_gap_fade_5m(
             reason=f"Not in today's top {controls.get('gf5_top')} by first 5-minute volume ({standing})",
         )
 
-    if candle.close >= values["low"]:
-        return StrategyDecision(next_state=GF5_ARMED, reason=f"Awaiting 1-minute close below {values['low']}")
+    on_break = controls.get("entry_trigger") == GF5_LOW_BREAK
+    if on_break:
+        if candle.low >= values["low"]:
+            return StrategyDecision(next_state=GF5_ARMED, reason=f"Awaiting a trade below {values['low']}")
+        entry = min(candle.open, values["low"])
+    else:
+        if candle.close >= values["low"]:
+            return StrategyDecision(next_state=GF5_ARMED, reason=f"Awaiting 1-minute close below {values['low']}")
+        entry = candle.close
 
     refusal = _required_refusal(indicators, benchmark, controls)
     if refusal is not None:
@@ -1320,15 +1331,20 @@ def evaluate_gap_fade_5m(
     exit_rules = dict(controls["exit_rules"]) if isinstance(controls.get("exit_rules"), dict) else {}
     exit_rules.setdefault("min_stop_distance_percent", 0.0)
     exit_rules.setdefault("stop_atr_multiple", 0.1)
-    plan = plan_trade("SHORT", candle.close, values["high"], indicators, {**controls, "exit_rules": exit_rules})
-    if plan is None or candle.close >= values["high"]:
+    plan = plan_trade("SHORT", entry, values["high"], indicators, {**controls, "exit_rules": exit_rules})
+    if plan is None or entry >= values["high"]:
         return StrategyDecision(next_state=GF5_DONE, reason="Risk plan is invalid")
     stop, target, quantity, risk_amount = plan
     breakdown = {"gap_up": 40, "opening_rvol": 30, "low_break": 30}
+    broke = (
+        f"first 5-minute low {values['low']} broke in the minute to {closed}, sold at {entry}"
+        if on_break
+        else f"{closed} close {candle.close} < first 5-minute low {values['low']}"
+    )
     return StrategyDecision(
         next_state=SIGNALLED,
         side="SHORT",
-        entry_price=candle.close,
+        entry_price=entry,
         stop_price=stop,
         target_price=target,
         quantity=quantity,
@@ -1336,8 +1352,7 @@ def evaluate_gap_fade_5m(
         score=sum(breakdown.values()),
         score_breakdown=breakdown,
         reason=(
-            f"Paper short confirmed: gap {gap:+.2f}%, 5m RVOL {values['rvol']:.2f}x, "
-            f"{closed} close {candle.close} < first 5-minute low {values['low']}"
+            f"Paper short confirmed: gap {gap:+.2f}%, 5m RVOL {values['rvol']:.2f}x, {broke}"
         ),
         details={"rank": float(values["rvol"]), "gap_percent": float(gap), "opening_5m_rvol": float(values["rvol"])},
     )

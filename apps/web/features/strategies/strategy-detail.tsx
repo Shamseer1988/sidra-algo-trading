@@ -169,6 +169,18 @@ export function StrategyDetailView({
                 <dd>top {String(detail.limits.top_by_opening_volume)} only</dd>
               </div>
             ) : null}
+            {detail.configuration.strategy_type === "gap-fade-5m-v1" ? (
+              <>
+                <div>
+                  <dt>Sells</dt>
+                  <dd>{detail.limits.entry_trigger === "LOW_BREAK" ? "the moment the low breaks (paper only)" : "after a 1-minute close below the low"}</dd>
+                </div>
+                <div>
+                  <dt>Near a price band</dt>
+                  <dd>{detail.limits.skip_near_price_band === false ? "traded" : "skipped"}</dd>
+                </div>
+              </>
+            ) : null}
           </dl>
           <p className="mt-4 text-xs text-slate-500">
             {detail.signals_last_30_days} signal{detail.signals_last_30_days === 1 ? "" : "s"} in the last 30 days
