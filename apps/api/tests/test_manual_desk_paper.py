@@ -201,7 +201,10 @@ async def test_the_form_shows_the_rupees_and_the_size_the_limits_allow(desk):
         ({"stop": "99", "quantity": 300}, "0.2 times a normal day"),
         ({"stop": "80", "quantity": 100}, "5.0 times a normal day"),
         ({"target": "110"}, "must pay 1.5"),
-        ({"order_type": "TRIGGER", "price": "109", "stop": "101", "target": "130", "quantity": 100}, "2 times a normal"),
+        (
+            {"order_type": "TRIGGER", "price": "109", "stop": "101", "target": "130", "quantity": 100},
+            "2 times a normal",
+        ),
     ],
 )
 async def test_an_order_outside_a_limit_is_not_stored(desk, changes, words):

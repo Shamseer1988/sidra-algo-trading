@@ -98,9 +98,7 @@ def previous_session(calendar: TradingCalendar, day: date) -> date | None:
     return None
 
 
-def reward(
-    entry: Decimal, stop: Decimal, target: Decimal, quantity: int, costs: CostModel | None = None
-) -> Decimal:
+def reward(entry: Decimal, stop: Decimal, target: Decimal, quantity: int, costs: CostModel | None = None) -> Decimal:
     """What the target pays in multiples of the risk, after charges."""
     costs = costs or CostModel()
     charges = costs.buy(entry * quantity) + costs.sell(target * quantity)
@@ -162,7 +160,13 @@ def limit_checks(
     ]
     room = min((limit - (used - each * quantity)) / each for _, _, used, limit, each in limits)
     checks = [
-        {"id": name, "label": label, "used": round(float(used), 2), "limit": round(float(limit), 2), "ok": used <= limit}
+        {
+            "id": name,
+            "label": label,
+            "used": round(float(used), 2),
+            "limit": round(float(limit), 2),
+            "ok": used <= limit,
+        }
         for name, label, used, limit, _ in limits
     ]
     if len(lines) + 1 > desk.max_positions:
@@ -179,7 +183,10 @@ def opening_gate(opened: Decimal, previous_close: Decimal, atr: Decimal, stop: D
     if opened <= stop:
         return CANCEL, "It opened past the stop or the target, so it was not bought."
     if atr > 0 and abs(opened - previous_close) > MAX_GAP_ATR * atr:
-        return HOLD, f"It opened {abs(opened - previous_close) / atr:.1f} times a normal day's move from the last close."
+        return (
+            HOLD,
+            f"It opened {abs(opened - previous_close) / atr:.1f} times a normal day's move from the last close.",
+        )
     return None
 
 

@@ -28,7 +28,7 @@ from decimal import Decimal
 from typing import Any
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
@@ -532,9 +532,7 @@ async def _entries(
         due.append(order)
     if not due:
         return True
-    bars = {
-        token: bar for token, share in shares.items() for bar in share.bars if bar.session_date == day
-    }
+    bars = {token: bar for token, share in shares.items() for bar in share.bars if bar.session_date == day}
     if last and any(order.instrument_token not in bars for order in due):
         return False
     lines, month = await _snapshot(session, day)
