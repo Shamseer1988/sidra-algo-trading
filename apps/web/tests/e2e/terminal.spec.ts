@@ -5563,3 +5563,15 @@ test.describe("Manual Desk", () => {
     await expect(page.getByRole("button", { name: /Book half|Exit|Add a share/ })).toHaveCount(0);
   });
 });
+
+// Signed out in the browser while the installed app still showed the desk: every
+// later press got a 403 and nothing happened (25 Dec 2026).
+test("on a phone, Sign out leaves the page even when the session is already gone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setupMockRoutes(page, "ADMIN");
+  await page.route("**/api/v1/auth/logout", async (route) => route.fulfill({ status: 403, json: { detail: "CSRF validation failed" } }));
+  await page.goto("/");
+  await page.getByTestId("mobile-nav").getByRole("button", { name: "More" }).click();
+  await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+});
