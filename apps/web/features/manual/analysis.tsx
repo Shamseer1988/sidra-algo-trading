@@ -8,6 +8,7 @@ import { Paged } from "../../components/paged";
 import { formatPrice } from "../../lib/formatting";
 import { usePolling } from "../../lib/use-polling";
 import { day, Empty, moment, Panel, type Props, rupees, said } from "./shared";
+import { TicketButton } from "./ticket";
 
 /** What the AI said, and what the app's checks made of it. Its words are shown as plain text only. */
 
@@ -197,7 +198,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 
 // --- Ideas -------------------------------------------------------------------------------
 
-export function IdeasTab({ onMessage }: Props) {
+export function IdeasTab({ isAdmin, onMessage }: Props) {
   const { data, waiting } = useAnalysis(onMessage);
   if (!data) return waiting;
   const { plan, last_run: last } = data;
@@ -212,7 +213,7 @@ export function IdeasTab({ onMessage }: Props) {
       ) : null}
       <Panel title="Open ideas" note="Prices come from the app's own price levels, not from the AI. Every idea is followed to its end, whether or not you take it.">
         {data.ideas.length ? (
-          <div className="grid gap-4 xl:grid-cols-2">{data.ideas.map((idea) => <IdeaCard key={idea.id} idea={idea} />)}</div>
+          <div className="grid gap-4 xl:grid-cols-2">{data.ideas.map((idea) => <IdeaCard key={idea.id} idea={idea} action={isAdmin ? <TicketButton idea={idea} onMessage={onMessage} /> : null} />)}</div>
         ) : <Empty>{plan ? "Nothing to buy now." : "No analysis has finished yet."}</Empty>}
         {plan?.result?.why_so_few ? <p className="mt-4 break-words text-sm text-slate-400"><b>AI on {day(plan.day)}:</b> {plan.result.why_so_few}</p> : null}
       </Panel>
@@ -255,7 +256,7 @@ export function IdeasTab({ onMessage }: Props) {
   );
 }
 
-function IdeaCard({ idea }: { idea: ManualIdea }) {
+function IdeaCard({ idea, action }: { idea: ManualIdea; action: ReactNode }) {
   const { detail } = idea;
   const amount = (idea.entry ?? 0) * detail.quantity;
   const risk = ((idea.entry ?? 0) - (idea.stop ?? 0)) * detail.quantity;
@@ -290,13 +291,14 @@ function IdeaCard({ idea }: { idea: ManualIdea }) {
         </ul>
       ) : null}
       <Sources rows={detail.sources} />
+      {action ? <div className="mt-4">{action}</div> : null}
     </article>
   );
 }
 
 // --- Watchlist ---------------------------------------------------------------------------
 
-export function WatchlistTab({ onMessage }: Props) {
+export function WatchlistTab({ isAdmin, onMessage }: Props) {
   const { data, waiting } = useAnalysis(onMessage);
   if (!data) return waiting;
   const removed = data.plan?.result?.removed ?? [];
@@ -305,7 +307,7 @@ export function WatchlistTab({ onMessage }: Props) {
       <Panel title="Waiting" note={data.plan ? `Close to a buy but not ready, as of ${day(data.plan.day)}. A share that becomes ready moves to Ideas.` : undefined} testId="manual-watch">
         {data.watch.length ? (
           <div className="table-scroll"><table className="terminal-table w-full">
-            <thead><tr><th>Share</th><th>Sector</th><th>Waiting for</th><th>Why</th><th>Entry</th><th>Stop</th><th>Target</th></tr></thead>
+            <thead><tr><th>Share</th><th>Sector</th><th>Waiting for</th><th>Why</th><th>Entry</th><th>Stop</th><th>Target</th>{isAdmin ? <th>Action</th> : null}</tr></thead>
             <tbody>
               {data.watch.map((row) => {
                 const usable = !row.detail.refused.length;
@@ -313,6 +315,7 @@ export function WatchlistTab({ onMessage }: Props) {
                   <tr key={row.id}>
                     <td>{row.symbol}</td><td>{row.sector}</td><td>{row.detail.wait_for}</td><td>{row.detail.why}</td>
                     {[row.entry, row.stop, row.target].map((price, index) => <td key={index}>{usable && price !== null ? formatPrice(price) : "—"}</td>)}
+                    {isAdmin ? <td>{usable ? <TicketButton idea={row} onMessage={onMessage} /> : "—"}</td> : null}
                   </tr>
                 );
               })}

@@ -9,17 +9,21 @@ import { formatPrice } from "../../lib/formatting";
 import { usePolling } from "../../lib/use-polling";
 import { SaveHint } from "../portfolio/save-hint";
 import { AnalysisPanels, IdeasTab, WatchlistTab } from "./analysis";
+import { HoldingsTab, OrdersTab } from "./holdings";
 import { day, Empty, moment, Panel, type Props, rupees, said } from "./shared";
 
 /**
  * The Manual Desk (docs/plans/manual-desk-plan-2026-12-24.md). Paper only.
  *
  * The market facts read from NSE, the price history behind them and the desk's
- * own settings. The AI's analysis is in analysis.tsx; paper orders come after.
+ * own settings. The AI's analysis is in analysis.tsx, paper orders in ticket.tsx
+ * and holdings.tsx.
  */
 export function ManualWorkspace({ tab, ...props }: Props & { tab: string }) {
   if (tab === "ideas") return <IdeasTab {...props} />;
   if (tab === "watchlist") return <WatchlistTab {...props} />;
+  if (tab === "holdings") return <HoldingsTab {...props} />;
+  if (tab === "orders") return <OrdersTab {...props} />;
   if (tab === "settings") return <SettingsTab {...props} />;
   return tab === "data" ? <DataTab {...props} /> : <TodayTab {...props} />;
 }
@@ -364,7 +368,7 @@ function SettingsTab({ isAdmin, onMessage }: Props) {
           ))}
         </div>
       </Panel>
-      <Panel title="Allocation" note="The quantity of every new idea follows these. The limits on sectors, open risk and invested money start with paper orders.">
+      <Panel title="Allocation" note="Every idea and every paper ticket follows these. A change counts for new trades only.">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{[...ALLOCATION, ...OTHER].map(field)}</div>
       </Panel>
       <Panel title="Choosing shares" note="Used from the next analysis on.">
