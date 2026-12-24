@@ -107,7 +107,9 @@ async def _view(session, settings) -> WatchlistView:  # noqa: ANN001
     return WatchlistView(
         live_instruments=sorted(live) if live is not None else None,
         live_all=bool(saved and saved.live_all),
-        live_ranked_to=await universe.configured_universe_size(settings) if await universe.ranking_is_on(settings) else None,
+        live_ranked_to=await universe.configured_universe_size(settings)
+        if await universe.ranking_is_on(settings)
+        else None,
         nifty200=[
             ShareView(
                 instrument_key=member.instrument_token,
