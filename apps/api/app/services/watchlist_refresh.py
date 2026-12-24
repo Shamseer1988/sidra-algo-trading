@@ -347,7 +347,9 @@ async def run_scheduled(settings: Settings, now: datetime | None = None) -> str 
         return None
     shares = await watchlist_store.describe(change.added + change.removed)
     names = {s["instrument_key"]: s["symbol"] for s in shares}
-    no_sector = [s["instrument_key"] for s in shares if s["sector"] is None and s["instrument_key"] in set(change.added)]
+    no_sector = [
+        s["instrument_key"] for s in shares if s["sector"] is None and s["instrument_key"] in set(change.added)
+    ]
 
     def listed(keys: list[str]) -> str:
         shown = ", ".join(names.get(k, k) for k in keys[:15])
