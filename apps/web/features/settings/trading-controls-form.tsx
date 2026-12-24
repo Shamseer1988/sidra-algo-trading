@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, ArrowRight, Power, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
@@ -9,10 +9,8 @@ import {
   type RiskPreset,
   type SettingSpec,
   type SettingsCatalog,
-  type SwingSettingsView,
 } from "../../components/api";
 import { Modal } from "../../components/modal";
-import { switchConsequence, type Desk } from "../../lib/desks";
 import { ControlField, dirtyKeys } from "./control-field";
 import { IndicatorSettingsForm } from "./indicator-settings-form";
 import {
@@ -26,15 +24,8 @@ import {
   shown,
 } from "./settings-ui";
 
-/** The group the desk switches live in; drawn as its own card, not as two checkboxes. */
-const DESKS_GROUP = "TRADING_DESKS";
-const DESK_KEYS: Record<string, Desk> = { intraday_desk_enabled: "intraday", swing_desk_enabled: "swing" };
-
-/** Where each desk's live orders go: shown side by side on the General tab. */
-const INTRADAY_ROUTE_KEYS = ["live_broker"];
-const SWING_ROUTE_KEYS = ["portfolio_live_broker", "swing_upstox_account"];
-/** Account-wide: where live orders go, and whether a person approves each one. */
-const COMMON_KEYS = [...INTRADAY_ROUTE_KEYS, ...SWING_ROUTE_KEYS, "execution_approval_mode"];
+/** Shown on Settings > Desks & Trading (desks-form.tsx), never on this page. */
+const COMMON_KEYS = ["live_broker", "portfolio_live_broker", "intraday_upstox_account", "swing_upstox_account", "execution_approval_mode"];
 /** How an intraday live entry is sent. */
 const ORDER_KEYS = ["live_entry_order_type", "entry_slippage_cap_percent", "entry_slippage_cap_r"];
 
@@ -76,7 +67,7 @@ function derivedValue(spec: SettingSpec, draft: Record<string, unknown>, effecti
 
 type Notify = (message: string, kind?: "success" | "error" | "info") => void;
 
-/** Load the catalogue and keep a draft of it; shared by the General and Intraday tabs. */
+/** Load the catalogue and keep a draft of it; used by the Intraday tab. */
 function useTradingCatalog(onMessage: Notify) {
   const [catalog, setCatalog] = useState<SettingsCatalog | null>(null);
   const [draft, setDraft] = useState<Record<string, unknown>>({});
@@ -140,177 +131,6 @@ function Field({
       disabled={!isAdmin}
       onChange={(next) => setDraft((current) => ({ ...current, [spec.key]: next }))}
     />
-  );
-}
-
-/**
- * Settings > General: what both desks share. The desk switches, where live
- * orders go and whether each one needs approval, and a short read of each
- * desk's own settings with a way into them.
- */
-export function GeneralSettingsForm({
-  isAdmin,
-  onMessage,
-  onOpenTab,
-}: {
-  isAdmin: boolean;
-  onMessage: Notify;
-  onOpenTab?: (tab: string) => void;
-}) {
-  const state = useTradingCatalog(onMessage);
-  const { catalog, dirty, changes, load, save } = state;
-  const [reviewing, setReviewing] = useState(false);
-  const [swing, setSwing] = useState<SwingSettingsView | null>(null);
-
-  useEffect(() => {
-    void api.swingSettings().then(setSwing).catch(() => undefined);
-  }, []);
-
-  async function saveDesk(key: string, turningOn: boolean): Promise<boolean> {
-    if (!catalog || !isAdmin) return false;
-    if (dirty.length) {
-      onMessage("Save or discard your other changes first, so this switch is saved on its own.");
-      return false;
-    }
-    const saved = Object.fromEntries(catalog.settings.map((item) => [item.key, item.value]));
-    try {
-      await api.updateControls({ ...saved, [key]: turningOn } as never);
-      const label = catalog.settings.find((item) => item.key === key)?.label ?? key;
-      onMessage(`${label} is now ${turningOn ? "on" : "off"}.`, "success");
-      window.dispatchEvent(new Event("sidra:controls-saved"));
-      await load();
-      return true;
-    } catch (error) {
-      onMessage(error instanceof Error ? error.message : "Could not save the switch");
-      return false;
-    }
-  }
-
-  if (!catalog) return <div className="panel mt-6 max-w-6xl p-5"><div className="skeleton h-40" /></div>;
-
-  const deskSpecs = catalog.settings.filter((item) => item.group === DESKS_GROUP && item.key in DESK_KEYS);
-  const pick = (keys: string[]) => keys.map((key) => catalog.settings.find((item) => item.key === key)).filter((item): item is SettingSpec => Boolean(item));
-  const intradayRoute = pick(INTRADAY_ROUTE_KEYS);
-  const swingRoute = pick(SWING_ROUTE_KEYS);
-  const approval = pick(["execution_approval_mode"]);
-  const on = (desk: Desk) => deskSpecs.find((spec) => DESK_KEYS[spec.key] === desk)?.value === true;
-  const effective = catalog.effective;
-
-  return (
-    <section className="mt-6 max-w-6xl space-y-5" data-testid="settings-general">
-      {deskSpecs.length > 0 && <DesksCard specs={deskSpecs} isAdmin={isAdmin} onSave={saveDesk} />}
-
-      <SettingsSection
-        eyebrow="Both desks"
-        title="Live orders"
-        hint="Where each desk's live orders go, and whether each one waits for a person to approve it. Put the swing desk on the other Upstox account to keep the two desks' books apart; both accounts in use log in at 8:30 AM. Where orders go cannot change from 8:15 AM to 3:40 PM on a trading day, or while a live trade or order is open. The swing strategies themselves are still paper only; today only the monthly portfolio desk sends swing-desk orders."
-      >
-        <div className="grid gap-4 lg:grid-cols-2">
-          <div data-testid="routing-intraday">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Intraday desk</p>
-            <FieldGrid>
-              {intradayRoute.map((spec) => (
-                <Field key={spec.key} spec={spec} state={state} isAdmin={isAdmin} />
-              ))}
-            </FieldGrid>
-          </div>
-          <div data-testid="routing-swing">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Swing &amp; portfolio desk</p>
-            <FieldGrid>
-              {swingRoute.map((spec) => (
-                <Field key={spec.key} spec={spec} state={state} isAdmin={isAdmin} />
-              ))}
-            </FieldGrid>
-          </div>
-        </div>
-        <div className="mt-4">
-          <FieldGrid>
-            {approval.map((spec) => (
-              <Field key={spec.key} spec={spec} state={state} isAdmin={isAdmin} />
-            ))}
-          </FieldGrid>
-        </div>
-      </SettingsSection>
-
-      <div className="grid gap-5 lg:grid-cols-2">
-        <DeskSummary
-          testId="summary-intraday"
-          title="Intraday desk"
-          on={on("intraday")}
-          onOpen={onOpenTab ? () => onOpenTab("intraday") : undefined}
-          tiles={[
-            ["Capital", `₹${Number(effective.capital).toLocaleString("en-IN")}`],
-            ["Risk a trade", `₹${effective.planned_risk_per_trade}`],
-            ["Trades a day", `${effective.effective_trade_ceiling}`],
-            ["Daily loss stop", `₹${effective.daily_loss_limit}`],
-          ]}
-        />
-        <DeskSummary
-          testId="summary-swing"
-          title="Swing desk (paper)"
-          on={on("swing")}
-          onOpen={onOpenTab ? () => onOpenTab("swing") : undefined}
-          tiles={
-            swing
-              ? [
-                  ["Capital", `₹${Number(swing.settings.find((s) => s.key === "capital")?.value ?? 0).toLocaleString("en-IN")}`],
-                  ["Risk a trade", `₹${swing.effective.risk_per_trade.toLocaleString("en-IN")}`],
-                  ["Open positions", `${swing.settings.find((s) => s.key === "max_open_positions")?.value ?? "-"}`],
-                  ["Open-risk cap", `₹${swing.effective.heat_cap.toLocaleString("en-IN")}`],
-                ]
-              : []
-          }
-        />
-      </div>
-
-      {isAdmin && <SaveBar count={dirty.length} onDiscard={() => void load()} onReview={() => setReviewing(true)} />}
-      {reviewing && (
-        <ChangesModal
-          title="Save the account-wide settings?"
-          changes={changes}
-          warning="These apply to live trading on this account."
-          onConfirm={save}
-          onClose={() => setReviewing(false)}
-        />
-      )}
-    </section>
-  );
-}
-
-function DeskSummary({
-  title,
-  on,
-  tiles,
-  onOpen,
-  testId,
-}: {
-  title: string;
-  on: boolean;
-  tiles: [string, string][];
-  onOpen?: () => void;
-  testId: string;
-}) {
-  return (
-    <SettingsSection
-      testId={testId}
-      eyebrow="At a glance"
-      title={title}
-      actions={
-        <>
-          <span className={`status-pill ${on ? "status-good" : "status-watch"}`}>{on ? "ON" : "OFF"}</span>
-          {onOpen && (
-            <button type="button" className="secondary-button py-1.5 text-xs" onClick={onOpen}>
-              Open settings
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </>
-      }
-    >
-      <div className="grid grid-cols-2 gap-3">
-        {tiles.length ? tiles.map(([label, value]) => <Tile key={label} label={label} value={value} />) : <div className="skeleton col-span-2 h-20" />}
-      </div>
-    </SettingsSection>
   );
 }
 
@@ -605,89 +425,6 @@ function EffectiveSummary({ effective }: { effective: EffectiveLimits }) {
             </li>
           ))}
         </ul>
-      )}
-    </SettingsSection>
-  );
-}
-
-/**
- * One card per desk: what it does, whether it is on, and a switch that asks
- * first, in a popup that spells out the consequence.
- */
-function DesksCard({
-  specs,
-  isAdmin,
-  onSave,
-}: {
-  specs: SettingSpec[];
-  isAdmin: boolean;
-  onSave: (key: string, turningOn: boolean) => Promise<boolean>;
-}) {
-  const [confirming, setConfirming] = useState<SettingSpec | null>(null);
-  const [busy, setBusy] = useState(false);
-  const asking = confirming ? { desk: DESK_KEYS[confirming.key], on: confirming.value === true } : null;
-  return (
-    <SettingsSection
-      testId="desks-card"
-      eyebrow="What this account trades"
-      title="Trading desks"
-      hint="Switching a desk off stops new trades on it. It never abandons a position that is already open."
-    >
-      <div className="grid gap-3 lg:grid-cols-2">
-        {specs.map((spec) => {
-          const desk = DESK_KEYS[spec.key];
-          const on = spec.value === true;
-          return (
-            <div key={spec.key} className="glass-inset flex items-center justify-between gap-3 rounded-md p-3.5" data-testid={`desk-${desk}`}>
-              <div className="min-w-0">
-                <p className="flex items-center gap-1.5 text-sm font-semibold text-white">
-                  {spec.label}
-                  <span className={`status-pill ${on ? "status-good" : "status-watch"}`}>{on ? "ON" : "OFF"}</span>
-                </p>
-                <p className="mt-1 text-xs text-slate-400">{desk === "swing" ? "Paper only — no swing order reaches the broker." : "Live orders, real money."}</p>
-              </div>
-              {isAdmin && (
-                <button onClick={() => setConfirming(spec)} className="secondary-button shrink-0 py-1.5 text-xs">
-                  <Power className="h-4 w-4" />
-                  {on ? "Turn off" : "Turn on"}
-                </button>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      {confirming && asking && (
-        <Modal
-          title={`Turn ${confirming.label.toLowerCase()} ${asking.on ? "off" : "on"}?`}
-          eyebrow="Trading desks"
-          tone={asking.on ? "warning" : "default"}
-          role="alertdialog"
-          busy={busy}
-          testId="desk-modal"
-          onClose={() => setConfirming(null)}
-          footer={
-            <>
-              <button disabled={busy} onClick={() => setConfirming(null)} className="secondary-button">
-                Cancel
-              </button>
-              <button
-                disabled={busy}
-                className={asking.on ? "danger-button" : "primary-button"}
-                onClick={async () => {
-                  setBusy(true);
-                  const done = await onSave(confirming.key, !asking.on);
-                  setBusy(false);
-                  if (done) setConfirming(null);
-                }}
-              >
-                Yes, turn it {asking.on ? "off" : "on"}
-              </button>
-            </>
-          }
-        >
-          <p className="text-sm leading-6 text-slate-300">{switchConsequence(asking.desk, !asking.on)}</p>
-          <p className="mt-2 text-xs leading-5 text-slate-500">{confirming.help}</p>
-        </Modal>
       )}
     </SettingsSection>
   );

@@ -49,7 +49,7 @@ class Rows:
 
 
 def strategies():
-    first, second = (dict(item) for item in DEFAULT_STRATEGIES[:2])
+    first, second = dict(DEFAULT_STRATEGIES[0]), dict(DEFAULT_STRATEGIES[0])
     first.update(id="a", enabled=True, live_orders=True)
     second.update(id="b", enabled=True, live_orders=False)
     return [first, second]

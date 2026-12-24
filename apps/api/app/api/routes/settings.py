@@ -516,7 +516,7 @@ async def update_trading_controls(
     if changed:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            "Desk mode, broker and account are changed on Settings > Desks & Trading. "
+            "Desk mode, broker, account and approval are changed on Settings > Desks & Trading. "
             "This page is older than the last change there; reload it and save again.",
         )
     controls = controls.model_copy(update={key: stored[key] for key in DESK_OWNED})
@@ -549,6 +549,7 @@ DESK_OWNED = (
     "portfolio_live_broker",
     "intraday_upstox_account",
     "swing_upstox_account",
+    "execution_approval_mode",
 )
 
 

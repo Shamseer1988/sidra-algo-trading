@@ -599,12 +599,30 @@ export const MOCK_SWING_SETTINGS = {
   saved: false,
 };
 
+/** Settings > Desks & Trading as the server sends it: one paper strategy, nothing live. */
+export const MOCK_DESKS = {
+  market_data_account: "1",
+  accounts: [
+    { account: "1", label: "Account 1", logged_in_until: "2026-12-25T22:00:00Z", auto_login_ready: true },
+    { account: "2", label: "Account 2", logged_in_until: null, auto_login_ready: false },
+  ],
+  change_blocked: null as string | null,
+  intraday: { mode: "BOTH", broker: "UPSTOX", account: "1", live_strategies: [] as string[], paper_strategies: ["Gap-Up Fade 5-minute low"], needs_login: true },
+  swing: { mode: "OFF", broker: "UPSTOX", account: "2", live_strategies: [] as string[], paper_strategies: ["Trend Pullback"], needs_login: false },
+  approval_mode: "AUTOMATIC",
+  swing_live_on: false,
+};
+
 export async function setupMockRoutes(page: Page, userRole: "ADMIN" | "VIEWER" = "ADMIN") {
   const user = userRole === "ADMIN" ? MOCK_ADMIN_USER : MOCK_VIEWER_USER;
   let currentScanner = { status: "STOPPED", last_heartbeat: new Date().toISOString(), detail: "Scanner is paused" };
 
   await page.route("**/api/v1/auth/me", async (route: Route) => {
     await route.fulfill({ json: user });
+  });
+
+  await page.route("**/api/v1/settings/desks", async (route: Route) => {
+    await route.fulfill({ json: MOCK_DESKS });
   });
 
   // A finished setup by default, so the setup banner stays out of every other test.
@@ -1236,8 +1254,9 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await go(page, "Settings", "General");
 
     // A viewer sees the settings and can change none of them.
-    await expect(page.getByLabel("Live broker")).toBeDisabled();
-    await expect(page.getByRole("button", { name: "Turn off" })).toHaveCount(0);
+    await expect(page.getByTestId("desk-intraday").getByLabel("Real orders go to")).toBeDisabled();
+    await expect(page.getByTestId("desk-intraday").getByRole("radio", { name: "Off" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Use Account 2" })).toHaveCount(0);
     await go(page, "Settings", "Intraday trading");
     await expect(page.getByLabel("Use intraday leverage")).toBeDisabled();
     await page.getByRole("button", { name: "Daily limits" }).click();
@@ -1379,9 +1398,8 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     // Settings opens on General; the intraday desk's own settings have their own tab.
     await go(page, "Settings", "General");
     await expect(page.getByRole("heading", { name: "Desks & Trading", exact: true })).toBeVisible();
-    await expect(page.getByTestId("summary-intraday")).toBeVisible();
-    await expect(page.getByTestId("summary-swing")).toContainText("₹750");
-    await page.getByTestId("summary-intraday").getByRole("button", { name: "Open settings" }).click();
+    await expect(page.getByTestId("desk-swing")).toContainText("₹750");
+    await page.getByTestId("desk-intraday").getByRole("button", { name: "Capital and limits" }).click();
     await expect(page.getByRole("heading", { name: "Intraday settings", exact: true })).toBeVisible();
 
     // What the settings actually permit, shown above the inputs that set them.
@@ -2672,8 +2690,11 @@ function deskSpec(key: "intraday_desk_enabled" | "swing_desk_enabled", value: bo
   };
 }
 
-async function mockDesks(page: Page, desks: { intraday: boolean; swing: boolean }) {
+async function mockDesks(page: Page, desks: { intraday: boolean; swing: boolean }, over: Partial<typeof MOCK_DESKS> = {}) {
   const state = { ...desks };
+  const view = { ...structuredClone(MOCK_DESKS), ...structuredClone(over) };
+  if (!over.intraday) view.intraday.mode = desks.intraday ? "BOTH" : "OFF";
+  if (!over.swing) view.swing.mode = desks.swing ? "PAPER" : "OFF";
   const puts: Record<string, unknown>[] = [];
   const catalog = () => ({
     ...MOCK_CATALOG,
@@ -2685,7 +2706,24 @@ async function mockDesks(page: Page, desks: { intraday: boolean; swing: boolean 
       ...MOCK_CATALOG.settings,
     ],
   });
-  const controls = () => ({ ...MOCK_CONTROLS, intraday_desk_enabled: state.intraday, swing_desk_enabled: state.swing });
+  const controls = () => ({
+    ...MOCK_CONTROLS,
+    intraday_desk_enabled: state.intraday,
+    swing_desk_enabled: state.swing,
+    ...(view.intraday.mode === "OFF" ? {} : { intraday_desk_trades: view.intraday.mode }),
+    ...(view.swing.mode === "OFF" ? {} : { swing_desk_trades: view.swing.mode }),
+  });
+  await page.route(/\/api\/v1\/settings\/desks(\/\w+)?$/, async (route: Route) => {
+    if (route.request().method() === "PUT") {
+      const desk = route.request().url().endsWith("/swing") ? "swing" : "intraday";
+      const { mode, broker, account, approval_mode, ...rest } = route.request().postDataJSON() as Record<string, string>;
+      puts.push({ desk, ...(route.request().postDataJSON() as Record<string, unknown>), ...rest });
+      Object.assign(view[desk], { ...(mode ? { mode } : {}), ...(broker ? { broker } : {}), ...(account ? { account } : {}) });
+      if (approval_mode) view.approval_mode = approval_mode;
+      state[desk] = view[desk].mode !== "OFF";
+    }
+    await route.fulfill({ json: view });
+  });
   await page.route("**/api/v1/settings/trading/catalog", async (route: Route) => {
     await route.fulfill({ json: catalog() });
   });
@@ -2757,40 +2795,106 @@ test.describe("Trading desks", () => {
     await expect(page.getByTestId("desk-banner")).toContainText("Both trading desks are off");
   });
 
-  test("a switch asks first, then saves that one change and nothing else", async ({ page }) => {
+  test("a desk change asks first, then saves that one change and nothing else", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     const puts = await mockDesks(page, { intraday: true, swing: false });
     await page.goto("/");
     await go(page, "Settings", "General");
     const card = page.getByTestId("desk-intraday");
-    await expect(card).toContainText("ON");
+    await expect(card.getByRole("radio", { name: "Paper + live" })).toBeChecked();
+    await expect(page.getByTestId("desk-intraday-outcome")).toContainText("No strategy is set to Live");
     await shot(page, "desk-settings");
 
-    await card.getByRole("button", { name: "Turn off" }).click();
-    const ask = page.getByTestId("desk-modal");
-    await expect(ask).toContainText("Positions already open are not abandoned");
-    await shot(page, "desk-confirm");
+    await card.getByRole("radio", { name: "Paper only" }).click();
+    await expect(page.getByTestId("desk-intraday-outcome")).toContainText("No real order is sent");
     expect(puts).toHaveLength(0);
+    await card.getByRole("button", { name: "Save intraday desk" }).click();
+    const ask = page.getByTestId("changes-modal");
+    await expect(ask).toContainText("keep their stops and exits");
+    await shot(page, "desk-confirm");
+    await ask.getByRole("button", { name: "Save changes" }).click();
 
-    await ask.getByRole("button", { name: "Yes, turn it off" }).click();
-    await expect(card).toContainText("OFF");
-    expect(puts).toHaveLength(1);
-    const saved = Object.fromEntries(MOCK_CATALOG.settings.map((item) => [item.key, item.value]));
-    expect(puts[0]).toEqual({ ...saved, intraday_desk_enabled: false, swing_desk_enabled: false });
-    await expect(page.getByTestId("desk-banner")).toContainText("Both trading desks are off");
+    await expect(card.getByRole("radio", { name: "Paper only" })).toBeChecked();
+    await expect(card.getByRole("button", { name: "Save intraday desk" })).toHaveCount(0);
+    expect(puts).toEqual([{ desk: "intraday", mode: "PAPER" }]);
+    await expect(page.getByTestId("desk-banner")).toContainText("Paper trading only");
   });
 
-  test("a switch is not saved alongside another unsaved edit", async ({ page }) => {
+  test("allowing real orders is confirmed in those words, and only then sent as confirmed", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const puts = await mockDesks(page, { intraday: true, swing: false }, {
+      intraday: { ...MOCK_DESKS.intraday, mode: "PAPER", live_strategies: ["Opening Range"], needs_login: false },
+    });
+    await page.goto("/#settings/general");
+    const card = page.getByTestId("desk-intraday");
+    await expect(page.getByTestId("desk-intraday-outcome")).toContainText("Opening Range is set to Live and will run on paper");
+    await expect(page.getByTestId("desk-intraday-login")).toContainText("No login needed");
+    await card.getByRole("radio", { name: "Live only" }).click();
+    await expect(page.getByTestId("desk-intraday-outcome")).toContainText("Real orders on Upstox Account 1: Opening Range. Paper strategies pause.");
+    await card.getByRole("button", { name: "Save intraday desk" }).click();
+    const ask = page.getByTestId("changes-modal");
+    await expect(ask).toContainText("Allow real orders with real money?");
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    expect(puts).toHaveLength(0);
+    await card.getByRole("button", { name: "Save intraday desk" }).click();
+    await ask.getByRole("button", { name: "Yes, allow real orders" }).click();
+    await expect(ask).toHaveCount(0);
+    expect(puts).toEqual([{ desk: "intraday", mode: "LIVE", confirm_live: true }]);
+  });
+
+  test("in the market window accounts are locked but a desk can still be stopped", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const puts = await mockDesks(page, { intraday: true, swing: true }, {
+      change_blocked: "Switching is closed from 8:15 AM to 3:40 PM IST on a trading day.",
+    });
+    await page.goto("/#settings/general");
+    await expect(page.getByTestId("desk-routes-blocked")).toContainText("8:15 AM");
+    await expect(page.getByRole("button", { name: "Use Account 2" })).toBeDisabled();
+    const card = page.getByTestId("desk-swing");
+    const route = card.getByLabel("Real orders go to");
+    await expect(route.locator('option[value="UPSTOX:1"]')).toHaveAttribute("disabled", "");
+    await expect(route.locator('option[value="NONE"]')).not.toHaveAttribute("disabled");
+    await route.selectOption("NONE");
+    await card.getByRole("radio", { name: "Off" }).click();
+    await card.getByRole("button", { name: "Save swing desk" }).click();
+    await page.getByTestId("changes-modal").getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByTestId("changes-modal")).toHaveCount(0);
+    expect(puts).toEqual([{ desk: "swing", mode: "OFF", broker: "NONE" }]);
+  });
+
+  test("the market data account moves on its own, with a reason", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     const puts = await mockDesks(page, { intraday: true, swing: false });
-    await page.goto("/");
-    await go(page, "Settings", "General");
-    await page.getByLabel("Live broker").selectOption("UPSTOX");
-    const card = page.getByTestId("desk-intraday");
-    await card.getByRole("button", { name: "Turn off" }).click();
-    await page.getByTestId("desk-modal").getByRole("button", { name: "Yes, turn it off" }).click();
-    await expect(page.getByText("Save or discard your other changes first")).toBeVisible();
+    const calls = await mockConnections(page);
+    await page.goto("/#settings/general");
+    await expect(page.getByTestId("desk-market-data")).toContainText("Upstox Account 1");
+    await page.getByRole("button", { name: "Use Account 2" }).click();
+    const ask = page.getByTestId("changes-modal");
+    await expect(ask).toContainText("Both desks keep the accounts their orders go to");
+    await expect(ask.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    await ask.getByLabel("Why (kept in the change history)").fill("NRI rules");
+    await ask.getByRole("button", { name: "Save changes" }).click();
+    await expect(ask).toHaveCount(0);
+    expect(calls.at(-1)?.body).toEqual({ account: "2", reason: "NRI rules" });
     expect(puts).toHaveLength(0);
+  });
+
+  test("two live desks on one account say they share its money", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: true, swing: true }, { swing: { ...MOCK_DESKS.swing, mode: "BOTH", account: "1" } });
+    await page.goto("/#settings/general");
+    await expect(page.getByTestId("desk-swing")).toContainText("share its money");
+  });
+
+  test("the desk page fits a phone", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await setupMockRoutes(page, "ADMIN");
+    await mockDesks(page, { intraday: true, swing: true });
+    await page.goto("/#settings/general");
+    await expect(page.getByTestId("desk-intraday")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.getByTestId("desk-intraday").scrollIntoViewIfNeeded();
+    await shot(page, "desk-phone");
   });
 });
 
@@ -3321,13 +3425,13 @@ test.describe("Connections", () => {
     await upstox.getByRole("button", { name: "Save Account 2" }).click();
     expect(calls[0].url).toContain("account=2");
     const panel = page.getByTestId("upstox-switch");
-    await expect(panel.getByRole("button", { name: "Make Account 2 active" })).toBeDisabled();
+    await expect(panel.getByRole("button", { name: "Use Account 2 for market data" })).toBeDisabled();
     await panel.getByLabel("Why are you switching? (required)").fill("NRI rules");
-    await panel.getByRole("button", { name: "Make Account 2 active" }).click();
+    await panel.getByRole("button", { name: "Use Account 2 for market data" }).click();
     await page.getByTestId("upstox-switch-confirm").click();
     expect(calls.at(-1)?.body).toEqual({ account: "2", reason: "NRI rules" });
-    await expect(page.getByTestId("upstox-account-2")).toContainText("Active");
-    await expect(page.getByTestId("upstox-switch-history")).toContainText("Account 2 made active (NRI rules)");
+    await expect(page.getByTestId("upstox-account-2")).toContainText("Market data");
+    await expect(page.getByTestId("upstox-switch-history")).toContainText("Account 2 chosen (NRI rules)");
   });
 
   test("Fyers and Firstock are configured from their own windows, with a setup guide and the roles table", async ({ page }) => {
@@ -3395,7 +3499,7 @@ test.describe("Connections", () => {
     await go(page, "Settings", "Connections");
     await page.getByTestId("broker-upstox").click();
     await expect(page.getByTestId("upstox-switch-blocked")).toContainText("8:15 AM");
-    await expect(page.getByTestId("upstox-switch").getByRole("button", { name: "Make Account 2 active" })).toHaveCount(0);
+    await expect(page.getByTestId("upstox-switch").getByRole("button", { name: "Use Account 2 for market data" })).toHaveCount(0);
   });
 });
 
@@ -3404,7 +3508,7 @@ test.describe("Swing trading settings", () => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/#settings/general");
     await expect(page.getByTestId("settings-sections")).toHaveCount(0);
-    await page.getByTestId("summary-swing").getByRole("button").click();
+    await page.getByTestId("desk-swing").getByRole("button", { name: "Capital and limits" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Swing" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Swing settings" })).toBeVisible();
   });
