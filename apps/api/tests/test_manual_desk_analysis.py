@@ -597,3 +597,12 @@ def test_the_token_reaches_claude_but_the_redis_address_and_api_keys_do_not(monk
 def test_failures_are_told_apart(body, error):
     assert worker.read_answer(json.dumps(body))["error"] == error
     assert worker.read_answer("not json")["error"] == "OTHER"
+
+
+def test_web_searches_are_counted_across_the_models_that_ran():
+    body = {
+        "structured_output": {"a": 1},
+        "usage": {"server_tool_use": {"web_search_requests": 0}},
+        "modelUsage": {"claude-sonnet-5-6": {"webSearchRequests": 0}, "claude-haiku-5-5": {"webSearchRequests": 14}},
+    }
+    assert worker.read_answer(json.dumps(body))["usage"]["web_searches"] == 14

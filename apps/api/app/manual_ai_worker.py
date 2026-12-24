@@ -85,7 +85,10 @@ def read_answer(stdout: str) -> dict:
                     for name in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
                 ),
                 "output_tokens": usage.get("output_tokens"),
-                "web_searches": (usage.get("server_tool_use") or {}).get("web_search_requests"),
+                # A smaller model does the searching, so the main usage block counts none.
+                "web_searches": sum(
+                    row.get("webSearchRequests") or 0 for row in (body.get("modelUsage") or {}).values()
+                ),
                 "turns": body.get("num_turns"),
                 "seconds": round((body.get("duration_ms") or 0) / 1000),
             },
