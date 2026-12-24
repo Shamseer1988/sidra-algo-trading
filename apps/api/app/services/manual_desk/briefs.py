@@ -25,7 +25,18 @@ from app.core.request_redis import request_redis
 from app.db.models import ManualBrief, ManualIdea
 from app.db.session import SessionLocal
 from app.manual_ai_worker import HEARTBEAT_KEY, JOBS_KEY, RESULTS_KEY
-from app.services.manual_desk import analysis, config, facts, history, notify, scorecard, tracking
+from app.services.manual_desk import (
+    analysis,
+    collect,
+    config,
+    facts,
+    history,
+    notify,
+    records,
+    rules,
+    scorecard,
+    tracking,
+)
 from app.services.manual_desk.analysis import DAILY, MORNING, WEEKLY, Checked
 from app.services.market_calculations import MARKET_TIMEZONE
 from app.services.trading_calendar import runtime_calendar
@@ -43,6 +54,7 @@ FAILURES = {
 }
 
 
+NOT_PUBLISHED = "No picks: NSE's facts are not complete and current."
 # Making the facts can take minutes in the evening, when today's prices are fetched first.
 _making = asyncio.Lock()
 
@@ -166,7 +178,10 @@ async def _start(settings: Settings, kind: str) -> UUID | None:
             await tracking.update(session, recent)
             await session.commit()
             await _yardsticks(session, settings, recent)
+            if kind != MORNING and await collect.stale(session, settings, now):
+                await collect.run(settings, only_if_enabled=False)  # one more try before giving up
             sheet = await _facts(session, settings, desk, kind, recent)
+            stale = [] if kind == MORNING else await collect.stale(session, settings, datetime.now(UTC))
         except Exception as exc:  # noqa: BLE001 - shown on the screen; the next run starts clean
             logger.exception("manual_desk.facts_failed", kind=kind)
             await session.rollback()
@@ -178,6 +193,11 @@ async def _start(settings: Settings, kind: str) -> UUID | None:
             brief = await _add(session, kind, now.date(), status=FAILED, failure_detail=detail, facts={})
             return brief.id
         day = date.fromisoformat(sheet["day"])
+        if stale:
+            sheet = {**sheet, "warnings": [*sheet["warnings"], *stale]}
+            detail = f"{NOT_PUBLISHED} {' '.join(stale)}"[:500]
+            brief = await _add(session, kind, day, status=FAILED, failure_detail=detail, facts=sheet)
+            return brief.id
         state = (await connection(settings))["status"]
         if state != "READY":
             detail = OFFLINE if state == "OFFLINE" else NO_TOKEN
@@ -236,7 +256,7 @@ async def settle(settings: Settings) -> int:
             if brief is None or brief.status != QUEUED:
                 continue
             try:
-                await _accept(session, brief, message)
+                await _accept(session, settings, brief, message)
             except Exception as exc:  # noqa: BLE001 - one bad answer must not stop the next
                 logger.exception("manual_desk.answer_failed")
                 await session.rollback()
@@ -278,7 +298,21 @@ def _bad_answer(exc: Exception) -> str:
     return f"The AI's answer could not be stored ({type(exc).__name__})."
 
 
-async def _accept(session: AsyncSession, brief: ManualBrief, message: dict) -> None:
+async def _still_allowed(session: AsyncSession, settings: Settings, day: date, ideas: list[Checked]) -> None:
+    """Results dates and the ASM/GSM list as they are now, not only as they were when the AI was asked."""
+    due = await records.results_dates(session, day + timedelta(days=1))
+    until = rules.results_block_until(await runtime_calendar(settings), day)
+    listed = await records.surveillance(session)
+    watched = set(listed.detail.get("shares", {})) if listed else set()
+    for found in ideas:
+        if found.share["token"] in watched:
+            found.refused.append("The share is under ASM or GSM.")
+        results = due.next(found.share["token"], found.share["symbol"])
+        if results and results <= until:
+            found.refused.append(f"Results are due on {results:%d %b}.")
+
+
+async def _accept(session: AsyncSession, settings: Settings, brief: ManualBrief, message: dict) -> None:
     if message.get("ok") is not True:
         detail = FAILURES.get(message.get("error")) or f"The AI run failed: {str(message.get('detail'))[:300]}"
         await _fail(session, brief, detail)
@@ -305,8 +339,13 @@ async def _accept(session: AsyncSession, brief: ManualBrief, message: dict) -> N
                     },
                 }
     else:
+        # A source may have failed while the AI was working.
+        if stale := await collect.stale(session, settings, datetime.now(UTC)):
+            await _fail(session, brief, f"{NOT_PUBLISHED} {' '.join(stale)}")
+            return
         desk = await config.load(session)
         ideas, watch = analysis.check(answer, brief.kind, brief.facts, desk)
+        await _still_allowed(session, settings, brief.session_date, ideas)
         for found in ideas:
             session.add(_idea(brief, found, "BUY", desk))
         for found in watch:

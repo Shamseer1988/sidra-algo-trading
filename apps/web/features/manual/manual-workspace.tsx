@@ -84,13 +84,19 @@ function TodayTab({ isAdmin, onMessage }: Props) {
           ) : null
         }
       >
-        <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="manual-sources">
+        {market.stale?.length ? (
+          <div className="mb-3 rounded-md border border-amber-700 p-3 text-sm text-amber-300" role="status" data-testid="manual-stale">
+            <p className="font-semibold">No new ideas until these are read completely:</p>
+            <ul className="mt-1 list-disc pl-5">{market.stale.map((line) => <li key={line}>{line}</li>)}</ul>
+          </div>
+        ) : null}
+        <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" data-testid="manual-sources">
           {market.sources.map((source) => (
             <li key={source.id} className="rounded-md border border-slate-800 p-3">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-sm font-semibold text-slate-200">{source.label}</p>
                 <span className={`status-pill ${source.ok ? "status-good" : source.ok === false ? "status-bad" : "status-muted"}`}>
-                  {source.ok ? "Read" : source.ok === false ? "Failed" : "Not read"}
+                  {source.ok ? "Read" : source.state === "PARTIAL" ? "Incomplete" : source.ok === false ? "Failed" : "Not read"}
                 </span>
               </div>
               <p className="mt-2 text-xs text-slate-400">{source.last_ok ? `Last good read ${moment(source.last_ok)}` : "No good read yet"}</p>
@@ -129,6 +135,18 @@ function TodayTab({ isAdmin, onMessage }: Props) {
           ) : <Empty>{market.surveillance.day ? "None of your shares." : "Nothing read yet."}</Empty>}
         </Panel>
       </div>
+
+      <Panel title="Results dates" note="Board meetings NSE lists for results, for the shares in your list. The desk does not buy into them." testId="manual-results">
+        {market.results?.length ? (
+          <ul className="max-h-80 space-y-2 overflow-y-auto text-sm">
+            {market.results.map((row) => (
+              <li key={`${row.symbol}-${row.day}`}>
+                <b className="text-slate-200">{row.symbol}</b> <span className="text-xs text-slate-400">{day(row.day)}{row.status === "WITHDRAWN" ? " · no longer listed by NSE" : ""}</span>
+              </li>
+            ))}
+          </ul>
+        ) : <Empty>{market.sources.find((source) => source.id === "results")?.ok ? "None listed by NSE for your shares." : "Results dates unknown."}</Empty>}
+      </Panel>
 
       <NewsPanel title="Company filings" note={`Announcements by the shares in your list, newest first. Routine paperwork is left out. Latest: ${day(market.filings_day)}.`} rows={market.filings} testId="manual-filings" />
       <NewsPanel title="Bulk and block deals" note="Large trades NSE names, in the shares on your list." rows={market.deals} testId="manual-deals" />

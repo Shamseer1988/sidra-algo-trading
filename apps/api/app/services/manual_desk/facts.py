@@ -15,20 +15,22 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from statistics import median
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.db.models import CorporateEvent, ManualNews
-from app.services.manual_desk import fundamentals, history, nse, universe
+from app.services.manual_desk import fundamentals, history, nse, records, rules, universe
 from app.services.manual_desk.config import ManualDeskSettings
 from app.services.manual_desk.universe import Share
 from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle
 from app.services.swing_data import adjust_for_events, adjustments, confirmed_adjustments_many, load_daily_many
+from app.services.trading_calendar import runtime_calendar
 
 LOOKBACK = timedelta(days=430)  # a year of sessions and the 200-day average before it settles
 MIN_TURNOVER = 20_000_000  # Rs 2 crore a day
 RESULTS_AVOID_DAYS = 3
+RESULTS_DUE = "results due soon"
 NEWS_DAYS = 5
 SURVEILLANCE_MAX_AGE = timedelta(days=4)
 NEAR_HIGH_PERCENT = 5
@@ -247,9 +249,7 @@ def adjust_all(bars: list[CompletedCandle], confirmed: Sequence[CorporateEvent])
 
 
 async def _surveillance(session: AsyncSession, today: date) -> tuple[set[str], str | None]:
-    row = await session.scalar(
-        select(ManualNews).where(ManualNews.kind == nse.SURVEILLANCE).order_by(ManualNews.day.desc()).limit(1)
-    )
+    row = await records.surveillance(session)
     if row is None:
         return set(), "The ASM/GSM list has never been read, so shares under surveillance may be included."
     old = f"The ASM/GSM list is from {row.day:%d %b}." if today - row.day > SURVEILLANCE_MAX_AGE else None
@@ -280,17 +280,12 @@ async def build(
     news = defaultdict(list)
     for item in await news_since(session, day - timedelta(days=NEWS_DAYS)):
         news[item.pop("token")].append(item)
-    due = dict(
-        (
-            await session.execute(
-                select(CorporateEvent.instrument_token, func.min(CorporateEvent.ex_date))
-                .where(CorporateEvent.event_type == "RESULTS", CorporateEvent.ex_date >= day)
-                .group_by(CorporateEvent.instrument_token)
-            )
-        ).all()
-    )
+    due = await records.results_dates(session, day + timedelta(days=1))
+    blocked_until = rules.results_block_until(await runtime_calendar(settings), day)
+    read = (await records.latest_reads(session)).get("results") or {}
     shares = await universe.shares(session, settings, desk)
     rows: list[dict] = []
+    offered: list[dict] = []
     left_out: Counter[str] = Counter()
     # A batch at a time: a year of candles for 500 shares is too much to hold at once on the NAS.
     for start in range(0, len(shares), BATCH):
@@ -298,35 +293,42 @@ async def build(
         candles = await adjusted(session, [share.instrument_token for share in batch], since, recent)
         for share in batch:
             row = _row(share, candles[share.instrument_token], reference, news, due)
-            reason = _unusable(row, watched, minimum_turnover(desk), day)
+            reason = _unusable(row, watched, minimum_turnover(desk), day, blocked_until)
             if reason:
                 left_out[reason] += 1
-            else:
+            if reason and reason != RESULTS_DUE:
+                continue
+            # A share with results due still counts in how the market and its sector moved.
+            rows.append(row)
+            if not reason:
                 if known := figures.get(share.instrument_token):
                     row["fundamentals"] = known
-                rows.append(row)
+                offered.append(row)
         await asyncio.sleep(0)
-    if not rows:
+    if not offered:
         raise FactsError("No share has enough price history. Fetch it in Manual > Data.")
     ranked = sectors(rows)
     return {
         "day": day.isoformat(),
         "looked_at": len(shares),
-        "usable": len(rows),
+        "usable": len(offered),
         "left_out": dict(left_out),
         "market": {**market(benchmark, rows), "flows": await flows(session)},
         "sectors": ranked,
-        "shares": choose(rows, ranked, desk.candidates),
+        "shares": choose(offered, ranked, desk.candidates),
+        "results_as_of": read.get("at") if read.get("state") == "OK" else None,
         "fundamentals_day": figures_day and figures_day.isoformat(),
         "warnings": [text for text in (warning, figures_warning) if text],
     }
 
 
-def _row(share: Share, bars: list[CompletedCandle], reference: list[date], news: dict, due: dict) -> dict | None:
+def _row(
+    share: Share, bars: list[CompletedCandle], reference: list[date], news: dict, due: records.ResultsDates
+) -> dict | None:
     first, last = (bars[0].session_date, bars[-1].session_date) if bars else (None, None)
     if history.judge(len(bars), first, last, reference) != "ready":
         return None
-    results = due.get(share.instrument_token)
+    results = due.next(share.instrument_token, share.symbol)
     return {
         "symbol": share.symbol,
         "token": share.instrument_token,
@@ -337,15 +339,18 @@ def _row(share: Share, bars: list[CompletedCandle], reference: list[date], news:
     }
 
 
-def _unusable(row: dict | None, watched: set[str], turnover: float, day: date) -> str | None:
+def _unusable(
+    row: dict | None, watched: set[str], turnover: float, day: date, blocked_until: date | None = None
+) -> str | None:
     if row is None:
         return "price history not ready"
     if row["token"] in watched:
         return "under ASM or GSM"
     if row["turnover_crore"] * 1e7 < turnover:
         return "too little trading"
-    if row["results_on"] and row["results_on"] <= (day + timedelta(days=RESULTS_AVOID_DAYS)).isoformat():
-        return "results within 3 days"
+    until = blocked_until or day + timedelta(days=RESULTS_AVOID_DAYS)
+    if row["results_on"] and row["results_on"] <= until.isoformat():
+        return RESULTS_DUE
     return None
 
 

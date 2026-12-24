@@ -856,7 +856,9 @@ export type ManualDeskSettingsView = { settings: ManualDeskSettings; limits: Rec
 export type ManualNewsItem = { id: string; kind: string; day: string; published_at: string | null; symbol: string | null; category: string | null; headline: string; url: string | null; detail: { buy?: number; sell?: number; net?: number } };
 export type ManualMarket = {
   enabled: boolean;
-  sources: { id: string; label: string; ok?: boolean; checked_at?: string; last_ok?: string; count?: number; detail?: string | null }[];
+  sources: { id: string; label: string; ok?: boolean; state?: "OK" | "PARTIAL" | "FAILED"; checked_at?: string; last_ok?: string; count?: number; detail?: string | null }[];
+  stale?: string[];
+  results?: { day: string; symbol: string; status: string }[];
   flows: ManualNewsItem[];
   filings_day: string | null;
   filings: ManualNewsItem[];
