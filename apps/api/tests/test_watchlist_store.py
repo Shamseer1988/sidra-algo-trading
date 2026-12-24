@@ -153,6 +153,14 @@ async def test_a_save_is_stored_audited_and_shown_and_reset_returns_to_env(admin
     assert [share.instrument_key for share in reset.shares] == [OUTSIDE]
 
 
+def test_a_share_is_named_by_its_own_nse_index():
+    assert watchlist_store.index_of("NSE_EQ|INE062A01020", "SBIN") == "NIFTY 50"
+    assert watchlist_store.index_of(ADANIPORTS, "ADANIPORTS") == "NIFTY 50"
+    assert watchlist_store.index_of("NSE_EQ|INE131A01031", "GMDCLTD") in {"NIFTY SMALLCAP 250", "NIFTY MICROCAP 250"}
+    assert watchlist_store.index_of("NSE_EQ|INE000NEW001", "BOSCHLTD") == "NIFTY NEXT 50"  # a new ISIN after a split
+    assert watchlist_store.index_of(OUTSIDE, "TESTCO") is None
+
+
 # --- the live-eligible list (3 Dec 2026) ----------------------------------------------
 #
 # Growing the scan to the NIFTY 200 for paper strategies must never hand those

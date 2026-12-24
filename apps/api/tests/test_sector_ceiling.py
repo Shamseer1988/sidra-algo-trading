@@ -262,9 +262,7 @@ async def test_a_settings_row_saved_before_this_control_still_works(monkeypatch:
     await filled(SBIN)
     orchestrator = build(monkeypatch)
 
-    reason = await orchestrator._signal_block_reason(
-        candle(PNB), strategy(), Decision(), {"maximum_daily_trades": 20}
-    )
+    reason = await orchestrator._signal_block_reason(candle(PNB), strategy(), Decision(), {"maximum_daily_trades": 20})
 
     assert reason is not None
     assert "BANK group reached" in reason
@@ -389,6 +387,24 @@ def test_every_top_traded_share_has_a_group():
         symbols = [row["Symbol"] for row in csv.DictReader(file)]
     assert len(symbols) == 500
     assert unmapped(symbols) == []
+
+
+def test_every_index_share_has_a_group_before_a_refresh_brings_it_in():
+    """The list now follows NSE's most traded shares each evening. On its first
+    evening it brought in 41 shares this map did not know."""
+    listed = Path(sectors.__file__).resolve().parents[1] / "data" / "nse_index_members.csv"
+    with listed.open(encoding="utf-8", newline="") as file:
+        symbols = [row["Symbol"] for row in csv.DictReader(file)]
+    assert len(symbols) == 747
+    assert unmapped(symbols) == []
+    newcomers = {
+        "MAHACOAL": "ENERGY",
+        "JINDRILL": "ENERGY",
+        "KROSS": "AUTO_ANC",
+        "INA": "RENEWABLE",
+        "KRSNAA": "HOSPITAL",
+    }
+    assert {name: sector_of(name) for name in newcomers} == newcomers
 
 
 def test_private_and_psu_banks_stay_one_group():

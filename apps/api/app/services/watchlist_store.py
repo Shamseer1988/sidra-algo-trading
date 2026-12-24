@@ -26,10 +26,13 @@ can be saved.
 
 from __future__ import annotations
 
+import csv
 import gzip
 import json
 import time
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -39,7 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.db.models import ApplicationSetting
 from app.db.session import SessionLocal
-from app.services.sectors import sector_of
+from app.services.sectors import normalise, sector_of
 from app.services.swing_universe import SwingUniverseError, nifty200
 
 WATCHLIST_KEY = "intraday_watchlist"
@@ -149,6 +152,27 @@ def is_index(key: str) -> bool:
 _master: dict[str, Any] = {"at": 0.0, "equities": {}, "indices": {}}
 
 
+@lru_cache(maxsize=1)
+def _index_members() -> dict[str, str]:
+    """Each share's size index, by ISIN and by symbol (an ISIN changes at a split).
+
+    NSE's own lists, downloaded 25 Dec 2026. The five do not overlap and together are its
+    Nifty Total Market index. For the screen only: nothing that trades reads it.
+    """
+    path = Path(__file__).resolve().parents[1] / "data" / "nse_index_members.csv"
+    found: dict[str, str] = {}
+    with path.open(encoding="utf-8", newline="") as file:
+        for row in csv.DictReader(file):
+            found[row["ISIN Code"]] = found[row["Symbol"]] = row["Index"]
+    return found
+
+
+def index_of(key: str, symbol: str) -> str | None:
+    """The NSE size index this share is in, or None when it is in none of them."""
+    members = _index_members()
+    return members.get(key.split("|", 1)[-1]) or members.get(normalise(symbol))
+
+
 def _nifty200() -> dict[str, Listing]:
     try:
         members = nifty200()
@@ -229,6 +253,7 @@ async def describe(keys: list[str], names: dict[str, str] | None = None) -> list
                 "symbol": symbol,
                 "name": listing.name if listing else "Not found in the NSE lists — check this key",
                 "in_nifty200": bool(listing and listing.in_nifty200),
+                "index": index_of(key, symbol),
                 "known": listing is not None,
                 "sector": None if group.startswith("UNMAPPED:") else group,
             }

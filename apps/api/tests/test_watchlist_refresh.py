@@ -225,6 +225,13 @@ async def test_the_scheduled_run_keeps_every_share_live(stored):
     assert "In (paper and live)" in message
 
 
+async def test_the_message_names_a_new_share_with_no_sector_group(stored, monkeypatch):
+    monkeypatch.setattr(watchlist_store, "sector_of", lambda symbol: f"UNMAPPED:{symbol}")
+    message = await wr.run_scheduled(get_settings(), EVENING)
+    newcomer = next(m.symbol for m in watchlist_store.nifty200() if m.instrument_token == stored[3])
+    assert message.splitlines()[-1].endswith(f"counts each alone: {newcomer}")
+
+
 async def test_a_live_choice_made_after_the_plan_is_not_overwritten(stored):
     await _set_live(live_instruments=None, live_all=True)
     async with SessionLocal() as session:

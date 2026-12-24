@@ -4013,7 +4013,7 @@ test.describe("Subscriptions", () => {
     benchmark_name: "NIFTY 50",
     benchmarks: [{ key: "NSE_INDEX|Nifty 50", name: "NIFTY 50" }, { key: "NSE_INDEX|Nifty Bank", name: "NIFTY BANK" }],
     shares: [
-      { instrument_key: "NSE_EQ|INE062A01020", symbol: "SBIN", name: "State Bank of India", in_nifty200: true, known: true, sector: "BANK" },
+      { instrument_key: "NSE_EQ|INE062A01020", symbol: "SBIN", name: "State Bank of India", in_nifty200: true, index: "NIFTY 50", known: true, sector: "BANK" },
       { instrument_key: "NSE_EQ|INE467B01029", symbol: "TCS", name: "Tata Consultancy Services Ltd.", in_nifty200: true, known: true, sector: "IT" },
     ],
     applies: "A change saved now applies from the next trading day; today's scan keeps the list it started with.",
@@ -4051,6 +4051,8 @@ test.describe("Subscriptions", () => {
     await page.goto("/");
     await go(page, "Scanner & Universe", "Watchlist");
     await expect(page.getByTestId("share-SBIN")).toContainText("State Bank of India");
+    await expect(page.getByTestId("share-SBIN")).toContainText("NIFTY 50");
+    await expect(page.getByTestId("share-TCS")).toContainText("Outside the top 750");
     await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
 
     await page.getByLabel("Add a share").fill("ADANIPORTS");
