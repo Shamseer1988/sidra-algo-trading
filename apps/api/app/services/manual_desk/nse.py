@@ -1,0 +1,230 @@
+"""Read NSE's public reports: filings, FII/DII, bulk and block deals, surveillance.
+
+Seen working from the LAN on 24 Dec 2026, with no login: a page is opened first
+for NSE's cookies, then the JSON its own website uses. ``parse_*`` are pure and
+raise ``NseFormatError`` when an answer is not in the shape seen that day, so a
+changed page is reported as a failed source, never as a quiet day.
+
+Everything read here is untrusted text: it is stored and shown, never acted on,
+and only links to NSE's own hosts are kept.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+
+from app.services.manual_desk.universe import Share
+from app.services.market_calculations import MARKET_TIMEZONE
+
+BASE = "https://www.nseindia.com"
+COOKIE_PAGE = "/companies-listing/corporate-filings-announcements"
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+FILING, FII_DII, BULK, BLOCK, SURVEILLANCE = "FILING", "FII_DII", "BULK_DEAL", "BLOCK_DEAL", "SURVEILLANCE"
+# Paperwork that says nothing about the business. Everything else is kept.
+ROUTINE = frozenset(
+    {
+        "trading window",
+        "copy of newspaper publication",
+        "loss of share certificates",
+        "loss/duplicate-share certificate",
+        "esop/esos/esps",
+        "certificate under sebi (depositories and participants) regulations, 2018",
+    }
+)
+
+
+class NseFormatError(ValueError):
+    """NSE answered, but not with what this reader knows."""
+
+
+@dataclass(frozen=True)
+class Item:
+    """One ``manual_news`` row."""
+
+    kind: str
+    external_id: str
+    day: date
+    headline: str
+    published_at: datetime | None = None
+    instrument_token: str | None = None
+    symbol: str | None = None
+    category: str | None = None
+    url: str | None = None
+    detail: dict = field(default_factory=dict)
+
+
+def _records(body: Any, *needed: str) -> list[dict]:
+    if not isinstance(body, list) or any(not isinstance(row, dict) for row in body):
+        raise NseFormatError("expected a list of records")
+    if body and not set(needed) <= set(body[0]):
+        raise NseFormatError(f"missing fields: {', '.join(sorted(set(needed) - set(body[0])))}")
+    return body
+
+
+def _day(value: str) -> date:
+    try:
+        return datetime.strptime(str(value).strip()[:11], "%d-%b-%Y").date()
+    except ValueError as exc:
+        raise NseFormatError(f"unreadable date {value!r}") from exc
+
+
+def _number(value: Any) -> float:
+    try:
+        return float(str(value).replace(",", ""))
+    except ValueError as exc:
+        raise NseFormatError(f"unreadable number {value!r}") from exc
+
+
+def _link(value: Any) -> str | None:
+    parts = urlparse(str(value or ""))
+    host = parts.hostname or ""
+    if parts.scheme == "https" and host.endswith((".nseindia.com", ".nseindia.in")):
+        return str(value)
+    return None
+
+
+def parse_filings(body: Any, universe: list[Share]) -> list[Item]:
+    by_token = {share.instrument_token: share for share in universe}
+    by_symbol = {share.symbol: share for share in universe}
+    items: dict[str, Item] = {}
+    for row in _records(body, "seq_id", "an_dt", "symbol", "desc", "attchmntText"):
+        share = by_token.get(f"NSE_EQ|{row.get('sm_isin')}") or by_symbol.get(str(row["symbol"]))
+        category = str(row["desc"] or "").strip()
+        if share is None or category.lower() in ROUTINE:
+            continue
+        try:
+            published = datetime.strptime(str(row["an_dt"]).strip(), "%d-%b-%Y %H:%M:%S")
+        except ValueError as exc:
+            raise NseFormatError(f"unreadable time {row['an_dt']!r}") from exc
+        key = str(row["seq_id"])
+        items[key] = Item(
+            kind=FILING,
+            external_id=key,
+            day=published.date(),
+            headline=str(row["attchmntText"] or category).strip()[:2000],
+            published_at=published.replace(tzinfo=MARKET_TIMEZONE),
+            instrument_token=share.instrument_token,
+            symbol=share.symbol,
+            category=category[:120],
+            url=_link(row.get("attchmntFile")),
+        )
+    return list(items.values())
+
+
+def parse_fii_dii(body: Any) -> list[Item]:
+    items = []
+    for row in _records(body, "category", "date", "buyValue", "sellValue", "netValue"):
+        who = "FII" if "FII" in str(row["category"]).upper() else "DII"
+        day, net = _day(row["date"]), _number(row["netValue"])
+        items.append(
+            Item(
+                kind=FII_DII,
+                external_id=f"{day.isoformat()}:{who}",
+                day=day,
+                category=who,
+                headline=f"{who} net {'bought' if net >= 0 else 'sold'} Rs {abs(net):,.2f} crore",
+                detail={"buy": _number(row["buyValue"]), "sell": _number(row["sellValue"]), "net": net},
+            )
+        )
+    if {item.category for item in items} != {"FII", "DII"}:
+        raise NseFormatError("expected one FII and one DII record")
+    return items
+
+
+def parse_deals(body: Any, universe: list[Share]) -> list[Item]:
+    if not isinstance(body, dict) or "BULK_DEALS_DATA" not in body or "BLOCK_DEALS_DATA" not in body:
+        raise NseFormatError("expected bulk and block deal lists")
+    by_symbol = {share.symbol: share for share in universe}
+    items: dict[tuple[str, str], Item] = {}
+    for kind, key in ((BULK, "BULK_DEALS_DATA"), (BLOCK, "BLOCK_DEALS_DATA")):
+        for row in _records(body[key], "date", "symbol", "clientName", "buySell", "qty", "watp"):
+            share = by_symbol.get(str(row["symbol"]))
+            if share is None:
+                continue
+            day, quantity, price = _day(row["date"]), _number(row["qty"]), _number(row["watp"])
+            side, client = str(row["buySell"]).upper(), str(row["clientName"]).strip()[:200]
+            # NSE gives a deal no id; the same deal read twice hashes the same.
+            identity = "|".join([day.isoformat(), share.symbol, client, side, str(quantity), str(price)])
+            external = hashlib.sha256(identity.encode()).hexdigest()[:40]
+            items[(kind, external)] = Item(
+                kind=kind,
+                external_id=external,
+                day=day,
+                instrument_token=share.instrument_token,
+                symbol=share.symbol,
+                category=side,
+                headline=f"{client} {'bought' if side == 'BUY' else 'sold'} {quantity:,.0f} shares at Rs {price:,.2f}",
+                detail={"client": client, "quantity": quantity, "price": price, "value": round(quantity * price, 2)},
+            )
+    return list(items.values())
+
+
+def parse_surveillance(asm: Any, gsm: Any, today: date) -> Item:
+    """Every share under ASM or GSM, whole market, as one record for the day."""
+    if not isinstance(asm, dict) or not {"longterm", "shortterm"} <= set(asm):
+        raise NseFormatError("expected long-term and short-term ASM lists")
+    listed: dict[str, dict[str, str]] = {}
+    for body in (asm["longterm"], asm["shortterm"]):
+        for row in _records(body.get("data") if isinstance(body, dict) else None, "isin", "symbol", "survDesc"):
+            listed[f"NSE_EQ|{row['isin']}"] = {"symbol": str(row["symbol"]), "measure": str(row["survDesc"])[:200]}
+    for row in _records(gsm, "isin", "symbol", "survDesc"):
+        listed[f"NSE_EQ|{row['isin']}"] = {"symbol": str(row["symbol"]), "measure": str(row["survDesc"])[:200]}
+    if not listed:
+        raise NseFormatError("both surveillance lists are empty")
+    return Item(
+        kind=SURVEILLANCE,
+        external_id=today.isoformat(),
+        day=today,
+        headline=f"{len(listed)} shares under ASM or GSM",
+        detail={"shares": listed},
+    )
+
+
+async def open_client(transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
+    """A client holding NSE's cookies. Already in use, so the caller closes it and never enters it."""
+    client = httpx.AsyncClient(base_url=BASE, headers=HEADERS, follow_redirects=True, timeout=40, transport=transport)
+    try:
+        await client.get(COOKIE_PAGE)
+    except httpx.HTTPError:
+        await client.aclose()
+        raise
+    return client
+
+
+async def _json(client: httpx.AsyncClient, path: str, **params: str) -> Any:
+    response = await client.get(path, params=params)
+    response.raise_for_status()
+    return response.json()
+
+
+async def fetch_filings(client: httpx.AsyncClient, universe: list[Share], since: date, today: date) -> list[Item]:
+    body = await _json(
+        client,
+        "/api/corporate-announcements",
+        index="equities",
+        from_date=since.strftime("%d-%m-%Y"),
+        to_date=today.strftime("%d-%m-%Y"),
+    )
+    return parse_filings(body, universe)
+
+
+async def fetch_fii_dii(client: httpx.AsyncClient) -> list[Item]:
+    return parse_fii_dii(await _json(client, "/api/fiidiiTradeReact"))
+
+
+async def fetch_deals(client: httpx.AsyncClient, universe: list[Share]) -> list[Item]:
+    return parse_deals(await _json(client, "/api/snapshot-capital-market-largedeal"), universe)
+
+
+async def fetch_surveillance(client: httpx.AsyncClient, today: date) -> list[Item]:
+    return [parse_surveillance(await _json(client, "/api/reportASM"), await _json(client, "/api/reportGSM"), today)]

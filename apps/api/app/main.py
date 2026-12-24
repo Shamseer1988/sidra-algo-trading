@@ -22,6 +22,7 @@ from app.api.routes import (
     journal,
     live,
     live_shadow,
+    manual_desk,
     market_data,
     oms,
     paper,
@@ -190,6 +191,7 @@ app.include_router(universe.router, prefix="/api/v1")
 app.include_router(swing_live.router, prefix="/api/v1")
 app.include_router(swing.router, prefix="/api/v1")
 app.include_router(portfolio.router, prefix="/api/v1")
+app.include_router(manual_desk.router, prefix="/api/v1")
 app.include_router(charges.router, prefix="/api/v1")
 app.include_router(connections.router, prefix="/api/v1")
 app.include_router(swing_tools.router, prefix="/api/v1")

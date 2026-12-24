@@ -2317,7 +2317,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
   test("9. Navigation: one area for each desk, and nothing kept twice", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/");
-    await expect(menu(page).getByRole("button")).toHaveText(["Home", "Intraday", "Swing", "Portfolio", "Research", "Settings", "Admin"]);
+    await expect(menu(page).getByRole("button")).toHaveText(["Home", "Intraday", "Swing", "Portfolio", "Manual", "Research", "Settings", "Admin"]);
     const tabs = async (area: string) => {
       await menu(page).getByRole("button", { name: area, exact: true }).click();
       return page.getByRole("tablist", { name: area, exact: true }).getByRole("tab");
@@ -2325,6 +2325,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(await tabs("Intraday")).toHaveText(["Dashboard", "Scanner", "Strategies", "Orders", "Reports", "Risk", "Settings"]);
     await expect(await tabs("Swing")).toHaveText(["Dashboard", "Tomorrow's plan", "Live desk", "Reports", "Backtest", "Settings"]);
     await expect(await tabs("Portfolio")).toHaveText(["Dashboard", "Month plan", "Books", "Reports", "Research", "Settings"]);
+    await expect(await tabs("Manual")).toHaveText(["Today", "Data", "Settings"]);
     await expect(await tabs("Admin")).toHaveText(["System health", "Diagnostics", "Audit log"]);
   });
 
@@ -4032,6 +4033,7 @@ const PHONE_SCREENS = [
   "orders/orders", "orders/positions", "history/trades", "reports/calendar", "reports/strategies", "reports/quality", "risk",
   "research/studies", "research/data", "swing/portfolio", "swing/plan", "swing/live", "swing/history", "swing/backtest",
   "settings/setup", "settings/general", "settings/intraday", "settings/connections", "settings/charges", "settings/users",
+  "manual/today", "manual/data", "manual/settings",
   "diagnostics", "system", "audit",
 ];
 
@@ -4110,6 +4112,7 @@ test.describe("On a tablet", () => {
     await mockSwing(page);
     await mockSwingTools(page);
     await mockStage3cPortfolio(page);
+    await mockManual(page);
     for (const address of PHONE_SCREENS) {
       await page.goto(`/#${address}`);
       await page.reload();
@@ -4133,6 +4136,7 @@ test.describe("On a phone", () => {
     await mockSwing(page);
     await mockSwingTools(page);
     await mockStage3cPortfolio(page);
+    await mockManual(page);
     for (const address of PHONE_SCREENS) {
       await page.goto(`/#${address}`);
       await page.reload();
@@ -4149,7 +4153,7 @@ test.describe("On a phone", () => {
     await setupMockRoutes(page, "ADMIN");
     await page.goto("/");
     const footer = page.getByTestId("mobile-nav");
-    await expect(footer.getByRole("button")).toHaveText(["Home", "Intraday", "Swing", "Portfolio", "More"]);
+    await expect(footer.getByRole("button")).toHaveText(["Home", "Intraday", "Swing", "Portfolio", "Manual", "More"]);
     await footer.getByRole("button", { name: "Swing" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Swing" })).toBeVisible();
     await expect(footer.getByRole("button", { name: "Swing" })).toHaveAttribute("aria-current", "page");
@@ -4981,5 +4985,115 @@ test.describe("Background refresh", () => {
     expect(polls).toBe(before);
     await show(false);
     await expect.poll(() => polls).toBe(before + 1);
+  });
+});
+
+// --- The Manual Desk ---------------------------------------------------------------------
+
+const MANUAL_SETTINGS = {
+  enabled: false, capital: 500000, risk_per_trade_percent: 0.75, max_position_percent: 20, max_sector_percent: 30, max_open_risk_percent: 4,
+  monthly_loss_stop_percent: 6, max_positions: 7, invested_strong_percent: 90, invested_range_percent: 50, invested_weak_percent: 20,
+  max_turnover_percent: 1, universe: "WATCHLIST", candidates: 40, max_ideas: 5, max_holding_days: 15, ai_model: "claude-sonnet-5-6", ai_web_search: true,
+};
+
+async function mockManual(page: Page) {
+  const saved: Record<string, unknown>[] = [];
+  let settings: Record<string, unknown> = MANUAL_SETTINGS;
+  await page.route("**/api/v1/manual-desk/settings", async (route: Route) => {
+    if (route.request().method() === "PUT") {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      saved.push(body);
+      settings = Object.fromEntries(Object.entries(body).filter(([key]) => key !== "reason"));
+    }
+    await route.fulfill({ json: { settings, limits: {}, paper_only: true } });
+  });
+  const news = { published_at: null, symbol: "INFY", category: "BUY", url: null, detail: {} };
+  await page.route("**/api/v1/manual-desk/market", async (route: Route) => {
+    await route.fulfill({
+      json: {
+        enabled: true,
+        sources: [
+          { id: "filings", label: "Company filings", ok: true, last_ok: "2026-12-24T12:40:00+00:00" },
+          { id: "fii_dii", label: "FII / DII", ok: true, last_ok: "2026-12-24T12:40:00+00:00" },
+          { id: "deals", label: "Bulk and block deals", ok: false, detail: "ReadTimeout", last_ok: "2026-12-23T12:40:00+00:00" },
+          { id: "surveillance", label: "ASM / GSM lists" },
+        ],
+        flows: [{ ...news, id: "f1", kind: "FII_DII", day: "2026-12-23", symbol: null, category: "FII", headline: "", detail: { buy: 10367.89, sell: 10353.56, net: 14.33 } }],
+        filings_day: "2026-12-24",
+        filings: [{ ...news, id: "n1", kind: "FILING", day: "2026-12-24", published_at: "2026-12-24T08:19:47+00:00", category: "Bagging/Receiving of orders/contracts", headline: "Infosys has informed the Exchange about a large order", url: "https://nsearchives.nseindia.in/corporate/x.pdf" }],
+        deals: [{ ...news, id: "d1", kind: "BLOCK_DEAL", day: "2026-12-23", headline: "A FUND bought 3,340,000 shares at Rs 523.90" }],
+        surveillance: { day: "2026-12-24", shares: [{ symbol: "MARSONS", measure: "Long Term Additional Surveillance Measure (LTASM) - Stage I" }] },
+      },
+    });
+  });
+  await page.route("**/api/v1/manual-desk/data", async (route: Route) => {
+    await route.fulfill({
+      json: {
+        shares: 506, minimum_sessions: 250, counts: { ready: 200, short: 300, gaps: 3, stale: 2, empty: 1 }, unknown_sector: ["JPL", "HUBTOWN"],
+        not_ready: [{ symbol: "HUBTOWN", sector: "Unknown", sessions: 52, first: "2026-10-12", last: "2026-12-23", status: "short" }],
+        splits: [{ symbol: "TECHM", ex_date: "2026-11-30", previous_close: 1500, open: 750, factor: 2, confirmed: false, adjusted: true }],
+        market_hours: false, job: { status: "done", started_at: "2026-12-24T12:00:00+00:00", finished_at: "2026-12-24T12:06:00+00:00", detail: "98,000 new daily candles stored for 306 shares." },
+      },
+    });
+  });
+  return saved;
+}
+
+test.describe("Manual Desk", () => {
+  test("Today shows each source's state, the facts, and only a safe link", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockManual(page);
+    await page.goto("/#manual/today");
+    await expect(page.getByRole("heading", { level: 1, name: "Manual" })).toBeVisible();
+    await expect(page.getByTestId("manual-sources").getByRole("listitem").filter({ hasText: "Bulk and block" })).toContainText("Failed");
+    await expect(page.getByTestId("manual-sources").getByRole("listitem").filter({ hasText: "ASM" })).toContainText("Not read");
+    await expect(page.getByTestId("manual-flows")).toContainText("14.33");
+    await expect(page.getByTestId("manual-surveillance")).toContainText("MARSONS");
+    await expect(page.getByTestId("manual-filings").getByRole("link", { name: "Filing" })).toHaveAttribute("rel", "noopener noreferrer");
+    await shot(page, "manual-today");
+  });
+
+  test("Data says how many shares are ready and offers the fetch", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockManual(page);
+    let started = 0;
+    await page.route("**/api/v1/manual-desk/data/history", async (route: Route) => { started += 1; await route.fulfill({ status: 202, json: { detail: "Fetching daily candles." } }); });
+    await page.goto("/#manual/data");
+    await expect(page.getByTestId("history-ready")).toContainText("200");
+    await expect(page.getByTestId("manual-splits")).toContainText("Adjusted, not confirmed");
+    await shot(page, "manual-data");
+    await page.getByRole("button", { name: "Fetch missing history" }).click();
+    await expect.poll(() => started).toBe(1);
+  });
+
+  test("Settings: the capital moves every rupee limit, and a save needs a reason", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    const saved = await mockManual(page);
+    await page.goto("/#manual/settings");
+    await expect(page.getByTestId("rupees-risk_per_trade_percent")).toHaveText("₹3,750");
+    await expect(page.getByTestId("desk-state")).toHaveText("Off");
+    await page.getByRole("button", { name: "₹1 crore" }).click();
+    await expect(page.getByTestId("rupees-risk_per_trade_percent")).toHaveText("₹75,000");
+    await page.getByLabel(/Desk on/).check();
+    await page.getByLabel("AI model").selectOption("claude-opus-5-6");
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    await expect(save).toBeDisabled();
+    await page.getByLabel("Reason for the change").fill("Start with one crore on paper");
+    await shot(page, "manual-settings");
+    await save.click();
+    await expect(page.getByTestId("desk-state")).toHaveText("On");
+    expect(saved).toEqual([{ ...MANUAL_SETTINGS, enabled: true, capital: 10000000, ai_model: "claude-opus-5-6", reason: "Start with one crore on paper" }]);
+  });
+
+  test("a viewer can read the desk but change nothing", async ({ page }) => {
+    await setupMockRoutes(page, "VIEWER");
+    await mockManual(page);
+    await page.goto("/#manual/settings");
+    await expect(page.getByLabel("Capital (₹)")).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await page.goto("/#manual/today");
+    await page.reload();
+    await expect(page.getByTestId("manual-today")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Read NSE now" })).toHaveCount(0);
   });
 });

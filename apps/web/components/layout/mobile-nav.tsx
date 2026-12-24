@@ -8,7 +8,7 @@ import { mainAreas, otherAreas, type Area, type AreaId } from "../../lib/navigat
 import { ThemeSwitcher } from "../theme-switcher";
 
 /**
- * The menu on a phone or tablet: the four areas in daily use along the bottom,
+ * The menu on a phone or tablet: the five areas in daily use along the bottom,
  * within reach of a thumb, and everything else behind More.
  */
 export function MobileNav({

@@ -801,6 +801,47 @@ export type DataInventory = {
   files: { name: string; where: string; size: string }[];
 };
 export type ResultsUpload = { parsed: { rows: number; kind: string | null; nifty200: number; other: number }; event_days_added: string[]; calendar: ResultsCalendar };
+export type ManualDeskSettings = {
+  enabled: boolean;
+  capital: number;
+  risk_per_trade_percent: number;
+  max_position_percent: number;
+  max_sector_percent: number;
+  max_open_risk_percent: number;
+  monthly_loss_stop_percent: number;
+  max_positions: number;
+  invested_strong_percent: number;
+  invested_range_percent: number;
+  invested_weak_percent: number;
+  max_turnover_percent: number;
+  universe: "WATCHLIST" | "NIFTY200";
+  candidates: number;
+  max_ideas: number;
+  max_holding_days: number;
+  ai_model: "claude-sonnet-5-6" | "claude-opus-5-6" | "claude-haiku-5-5";
+  ai_web_search: boolean;
+};
+export type ManualDeskSettingsView = { settings: ManualDeskSettings; limits: Record<string, number>; paper_only: boolean };
+export type ManualNewsItem = { id: string; kind: string; day: string; published_at: string | null; symbol: string | null; category: string | null; headline: string; url: string | null; detail: { buy?: number; sell?: number; net?: number } };
+export type ManualMarket = {
+  enabled: boolean;
+  sources: { id: string; label: string; ok?: boolean; checked_at?: string; last_ok?: string; count?: number; detail?: string | null }[];
+  flows: ManualNewsItem[];
+  filings_day: string | null;
+  filings: ManualNewsItem[];
+  deals: ManualNewsItem[];
+  surveillance: { day: string | null; shares: { symbol: string; measure: string }[] };
+};
+export type ManualData = {
+  shares: number;
+  minimum_sessions: number;
+  counts: Record<"ready" | "short" | "gaps" | "stale" | "empty", number>;
+  unknown_sector: string[];
+  not_ready: { symbol: string; sector: string; sessions: number; first: string | null; last: string | null; status: "short" | "gaps" | "stale" | "empty" }[];
+  splits: { symbol: string; ex_date: string; previous_close: number; open: number; factor: number; confirmed: boolean; adjusted: boolean }[];
+  market_hours: boolean;
+  job: { status: "running" | "done" | "failed"; started_at: string; finished_at: string | null; detail: string } | null;
+};
 export type PortfolioSettings = { enabled: boolean; monthly_contribution: number; variants: string[] };
 export type V3GSettings = { enabled: boolean; capital: number; name?: string; note?: string; paper_only?: boolean };
 export type PortfolioTrade = { side: "BUY" | "SELL"; symbol: string; token: string; quantity: number; price: number; value: number; charges: number; reason: string };
@@ -972,6 +1013,13 @@ export const api = {
   nseCalendar: () => request<NseCalendar>("/portfolio/calendar"),
   saveNseCalendar: (value: { confirmed_years: number[]; holidays: { day: string; label: string }[]; reason: string }) =>
     request<unknown>("/portfolio/calendar", { method: "PUT", body: JSON.stringify(value) }),
+  manualDeskSettings: () => request<ManualDeskSettingsView>("/manual-desk/settings"),
+  saveManualDeskSettings: (value: ManualDeskSettings & { reason: string }) =>
+    request<ManualDeskSettingsView>("/manual-desk/settings", { method: "PUT", body: JSON.stringify(value) }),
+  manualMarket: () => request<ManualMarket>("/manual-desk/market"),
+  collectManualMarket: () => request<{ detail: string }>("/manual-desk/market/collect", { method: "POST" }),
+  manualData: () => request<ManualData>("/manual-desk/data"),
+  fetchManualHistory: () => request<{ detail: string }>("/manual-desk/data/history", { method: "POST" }),
   portfolioSettings: () => request<PortfolioSettings>("/portfolio/settings"),
   v3gSettings: () => request<V3GSettings>("/portfolio/v3g/settings"),
   saveV3GSettings: (value: { enabled: boolean; capital: number; reason: string | null }) =>

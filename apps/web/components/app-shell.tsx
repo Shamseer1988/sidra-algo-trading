@@ -47,6 +47,7 @@ const StrategiesPanel = dynamic(() => import("../features/strategies/strategies-
 const StrategyBuilder = dynamic(() => import("../features/strategies/strategy-builder").then((m) => m.StrategyBuilder).catch(notLoaded), { loading: Opening });
 const SwingWorkspace = dynamic(() => import("../features/swing/swing-workspace").then((m) => m.SwingWorkspace).catch(notLoaded), { loading: Opening });
 const PortfolioWorkspace = dynamic(() => import("../features/portfolio/portfolio-workspace").then((m) => m.PortfolioWorkspace).catch(notLoaded), { loading: Opening });
+const ManualWorkspace = dynamic(() => import("../features/manual/manual-workspace").then((m) => m.ManualWorkspace).catch(notLoaded), { loading: Opening });
 const ResearchLab = dynamic(() => import("../features/research/research-lab").then((m) => m.ResearchLab).catch(notLoaded), { loading: Opening });
 
 /** A tab left open across a deploy asks for files the new build no longer has. */
@@ -222,6 +223,16 @@ export function AppShell() {
   // because popups are drawn outside it.
   const areaId = place.area.id;
   useEffect(() => { document.documentElement.dataset.area = areaId; return () => { delete document.documentElement.dataset.area; }; }, [areaId]);
+  // The Manual Desk's switch, for the On/Off beside its name. Unknown until read.
+  const [manualOn, setManualOn] = useState<boolean | undefined>(undefined);
+  const manualShown = Boolean(signedIn) && active === "manual";
+  useEffect(() => {
+    if (!manualShown) return undefined;
+    const read = () => void api.manualDeskSettings().then((view) => setManualOn(view.settings.enabled)).catch(() => setManualOn(undefined));
+    read();
+    window.addEventListener("sidra:controls-saved", read);
+    return () => window.removeEventListener("sidra:controls-saved", read);
+  }, [manualShown]);
   // Session, data quality, regime and day type are shown on the Scanner screens only.
   const marketShown = Boolean(signedIn) && active === "scanner";
   useEffect(() => { if (marketShown) void loadMarketState(); }, [loadMarketState, marketShown]);
@@ -306,7 +317,7 @@ export function AppShell() {
 
   const refreshAll = () => { void load(); void loadMarketState(); };
   const showing = tab ?? defaultTab(active);
-  const deskOn = { intraday: desks.intraday, swing: desks.swing, portfolio: desks.portfolio }[areaId as string];
+  const deskOn = { intraday: desks.intraday, swing: desks.swing, portfolio: desks.portfolio, manual: manualOn }[areaId as string];
 
   let content: ReactNode;
   switch (active) {
@@ -348,6 +359,9 @@ export function AppShell() {
       break;
     case "portfolio":
       content = <PortfolioWorkspace tab={showing ?? "overview"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} onOpen={setTab} />;
+      break;
+    case "manual":
+      content = <ManualWorkspace tab={showing ?? "today"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;
       break;
     case "research":
       content = <ResearchLab tab={showing ?? "studies"} isAdmin={Boolean(isAdmin)} onMessage={setMessage} />;

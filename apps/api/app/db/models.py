@@ -1480,3 +1480,151 @@ class PortfolioRun(Base):
     # anything skipped. The columns say how much; this says why.
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# --- the Manual Desk (docs/plans/manual-desk-plan-2026-12-24.md) ----------------------
+#
+# Its own ledger, PAPER ONLY. Nothing reads these tables to place an order.
+
+
+class ManualNews(Base):
+    """One fact read from NSE: a filing, a bulk or block deal, a day's FII/DII, a day's surveillance list."""
+
+    __tablename__ = "manual_news"
+    __table_args__ = (
+        UniqueConstraint("kind", "external_id", name="uq_manual_news_kind_external_id"),
+        Index("ix_manual_news_kind_day", "kind", "day"),
+        Index("ix_manual_news_token_day", "instrument_token", "day"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    kind: Mapped[str] = mapped_column(String(16))
+    external_id: Mapped[str] = mapped_column(String(64))
+    day: Mapped[date] = mapped_column(Date)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    instrument_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    symbol: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    category: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    headline: Mapped[str] = mapped_column(Text)
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ManualBrief(TimestampMixin, Base):
+    """One analysis run: the facts it was given, what the model answered, and which model it was."""
+
+    __tablename__ = "manual_briefs"
+    __table_args__ = (UniqueConstraint("kind", "session_date", "attempt", name="uq_manual_briefs_kind_date_attempt"),)
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    kind: Mapped[str] = mapped_column(String(16))  # DAILY, MORNING, WEEKLY
+    session_date: Mapped[date] = mapped_column(Date, index=True)
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(16), default="QUEUED")
+    provider: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    facts: Mapped[dict] = mapped_column(JSON, default=dict)
+    result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    failure_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ManualIdea(TimestampMixin, Base):
+    """One share a brief named, kept and tracked whether or not it was taken."""
+
+    __tablename__ = "manual_ideas"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    # Null for an idea Shamseer entered by hand.
+    brief_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("manual_briefs.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    session_date: Mapped[date] = mapped_column(Date, index=True)
+    instrument_token: Mapped[str] = mapped_column(String(64), index=True)
+    symbol: Mapped[str] = mapped_column(String(40))
+    sector: Mapped[str] = mapped_column(String(64))
+    list_name: Mapped[str] = mapped_column(String(16))  # BUY, WATCH, WEAK
+    status: Mapped[str] = mapped_column(String(16), index=True)
+    entry_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    entry_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    stop_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    target_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    valid_until: Mapped[date | None] = mapped_column(Date, nullable=True)
+    outcome_r: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+    # Reasons, risks, confidence, source links, the levels chosen, and why the checks refused it.
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class ManualPosition(TimestampMixin, Base):
+    """A holding: opened by a paper order, or one Shamseer bought elsewhere and entered to be watched."""
+
+    __tablename__ = "manual_positions"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    source: Mapped[str] = mapped_column(String(8), default="PAPER")  # PAPER, OWN
+    idea_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("manual_ideas.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    instrument_token: Mapped[str] = mapped_column(String(64), index=True)
+    symbol: Mapped[str] = mapped_column(String(40))
+    sector: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(8), default="OPEN", index=True)
+    initial_quantity: Mapped[int] = mapped_column(Integer)
+    open_quantity: Mapped[int] = mapped_column(Integer)
+    entry_date: Mapped[date] = mapped_column(Date)
+    entry_price: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    initial_stop: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    stop_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    target_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    realized_pnl: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    charges: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    exit_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    exit_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class ManualOrder(TimestampMixin, Base):
+    """A paper order. Every entry is one a person approved (``approved_by_user_id``)."""
+
+    __tablename__ = "manual_orders"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    idea_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("manual_ideas.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    position_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("manual_positions.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    instrument_token: Mapped[str] = mapped_column(String(64), index=True)
+    symbol: Mapped[str] = mapped_column(String(40))
+    side: Mapped[str] = mapped_column(String(4))
+    purpose: Mapped[str] = mapped_column(String(16))  # ENTRY, BOOK, EXIT
+    order_type: Mapped[str] = mapped_column(String(16))  # MARKET, LIMIT, TRIGGER
+    status: Mapped[str] = mapped_column(String(16), default="PENDING", index=True)
+    quantity: Mapped[int] = mapped_column(Integer)
+    limit_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    trigger_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    stop_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    target_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    approved_by_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ManualFill(Base):
+    """What a paper order was filled at, from a daily candle after it was submitted."""
+
+    __tablename__ = "manual_fills"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    order_id: Mapped[UUID] = mapped_column(ForeignKey("manual_orders.id", ondelete="RESTRICT"), index=True)
+    position_id: Mapped[UUID] = mapped_column(ForeignKey("manual_positions.id", ondelete="RESTRICT"), index=True)
+    session_date: Mapped[date] = mapped_column(Date)
+    quantity: Mapped[int] = mapped_column(Integer)
+    price: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    charges: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
