@@ -92,6 +92,7 @@ export function SwingLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; onMes
           <span className="mt-1 block text-xs opacity-90">
             Live strategies: {view.live_strategies.length ? view.live_strategies.join(", ") : "none (Strategies › Swing › Live)"}.
             {book?.halted ? ` Stopped: ${book.halted}` : ""}
+            {view.desk_block ? ` ${view.desk_block}` : ""}
           </span>
         </p>
         <button onClick={() => void load()} className="secondary-button px-3 py-1.5 text-xs">

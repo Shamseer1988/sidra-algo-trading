@@ -669,7 +669,7 @@ async def test_h4_streamer_resets_backoff_after_healthy_connection(monkeypatch: 
 
     fake_redis = SimpleNamespace(set=AsyncMock(), hset=AsyncMock(), aclose=AsyncMock())
     monkeypatch.setattr(ups_mod.Redis, "from_url", lambda *_a, **_kw: fake_redis)
-    monkeypatch.setattr(ups_mod, "load_access_token", AsyncMock(return_value="tok"))
+    monkeypatch.setattr(streamer, "_token", AsyncMock(return_value="tok"))
     monkeypatch.setattr(streamer, "_run_session", _fake_run)
     monkeypatch.setattr(ups_mod.asyncio, "wait_for", _fake_wait_for)
     monkeypatch.setitem(sys.modules, "upstox_client", SimpleNamespace())

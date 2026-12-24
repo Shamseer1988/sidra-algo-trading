@@ -127,6 +127,16 @@ def test_build_lines_never_doubles_a_held_share_and_keeps_the_position_limit():
 # ---------------------------------------------------------------- the gate
 
 
+@pytest.fixture
+def desk_on(monkeypatch):
+    """Settings > Desks & Trading allows real swing buys; test_desk_settings covers when it does not."""
+
+    async def allowed(_session):  # noqa: ANN001
+        return None
+
+    monkeypatch.setattr(sl, "desk_block", allowed)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("status", "line_status", "order", "enabled", "admitted"),
@@ -143,7 +153,7 @@ def test_build_lines_never_doubles_a_held_share_and_keeps_the_position_limit():
     ],
 )
 async def test_the_gate_admits_only_the_approved_line_being_sent(
-    monkeypatch, status, line_status, order, enabled, admitted
+    monkeypatch, desk_on, status, line_status, order, enabled, admitted
 ):
     plan = {"id": "p" * 32, "status": status, "for_session": TODAY.isoformat(), "lines": [line(status=line_status)]}
 
@@ -160,6 +170,28 @@ async def test_the_gate_admits_only_the_approved_line_being_sent(
     fields.update(order)
     ok, _ = await sl.plan_line_check(None, SimpleNamespace(**fields))
     assert ok is admitted
+
+
+@pytest.mark.asyncio
+async def test_paper_only_stops_a_buy_that_was_already_approved(monkeypatch):
+    plan = {"id": "p" * 32, "status": "APPROVED", "for_session": TODAY.isoformat(), "lines": [line(status="SENDING")]}
+
+    async def current(_session):  # noqa: ANN001
+        return plan
+
+    async def settings(_session):  # noqa: ANN001
+        return sl.SwingLiveSettings(enabled=True)
+
+    async def blocked(_session):  # noqa: ANN001
+        return "The swing desk is Paper only in Settings > Desks & Trading."
+
+    monkeypatch.setattr(sl, "current_plan", current)
+    monkeypatch.setattr(sl, "live_settings", settings)
+    monkeypatch.setattr(sl, "desk_block", blocked)
+    monkeypatch.setattr("app.services.trade_counter.current_session_date", lambda: TODAY)
+    order = SimpleNamespace(instrument_token="NSE_EQ|A", side=BUY, quantity=10, order_type="SL", product="DELIVERY")
+    ok, why = await sl.plan_line_check(None, order)
+    assert not ok and "Paper only" in why
 
 
 @pytest.mark.asyncio
@@ -408,7 +440,7 @@ def _plan(status: str = sl.PROPOSED, session_day: date = TODAY) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_approval_needs_the_desk_on_the_plan_on_screen_and_the_time_before_925():
+async def test_approval_needs_the_desk_on_the_plan_on_screen_and_the_time_before_925(desk_on):
     await _clean()
     early = datetime(2027, 1, 5, 3, 30, tzinfo=UTC)  # 9:00 AM IST
     late = datetime(2027, 1, 5, 4, 0, tzinfo=UTC)  # 9:30 AM IST
@@ -489,7 +521,7 @@ async def _evening(regime_ok: bool = True, next_session: date | None = TODAY + t
 
 
 @pytest.mark.asyncio
-async def test_the_evening_manages_holdings_and_plans_only_new_shares():
+async def test_the_evening_manages_holdings_and_plans_only_new_shares(desk_on):
     await _clean()
     async with SessionLocal() as session:
         await sl._put(session, sl.SETTINGS_KEY, {"enabled": True})
@@ -518,7 +550,7 @@ async def test_the_evening_manages_holdings_and_plans_only_new_shares():
 
 
 @pytest.mark.asyncio
-async def test_a_halted_desk_makes_no_plan_and_says_why():
+async def test_a_halted_desk_makes_no_plan_and_says_why(desk_on):
     await _clean()
     async with SessionLocal() as session:
         await sl._put(session, sl.SETTINGS_KEY, {"enabled": True})

@@ -6,12 +6,13 @@ import { api, type BrokerControls, type TelegramStatus, type UserSession } from 
 import { AlertsPanel } from "../controls/control-panel";
 import { settingsLocation, settingsSections } from "../../lib/navigation";
 import { formatIstTimestamp } from "../../lib/formatting";
-import type { DeskState } from "../../lib/desks";
+import { deskState, type DeskState } from "../../lib/desks";
 import { ChargesForm } from "./charges-form";
 import { ConnectionsForm } from "./connections-form";
 import { DataHub, RevisionsPanel } from "./data-hub";
 import { SwingSettingsForm } from "./swing-settings-form";
-import { GeneralSettingsForm, TradingControlsForm } from "./trading-controls-form";
+import { DesksForm } from "./desks-form";
+import { TradingControlsForm } from "./trading-controls-form";
 import { SetupChecklist, UsersPanel } from "./users-panel";
 
 /**
@@ -29,7 +30,7 @@ import { SetupChecklist, UsersPanel } from "./users-panel";
 const TAB_COPY: Record<string, { title: string; copy: string }> = {
   general: {
     title: "Desks & Trading",
-    copy: "What both desks share: which desks trade, where live orders go, and a short read of each desk's own settings.",
+    copy: "Where prices come from, what each desk may trade, and where its real orders go.",
   },
   intraday: {
     title: "Intraday settings",
@@ -104,7 +105,7 @@ export function SettingsPanel({
   telegram,
   onTelegram,
   onRegisterWebhook,
-  desks = { intraday: true, swing: false, portfolio: false },
+  desks = deskState(null),
   onOpen,
 }: {
   tab: string;
@@ -154,7 +155,7 @@ export function SettingsPanel({
       ) : current === "setup" ? (
         <SetupChecklist onMessage={onMessage} onOpen={onOpen} />
       ) : (
-        <GeneralSettingsForm isAdmin={isAdmin} onMessage={onMessage} onOpenTab={onOpen ? (next) => onOpen("settings", next) : undefined} />
+        <DesksForm isAdmin={isAdmin} onMessage={onMessage} onOpen={onOpen} />
       )}
     </section>
   );
