@@ -3,7 +3,7 @@
 Read from ``app/data/top_traded_500.csv``: mean daily traded value over the 20
 sessions up to the date in the file, series EQ, close of Rs 50 or more, funds
 left out (their ISINs do not start INE). Built from NSE's bhavcopy. The ranking
-moves, so replace the file about once a month.
+moves: ``watchlist_refresh`` keeps the watchlist current, and starts from this file.
 """
 
 import csv

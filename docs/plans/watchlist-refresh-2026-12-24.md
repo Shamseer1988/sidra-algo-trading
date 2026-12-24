@@ -1,6 +1,8 @@
 # Watchlist refresh from the screen (plan, 24 December 2026)
 
-Status: plan only. Nothing here is built. Needs Shamseer's go.
+Status: built on 24 December 2026 (`app/services/watchlist_refresh.py`), approved by Shamseer. Differences from the plan:
+the evening run is on by default at his request, it retries at 8:45 PM and 8:33 AM, and shares short of volume history
+are named on the screen and retried each evening rather than refused by the gap fade.
 
 ## Problem
 
