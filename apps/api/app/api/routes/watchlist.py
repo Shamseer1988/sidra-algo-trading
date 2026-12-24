@@ -2,14 +2,13 @@
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
 from app.db.models import ApplicationSetting, AuditLog, User, UserRole
-from app.services import watchlist_store
-from app.services.traded_value_universe import top_traded
-from app.services.trading_calendar import MARKET_TIMEZONE
+from app.services import watchlist_refresh, watchlist_store
+from app.services.trading_calendar import MARKET_TIMEZONE, load_trading_calendar
 from app.services.trading_symbols import resolve_script_names
 
 router = APIRouter(prefix="/watchlist", tags=["Watchlist"])
@@ -32,6 +31,14 @@ class BenchmarkOption(BaseModel):
     name: str
 
 
+class RefreshStatus(BaseModel):
+    """The list of NSE's 500 most traded shares: see ``app.services.watchlist_refresh``."""
+
+    automatic: bool
+    as_of: str
+    short_history: list[str]  # symbols without enough 1-minute candles for a volume rule
+
+
 class WatchlistView(BaseModel):
     source: str  # "screen" or "server file"
     benchmark: str
@@ -46,9 +53,7 @@ class WatchlistView(BaseModel):
     live_instruments: list[str] | None = None
     # The NIFTY 200 members, so the screen can add them all for paper strategies.
     nifty200: list[ShareView] = []
-    # The most traded shares, offered for paper, and the date they were ranked to.
-    top_traded: list[ShareView] = []
-    top_traded_as_of: str | None = None
+    refresh: RefreshStatus
 
 
 class SearchResult(BaseModel):
@@ -88,13 +93,7 @@ async def _view(session, settings) -> WatchlistView:  # noqa: ANN001
     names = await resolve_script_names(session, keys)
     benchmark = effective.upstox_nifty_benchmark_key
     live = watchlist_store.live_eligible(saved)
-    top_keys, top_as_of = top_traded()
-    # Only shares the broker's own list knows; an unknown key would be refused on save.
-    top_shares = [
-        ShareView(**share, live_eligible=live is None or share["instrument_key"] in live)
-        for share in await watchlist_store.describe(list(top_keys))
-        if share["known"]
-    ]
+    refresh = await watchlist_refresh.status(session)
     shares = []
     for share in await watchlist_store.describe(keys, names):
         shares.append(ShareView(**share, live_eligible=live is None or share["instrument_key"] in live))
@@ -114,8 +113,11 @@ async def _view(session, settings) -> WatchlistView:  # noqa: ANN001
             )
             for member in watchlist_store.nifty200()
         ],
-        top_traded=top_shares,
-        top_traded_as_of=top_as_of,
+        refresh=RefreshStatus(
+            automatic=refresh["automatic"],
+            as_of=refresh["as_of"],
+            short_history=[s.symbol for s in shares if s.instrument_key in set(refresh["short_history"])],
+        ),
         source="screen" if saved else "server file",
         benchmark=benchmark,
         benchmark_name=watchlist_store.BENCHMARKS.get(benchmark, benchmark.split("|", 1)[-1]),
@@ -209,4 +211,73 @@ async def use_server_file(
         await session.delete(row)
         session.add(AuditLog(user_id=user.id, event_type="watchlist.reset_to_env", metadata_json={}))
         await session.commit()
+    return await _view(session, settings)
+
+
+class RefreshPreview(BaseModel):
+    as_of: str
+    added: list[ShareView]
+    removed: list[ShareView]
+    count: int
+
+
+class RefreshRequest(BaseModel):
+    as_of: str  # the date the preview showed
+    reason: str = Field(min_length=1, max_length=300)
+    confirm: bool = False
+
+
+class AutomaticRequest(BaseModel):
+    enabled: bool
+
+
+@router.post("/refresh/preview", response_model=RefreshPreview)
+async def preview_refresh(
+    session: DbSession, settings: AppSettings, _: User = Depends(require_roles(UserRole.ADMIN))
+) -> RefreshPreview:
+    """Rank from NSE's files and show what would change. Saves nothing."""
+    try:
+        change = await watchlist_refresh.plan(session, await load_trading_calendar(session, settings))
+    except watchlist_refresh.RefreshError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    names = await resolve_script_names(session, change.removed)
+    return RefreshPreview(
+        as_of=change.as_of.isoformat(),
+        added=[ShareView(**s, live_eligible=False) for s in await watchlist_store.describe(change.added)],
+        removed=[ShareView(**s, live_eligible=False) for s in await watchlist_store.describe(change.removed, names)],
+        count=len(change.instruments),
+    )
+
+
+@router.post("/refresh", response_model=WatchlistView)
+async def apply_refresh(
+    request: RefreshRequest,
+    background: BackgroundTasks,
+    session: DbSession,
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> WatchlistView:
+    """Save the previewed refresh, then load the new shares' candles in the background."""
+    if not request.confirm:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Confirm the change first.")
+    calendar = await load_trading_calendar(session, settings)
+    try:
+        change = await watchlist_refresh.plan(session, calendar)
+        if change.as_of.isoformat() != request.as_of:
+            raise watchlist_refresh.RefreshError("NSE has a newer day now. Refresh again to see it.")
+        await watchlist_refresh.apply_plan(session, change, user=user, reason=request.reason)
+    except watchlist_refresh.RefreshError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    background.add_task(watchlist_refresh.fill_history_quietly, settings, calendar)
+    return await _view(session, settings)
+
+
+@router.put("/refresh/automatic", response_model=WatchlistView)
+async def set_automatic_refresh(
+    request: AutomaticRequest,
+    session: DbSession,
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> WatchlistView:
+    await watchlist_refresh.set_automatic(session, request.enabled, user)
     return await _view(session, settings)

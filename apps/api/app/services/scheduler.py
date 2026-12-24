@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from html import escape
 
 import structlog
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -256,7 +257,7 @@ def _make_fyers_refresh_job(settings: Settings, calendar: TradingCalendar):
             expires_at = await fyers_auth.refresh_access_token(effective)
         except fyers_auth.FyersAuthError as exc:
             await _persist_audit("scheduler.fyers_refresh_failed", {"error": str(exc)})
-            await _send_fyers_alert(settings, f"🚨 <b>FYERS TOKEN REFRESH FAILED</b>\n\n⚠️ {exc}")
+            await _send_alert(settings, f"🚨 <b>FYERS TOKEN REFRESH FAILED</b>\n\n⚠️ {exc}")
             return
         await _persist_audit("scheduler.fyers_refreshed", {"expires_at": expires_at.isoformat()})
         lines = [
@@ -270,12 +271,12 @@ def _make_fyers_refresh_job(settings: Settings, calendar: TradingCalendar):
                 f"⚠️ The refresh token runs out {refresh_until.astimezone(MARKET_TIMEZONE):%d-%b %I:%M %p} IST. "
                 "Log in to Fyers from Settings > Connections before then."
             )
-        await _send_fyers_alert(settings, "\n".join(lines))
+        await _send_alert(settings, "\n".join(lines))
 
     return _job
 
 
-async def _send_fyers_alert(settings: Settings, text: str) -> None:
+async def _send_alert(settings: Settings, text: str) -> None:
     try:
         from app.services.telegram import TelegramNotificationService
         from app.services.telegram_config import configured_settings
@@ -284,7 +285,7 @@ async def _send_fyers_alert(settings: Settings, text: str) -> None:
         if effective.telegram_is_configured:
             await TelegramNotificationService(effective).send_message(text, parse_mode="HTML")
     except Exception as exc:  # noqa: BLE001 - an alert failure never fails the job
-        logger.warning("scheduler.fyers_alert_failed", error=str(exc))
+        logger.warning("scheduler.alert_failed", error=str(exc))
 
 
 def _make_job_func(settings: Settings, calendar: TradingCalendar):
@@ -835,6 +836,27 @@ def _make_watchlist_daily_job(settings: Settings, calendar: TradingCalendar):
     return _job
 
 
+def _make_watchlist_refresh_job(settings: Settings, *, last_try: bool):
+    """The paper watchlist moved to NSE's current top 500 (``watchlist_refresh``). Never raises.
+
+    A failure is announced on the last try only: NSE's file is sometimes late, and the next run picks it up.
+    """
+
+    async def _job() -> None:
+        from app.services.watchlist_refresh import run_scheduled
+
+        try:
+            message = await run_scheduled(settings)
+        except Exception as exc:  # noqa: BLE001 - a data job must not take the scheduler down
+            logger.warning("scheduler.watchlist_refresh_failed", error=f"{type(exc).__name__}: {exc}")
+            await _persist_audit("scheduler.watchlist_refresh_failed", {"error": type(exc).__name__})
+            message = f"⚠️ The watchlist was not refreshed: {escape(str(exc))}" if last_try else None
+        if message:
+            await _send_alert(settings, message)
+
+    return _job
+
+
 def _make_official_candles_job(settings: Settings, calendar: TradingCalendar):
     """Today's stored 1-minute candles rewritten from the official ones. Never raises."""
 
@@ -1365,6 +1387,23 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         misfire_grace_time=3600,
         max_instances=1,
     )
+
+    # The paper watchlist follows NSE's most traded shares. NSE publishes the day's
+    # file by about 6:30 PM, so 6:45 PM; 8:45 PM and 8:33 AM only act if that failed.
+    # The scanner takes a list saved before 9:00 AM the same day.
+    for job_id, hour, minute, last_try in (
+        ("watchlist_refresh_evening", "18,20", 45, False),
+        ("watchlist_refresh_morning", "8", 33, True),
+    ):
+        scheduler.add_job(
+            _make_watchlist_refresh_job(settings, last_try=last_try),
+            trigger=CronTrigger(day_of_week="mon-fri", hour=hour, minute=minute, timezone="Asia/Kolkata"),
+            id=job_id,
+            name=f"Watchlist refresh from NSE ({hour}:{minute} IST)",
+            replace_existing=True,
+            misfire_grace_time=1200,
+            max_instances=1,
+        )
 
     # After the 8:30 login and before the open: the previous close of every
     # watchlist share, which the scanner needs for its gap.

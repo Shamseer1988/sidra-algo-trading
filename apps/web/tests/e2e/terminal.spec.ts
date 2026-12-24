@@ -4019,6 +4019,7 @@ test.describe("Subscriptions", () => {
     applies: "A change saved now applies from the next trading day; today's scan keeps the list it started with.",
     max_shares: 100,
     updated_at: null,
+    refresh: { automatic: true, as_of: "2026-12-16", short_history: [] },
   };
 
   async function mockWatchlist(page: Page) {
@@ -4082,6 +4083,43 @@ test.describe("Subscriptions", () => {
       // No live list was ever set here, so the screen sends null: the server keeps the previous list.
       live_instruments: null,
     });
+  });
+
+  test("a refresh shows what comes in and goes out, and saves only after a yes", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockWatchlist(page);
+    const calls: { url: string; body: unknown }[] = [];
+    await page.route("**/api/v1/watchlist/refresh/preview", async (route) => {
+      await route.fulfill({
+        json: {
+          as_of: "2026-12-24",
+          count: 2,
+          added: [{ instrument_key: "NSE_EQ|INE927D01051", symbol: "JBMA", name: "JBM Auto Ltd.", in_nifty200: false, known: true, sector: "AUTO" }],
+          removed: [VIEW.shares[1]],
+        },
+      });
+    });
+    await page.route(/\/api\/v1\/watchlist\/refresh(\/automatic)?$/, async (route) => {
+      calls.push({ url: route.request().url(), body: route.request().postDataJSON() });
+      await route.fulfill({ json: { ...VIEW, source: "screen", refresh: { automatic: false, as_of: "2026-12-24", short_history: ["JBMA"] } } });
+    });
+    await page.goto("/");
+    await go(page, "Scanner & Universe", "Watchlist");
+    const panel = page.getByTestId("watchlist-refresh");
+    await expect(panel).toContainText("Ranked to 2026-12-16");
+    await panel.getByRole("button", { name: "Refresh the top 500 from NSE" }).click();
+    const confirm = page.getByTestId("refresh-confirm");
+    await expect(confirm).toContainText("JBMA");
+    await expect(confirm).toContainText("TCS");
+    expect(calls).toHaveLength(0);
+    await shot(page, "watchlist-refresh-confirm");
+    await confirm.getByRole("button", { name: "Yes, refresh the watchlist" }).click();
+    await expect(panel).toContainText("Ranked to 2026-12-24");
+    await expect(panel).toContainText("Not enough past volume yet");
+    expect(calls[0].body).toMatchObject({ as_of: "2026-12-24", confirm: true });
+    await panel.getByLabel("Refresh by itself on trading days at 6:45 PM").click();
+    await expect.poll(() => calls.length).toBe(2);
+    expect(calls[1].body).toEqual({ enabled: true });
   });
 
   test("a share already listed cannot be added twice, and a viewer cannot change anything", async ({ page }) => {
