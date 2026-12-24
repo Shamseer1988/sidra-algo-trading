@@ -273,7 +273,11 @@ async def test_the_account_badge_names_the_portfolio_only_when_it_sends_orders(m
     monkeypatch.setattr(portfolio_live, "live_settings", lambda _s: _async(settings))
     monkeypatch.setattr(portfolio_live, "current_plan", lambda _s: _async(plan))
     monkeypatch.setattr(live_execution_gateway, "selected_live_broker", lambda *_a: _async("UPSTOX"))
-    monkeypatch.setattr(live_execution_gateway, "upstox_account_for", lambda _s, desk="INTRADAY": _async("2" if desk == "SWING" else "1"))
+    monkeypatch.setattr(
+        live_execution_gateway,
+        "upstox_account_for",
+        lambda _s, desk="INTRADAY": _async("2" if desk == "SWING" else "1"),
+    )
     assert await routes._account_roles("1") == {"1": ["Intraday", "Market data"], "2": [badge]}
     jobs = {role.job: role for role in await routes._roles("Account 1")}
     if badge == "Swing":

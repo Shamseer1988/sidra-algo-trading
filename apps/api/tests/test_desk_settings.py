@@ -144,7 +144,9 @@ async def test_what_cannot_be_read_is_needed():
 
 async def test_the_order_lookup_runs_on_the_real_tables():
     async with SessionLocal() as session:
-        found = await desk_accounts._orders_to_look_after(session, SWING_DESK, desk_accounts.datetime.now(desk_accounts.UTC))
+        found = await desk_accounts._orders_to_look_after(
+            session, SWING_DESK, desk_accounts.datetime.now(desk_accounts.UTC)
+        )
     assert found in (True, False)
 
 
