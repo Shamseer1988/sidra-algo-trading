@@ -9,6 +9,8 @@ refusals are the tests that matter: every input we cannot defend must produce
 import pytest
 
 from app.services.live_symbols import SymbolTranslation, translate_for_order
+from app.services.swing_universe import nifty200
+from app.services.trading_symbols import KNOWN_SCRIPT_SYMBOLS
 
 
 class FakeSession:
@@ -33,6 +35,17 @@ async def test_known_equity_isin_resolves_to_a_series_qualified_symbol() -> None
     assert result.trading_symbol == "RELIANCE-EQ"
     assert result.exchange == "NSE"
     assert result.status == "RESOLVED"
+
+
+def test_every_isin_in_the_static_map_has_the_name_nse_gives_it() -> None:
+    """Britannia's ISIN was written down as KOTAKBANK until 24 December."""
+    listed = {member.instrument_token: member.symbol for member in nifty200()}
+    named = {token: name for token, name in KNOWN_SCRIPT_SYMBOLS.items() if token.startswith("NSE_EQ|")}
+    assert named == {token: listed.get(token) for token in named}
+
+
+async def test_britannia_is_ordered_as_britannia() -> None:
+    assert (await translate("NSE_EQ|INE216A01030")).trading_symbol == "BRITANNIA-EQ"
 
 
 async def test_known_numeric_token_resolves() -> None:
