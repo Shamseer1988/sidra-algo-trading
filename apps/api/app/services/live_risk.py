@@ -55,7 +55,7 @@ from app.core.config import Settings
 from app.db.models import ApplicationSetting, ExecutionReconciliation, LiveOrderSubmission
 from app.services import daily_limits
 from app.services.broker_adapter import BrokerAdapter, BrokerOrder, BrokerOrderDescription
-from app.services.desks import INTRADAY_DESK, SWING_DESK, desk_enabled, normalise_desk
+from app.services.desks import INTRADAY_DESK, SWING_DESK, desk_allows_live, desk_enabled, normalise_desk
 from app.services.live_readiness import inspect_live_readiness
 from app.services.trade_counter import (
     LIVE_COMMITTED_STATUSES,
@@ -964,6 +964,10 @@ async def authorize_live_order(
             # second lock, for an approval answered after the switch went off.
             checks.append(
                 LiveRiskCheck("desk", False, "Intraday trading is switched off in Settings; no new intraday entries.")
+            )
+        elif desk == INTRADAY_DESK and not desk_allows_live(controls, INTRADAY_DESK):
+            checks.append(
+                LiveRiskCheck("desk", False, "The intraday desk is Paper only in Settings; no real order is sent.")
             )
         if desk == INTRADAY_DESK:
             checks.append(await _drawdown_breaker_check(session, controls))

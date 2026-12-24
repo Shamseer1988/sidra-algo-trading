@@ -37,7 +37,7 @@ from app.core.logging import configure_logging
 from app.db.models import ApplicationSetting, CorporateEvent, SwingPaperPosition
 from app.db.session import SessionLocal
 from app.services.charges import swing_cost_model
-from app.services.desks import SWING_DESK, desk_enabled
+from app.services.desks import SWING_DESK, desk_allows_paper
 from app.services.market_calculations import MARKET_TIMEZONE
 from app.services.swing_data import (
     adjust_for_events,
@@ -80,9 +80,10 @@ def last_final_day(now: datetime):  # noqa: ANN201
 
 
 async def swing_enabled() -> bool:
+    """Whether the paper desk plans new trades: the desk is on, and not Live only."""
     async with SessionLocal() as session:
         row = await session.get(ApplicationSetting, TRADING_KEY)
-    return desk_enabled(row.value if row and isinstance(row.value, dict) else {}, SWING_DESK)
+    return desk_allows_paper(row.value if row and isinstance(row.value, dict) else {}, SWING_DESK)
 
 
 async def live_active() -> bool:
