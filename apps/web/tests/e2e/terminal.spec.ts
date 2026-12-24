@@ -2343,7 +2343,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(await tabs("Intraday")).toHaveText(["Dashboard", "Scanner", "Strategies", "Orders", "Reports", "Risk", "Settings"]);
     await expect(await tabs("Swing")).toHaveText(["Dashboard", "Tomorrow's plan", "Live desk", "Reports", "Backtest", "Settings"]);
     await expect(await tabs("Portfolio")).toHaveText(["Dashboard", "Month plan", "Books", "Reports", "Research", "Settings"]);
-    await expect(await tabs("Manual")).toHaveText(["Today", "Ideas", "Watchlist", "Holdings", "Orders", "Data", "Settings"]);
+    await expect(await tabs("Manual")).toHaveText(["Today", "Ideas", "Watchlist", "Holdings", "Orders", "Scorecard", "Data", "Settings"]);
     await expect(await tabs("Admin")).toHaveText(["System health", "Diagnostics", "Audit log"]);
   });
 
@@ -4175,7 +4175,7 @@ const PHONE_SCREENS = [
   "orders/orders", "orders/positions", "history/trades", "reports/calendar", "reports/strategies", "reports/quality", "risk",
   "research/studies", "research/data", "swing/portfolio", "swing/plan", "swing/live", "swing/history", "swing/backtest",
   "settings/setup", "settings/general", "settings/intraday", "settings/connections", "settings/charges", "settings/users",
-  "manual/today", "manual/ideas", "manual/watchlist", "manual/holdings", "manual/orders", "manual/data", "manual/settings",
+  "manual/today", "manual/ideas", "manual/watchlist", "manual/holdings", "manual/orders", "manual/scorecard", "manual/data", "manual/settings",
   "diagnostics", "system", "audit",
 ];
 
@@ -5135,7 +5135,23 @@ test.describe("Background refresh", () => {
 const MANUAL_SETTINGS = {
   enabled: false, capital: 500000, risk_per_trade_percent: 0.75, max_position_percent: 20, max_sector_percent: 30, max_open_risk_percent: 4,
   monthly_loss_stop_percent: 6, max_positions: 7, invested_strong_percent: 90, invested_range_percent: 50, invested_weak_percent: 20,
-  max_turnover_percent: 1, universe: "WATCHLIST", candidates: 40, max_ideas: 5, max_holding_days: 15, ai_model: "claude-sonnet-5-6", ai_web_search: true,
+  max_turnover_percent: 1, universe: "WATCHLIST", candidates: 40, max_ideas: 5, max_holding_days: 15, ai_model: "claude-sonnet-5-6", ai_web_search: true, telegram: true,
+};
+const SCORE = { count: 6, won: 2, average: -0.12, total: -0.72, best: 1.9, worst: -1.1, range: null };
+const NO_SCORE = { count: 0, won: 0, average: null, total: 0, best: null, worst: null, range: null };
+const MANUAL_VERSION = {
+  model: "claude-sonnet-5-6", prompt: "2026-12-24.2", first: "2026-12-28", last: "2027-01-08", ideas: 14, ends: { TARGET: 2, STOP: 4, PENDING: 3, ACTIVE: 2, EXPIRED: 3 }, results: SCORE,
+  confidence: [{ level: "HIGH", ...NO_SCORE }, { level: "MEDIUM", ...SCORE }, { level: "LOW", ...NO_SCORE }],
+  against: { others: { count: 4, ideas: 0.2, yardstick: 0.05 }, nifty: { count: 6, ideas: -0.6, yardstick: 0.4 } },
+  progress: { trades: 6, enough_trades: 100, days: 14, enough_days: 91, ready: false },
+};
+const MANUAL_SCORECARD = {
+  since: "2026-12-24", refused: 2, not_counted: 1, versions: [MANUAL_VERSION, { ...MANUAL_VERSION, prompt: "2026-12-24.1", first: "2026-12-24", last: "2026-12-24", ideas: 3 }],
+  groups: { ai: SCORE, taken: SCORE, left: NO_SCORE, your_ai_trades: { ...SCORE, rupees: -2150 }, your_own_trades: { ...NO_SCORE, rupees: 0 }, swing_desk: SCORE },
+};
+const MANUAL_FUNDAMENTALS = {
+  day: "2026-12-24", file: "Uploaded december.csv", state: "GOOD", listed: 506, covered: 504, missing: ["JPL", "HUBTOWN"], columns: [{ label: "ROE %", also: ["Return on equity"] }, { label: "Pledged %", also: ["Pledged percentage"] }],
+  report: { columns: ["ROE %", "Pledged %"], ignored_columns: ["Name"], not_in_list: 3, unreadable: 1 },
 };
 
 const MANUAL_VIEW = { stance: "STRONG", view: "Most shares are above their averages.", global_cues: "US markets rose overnight.", sources: [{ title: "Markets wrap", url: "https://example.com/wrap", host: "example.com" }] };
@@ -5143,7 +5159,7 @@ const MANUAL_IDEA = {
   id: "i1", day: "2026-12-24", symbol: "INFY", sector: "Information Technology", status: "PENDING", entry_type: "TRIGGER", entry: 1500, stop: 1450, target: 1610, valid_until: "2026-12-31", r: null,
   detail: {
     why: "Large order and a rising sector.", wait_for: "A move above the 20-day high.", risks: "A weak US market.", close: 1480, capital: 500000, quantity: 66, reward: 2.1, confidence: "MEDIUM", holding_days: 10,
-    refused: [], notes: ["The app does not know the next results date; check it before buying."],
+    fundamentals: { roe_percent: 28.4, pledged_percent: 0 }, refused: [], notes: ["The app does not know the next results date; check it before buying."],
     news: [{ id: "N1", day: "2026-12-24", headline: "Order win", url: "https://nsearchives.nseindia.in/x.pdf" }], sources: [{ title: "Order report", url: "https://example.com/order", host: "example.com" }],
   },
 };
@@ -5195,6 +5211,8 @@ const MANUAL_BOOK = {
 };
 
 async function mockManual(page: Page) {
+  await page.route("**/api/v1/manual-desk/scorecard", (route: Route) => route.fulfill({ json: MANUAL_SCORECARD }));
+  await page.route("**/api/v1/manual-desk/fundamentals", (route: Route) => route.fulfill({ json: MANUAL_FUNDAMENTALS }));
   await page.route("**/api/v1/manual-desk/book", (route: Route) => route.fulfill({ json: MANUAL_BOOK }));
   await page.route("**/api/v1/manual-desk/shares", (route: Route) => route.fulfill({ json: [MANUAL_REVIEW.share] }));
   await page.route("**/api/v1/manual-desk/analysis", (route: Route) => route.fulfill({ json: MANUAL_ANALYSIS }));
@@ -5241,6 +5259,49 @@ async function mockManual(page: Page) {
 }
 
 test.describe("Manual Desk", () => {
+  test("the scorecard says how little a few results mean, and never mixes versions", async ({ page }) => {
+    await setupMockRoutes(page, "VIEWER");
+    await mockManual(page);
+    await page.goto("/#manual/scorecard");
+    const now = page.getByTestId("manual-score-now");
+    await expect(now).toContainText("Too early");
+    await expect(now).toContainText("6 of 100");
+    await expect(page.getByTestId("manual-score-against")).toContainText("+0.05R");
+    await expect(page.getByTestId("manual-score-groups")).toContainText("−₹2,150");
+    await expect(page.getByTestId("manual-score-versions")).toContainText("2026-12-24.1");
+    await shot(page, "manual-scorecard");
+    const enough = { ...MANUAL_VERSION, results: { ...SCORE, count: 120, average: 0.3, range: [0.1, 0.5] }, progress: { ...MANUAL_VERSION.progress, trades: 120, days: 100, ready: true }, against: { ...MANUAL_VERSION.against, others: { count: 120, ideas: 0.3, yardstick: 0.35 } } };
+    await page.route("**/api/v1/manual-desk/scorecard", (route: Route) => route.fulfill({ json: { ...MANUAL_SCORECARD, versions: [enough] } }));
+    await page.reload();
+    await expect(now).toContainText("the other shares on its list did as well");
+  });
+
+  test("a fundamentals file is uploaded, and a bad one is explained", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockManual(page);
+    const sent: Record<string, unknown>[] = [];
+    let bad = false;
+    await page.route("**/api/v1/manual-desk/fundamentals", (route: Route) => {
+      if (route.request().method() === "GET") return route.fulfill({ json: MANUAL_FUNDAMENTALS });
+      sent.push(route.request().postDataJSON() as Record<string, unknown>);
+      return bad ? route.fulfill({ status: 409, json: { detail: "No column names the share." } }) : route.fulfill({ status: 201, json: { detail: "Figures saved for 504 of 506 shares." } });
+    });
+    await page.goto("/#manual/data");
+    const panel = page.getByTestId("manual-fundamentals");
+    await expect(panel).toContainText("504 of 506");
+    const file = (text: string) => ({ name: "december.csv", mimeType: "text/csv", buffer: Buffer.from(text) });
+    await panel.locator("input[type=file]").setInputFiles(file("Symbol,ROE %\nINFY,28\n"));
+    await expect(page.getByText("Figures saved for 504 of 506 shares.")).toBeVisible();
+    expect(sent[0]).toEqual({ filename: "december.csv", text: "Symbol,ROE %\nINFY,28\n" });
+    bad = true;
+    await panel.locator("input[type=file]").setInputFiles(file("x"));
+    await expect(panel.getByRole("alert")).toContainText("No column names the share. Nothing was changed.");
+    const download = page.waitForEvent("download");
+    await panel.getByRole("button", { name: "Empty file" }).click();
+    expect((await download).suggestedFilename()).toBe("manual-desk-fundamentals.csv");
+    await shot(page, "manual-fundamentals");
+  });
+
   test("Today shows each source's state, the facts, and only a safe link", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await mockManual(page);

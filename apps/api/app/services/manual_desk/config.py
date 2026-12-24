@@ -41,6 +41,8 @@ class ManualDeskSettings(BaseModel):
     max_holding_days: int = Field(default=15, ge=5, le=30)
     ai_model: Literal["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"] = "claude-sonnet-5-6"
     ai_web_search: bool = True
+    # Plans, warnings and paper trades on Telegram.
+    telegram: bool = True
 
     @model_validator(mode="after")
     def consistent(self) -> ManualDeskSettings:

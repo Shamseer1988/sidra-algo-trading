@@ -12,7 +12,17 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
 from app.db.models import ApplicationSetting, AuditLog, User, UserRole
-from app.services.manual_desk import briefs, collect, config, history, paper, tickets, universe
+from app.services.manual_desk import (
+    briefs,
+    collect,
+    config,
+    fundamentals,
+    history,
+    paper,
+    scorecard,
+    tickets,
+    universe,
+)
 from app.services.settings_history import record_revision, summarise
 
 router = APIRouter(prefix="/manual-desk", tags=["Manual Desk (paper)"])
@@ -99,6 +109,47 @@ async def fetch_history(
     await session.commit()
     background.add_task(history.fetch, settings)
     return {"detail": "Fetching daily candles."}
+
+
+class FundamentalsFile(BaseModel):
+    filename: str = Field(max_length=200)
+    text: str = Field(min_length=1, max_length=3_000_000)
+
+
+@router.get("/fundamentals")
+async def fundamentals_state(session: DbSession, settings: AppSettings, _: CurrentUser) -> dict:
+    """The company figures in use, their age, and the shares they do not cover."""
+    return await fundamentals.view(session, await universe.shares(session, settings, await config.load(session)))
+
+
+@router.post("/fundamentals", status_code=status.HTTP_201_CREATED)
+async def upload_fundamentals(
+    request: FundamentalsFile,
+    session: DbSession,
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """Keep a CSV file of company figures. A file that cannot be read changes nothing."""
+    shares = await universe.shares(session, settings, await config.load(session))
+    try:
+        saved = await fundamentals.save(session, request.text, request.filename, shares)
+    except fundamentals.FundamentalsError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    session.add(
+        AuditLog(
+            user_id=user.id,
+            event_type="manual_desk.fundamentals_uploaded",
+            metadata_json={"filename": request.filename, "shares": saved["shares"]},
+        )
+    )
+    await session.commit()
+    return {"detail": f"Figures saved for {saved['shares']} of {len(shares)} shares."}
+
+
+@router.get("/scorecard")
+async def score(session: DbSession, _: CurrentUser) -> dict:
+    """How the AI's ideas and the paper trades have done, beside what they are measured against."""
+    return await scorecard.view(session)
 
 
 class AnalysisRequest(BaseModel):

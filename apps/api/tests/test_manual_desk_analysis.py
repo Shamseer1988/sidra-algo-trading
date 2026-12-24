@@ -547,6 +547,28 @@ async def test_an_evening_without_picks_is_told_once_with_the_reason(desk, monke
     assert await briefs.tell_if_missing(desk) is False
 
 
+async def test_a_finished_plan_is_told_and_a_fault_in_telling_keeps_the_plan(desk, monkeypatch):
+    sent = []
+
+    async def send(settings, text):  # noqa: ANN001, ARG001
+        sent.append(text)
+        return True
+
+    monkeypatch.setattr(briefs.notify, "send", send)
+    await _ready(desk)
+    await briefs.start(desk, "DAILY")
+    await _reply(desk, await _job(desk), ok=True, output=_answer(ideas=[_idea("SHARE0")]))
+    assert len(sent) == 1 and "SHARE0: buy" in sent[0]
+
+    def broken(brief, ideas):  # noqa: ANN001, ARG001
+        raise ValueError
+
+    monkeypatch.setattr(briefs.notify, "plan_text", broken)
+    await briefs.start(desk, "DAILY")
+    view = await _reply(desk, await _job(desk), ok=True, output=_answer(ideas=[_idea("SHARE1")]))
+    assert view["last_run"]["status"] == "DONE" and len(sent) == 1
+
+
 # --- the day's prices -----------------------------------------------------------------------
 
 # Wednesday 23 and Thursday 24 December 2026 are sessions; Friday 25 is a holiday.

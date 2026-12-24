@@ -90,6 +90,7 @@ export const workspaceTabs: Partial<Record<WorkspaceId, WorkspaceTab[]>> = {
     { id: "watchlist", label: "Watchlist" },
     { id: "holdings", label: "Holdings" },
     { id: "orders", label: "Orders" },
+    { id: "scorecard", label: "Scorecard" },
     { id: "data", label: "Data" },
     { id: "settings", label: "Settings" },
   ],

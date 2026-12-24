@@ -16,7 +16,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import ManualIdea
+from app.db.models import CorporateEvent, ManualIdea
 from app.services.manual_desk import facts, history
 from app.services.market_calculations import CompletedCandle
 from app.services.swing_backtest import CostModel
@@ -100,6 +100,43 @@ def replay(
     return Outcome(PENDING, "Waiting for the entry price.")
 
 
+def follow(
+    idea: ManualIdea,
+    bars: Sequence[CompletedCandle],
+    confirmed: Sequence[CorporateEvent],
+    *,
+    entry: Decimal,
+    stop: Decimal,
+    target: Decimal,
+    quantity: int,
+) -> tuple[Outcome, Decimal, Decimal | None]:
+    """Replay a plan given with ``idea``, on its own share or another's, over ``bars`` as stored.
+
+    Returns the outcome, the split factor since the idea and the last close.
+    """
+    factor = Decimal("1")
+    for event in adjustments(bars, confirmed):
+        if bars and idea.session_date < event.ex_date <= bars[-1].session_date:
+            factor *= event.price_factor
+    later = [bar for bar in facts.adjust_all(list(bars), confirmed) if bar.session_date > idea.session_date]
+    # A session that had opened when the idea was given could not have been traded on it.
+    after = [bar for bar in later if bar.opened_at > idea.created_at]
+    last = after[-1].close if after else None
+    if any(bar.closed_at <= idea.created_at for bar in later):
+        return Outcome("EXPIRED", OLD_PRICES), factor, last
+    outcome = replay(
+        idea.entry_type,
+        entry / factor,
+        stop / factor,
+        target / factor,
+        max(1, int(quantity * factor)),
+        idea.valid_until,
+        int(idea.detail.get("holding_days", 15)),
+        after,
+    )
+    return outcome, factor, last
+
+
 async def update(session: AsyncSession, recent: Mapping[str, list[CompletedCandle]] | None = None) -> int:
     """Replay every open buy idea. The caller commits. ``recent`` is ``history.recent_candles``."""
     ideas = (
@@ -113,29 +150,15 @@ async def update(session: AsyncSession, recent: Mapping[str, list[CompletedCandl
     confirmed = await confirmed_adjustments_many(session, tokens)
     for idea in ideas:
         bars = history.with_recent(raw[idea.instrument_token], (recent or {}).get(idea.instrument_token, ()))
-        factor = Decimal("1")
-        for event in adjustments(bars, confirmed[idea.instrument_token]):
-            if bars and idea.session_date < event.ex_date <= bars[-1].session_date:
-                factor *= event.price_factor
-        restated = facts.adjust_all(bars, confirmed[idea.instrument_token])
-        later = [bar for bar in restated if bar.session_date > idea.session_date]
-        # A session that had opened when the idea was given could not have been traded on it.
-        after = [bar for bar in later if bar.opened_at > idea.created_at]
-        old = any(bar.closed_at <= idea.created_at for bar in later)
         detail = dict(idea.detail or {})
-        outcome = (
-            Outcome("EXPIRED", OLD_PRICES)
-            if old
-            else replay(
-                idea.entry_type,
-                idea.entry_price / factor,
-                idea.stop_price / factor,
-                idea.target_price / factor,
-                max(1, int(detail.get("quantity", 1) * factor)),
-                idea.valid_until,
-                int(detail.get("holding_days", 15)),
-                after,
-            )
+        outcome, factor, last = follow(
+            idea,
+            bars,
+            confirmed[idea.instrument_token],
+            entry=idea.entry_price,
+            stop=idea.stop_price,
+            target=idea.target_price,
+            quantity=int(detail.get("quantity", 1)),
         )
         idea.status, idea.outcome_r = outcome.status, outcome.r
         detail["outcome"] = {
@@ -145,7 +168,7 @@ async def update(session: AsyncSession, recent: Mapping[str, list[CompletedCandl
             "entry_price": outcome.entry_price and round(float(outcome.entry_price), 2),
             "exit_day": outcome.exit_day and outcome.exit_day.isoformat(),
             "exit_price": outcome.exit_price and round(float(outcome.exit_price), 2),
-            "last_close": round(float(after[-1].close), 2) if after else None,
+            "last_close": last and round(float(last), 2),
         }
         idea.detail = detail
     return len(ideas)

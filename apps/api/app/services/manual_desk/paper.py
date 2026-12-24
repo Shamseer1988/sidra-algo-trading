@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.db.models import ApplicationSetting, CorporateEvent, ManualFill, ManualIdea, ManualOrder, ManualPosition
 from app.db.session import SessionLocal
-from app.services.manual_desk import config, facts, history, tracking, universe
+from app.services.manual_desk import config, facts, history, notify, tracking, universe
 from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle
 from app.services.swing_backtest import CostModel
 from app.services.swing_data import adjustments, confirmed_adjustments_many, load_daily_many
@@ -44,6 +44,7 @@ ENTRY, BOOK, EXIT, STOP, TARGET = "ENTRY", "BOOK", "EXIT", "STOP", "TARGET"
 LOOKBACK = timedelta(days=400)
 BOOK_AT = 2  # times the risk
 YOU_CANCELLED = "You cancelled it."
+ADVISED = {BOOK: "consider booking half.", EXIT: "consider selling."}
 COSTS = CostModel()
 
 
@@ -186,6 +187,20 @@ class _Share:
             if order.status == PENDING and order.position_id in {p.id for p in self.positions if p.status == CLOSED}:
                 order.status, order.reason = CANCELLED, "The holding was already closed."
 
+    async def _close(self, position: ManualPosition, bar: CompletedCandle, purpose: str, price: Decimal) -> None:
+        reason = "Stop reached." if purpose == STOP else "Target reached."
+        await _sell_now(self.session, position, bar, purpose, price, reason)
+        self._sold(position)
+
+    def _sold(self, position: ManualPosition) -> None:
+        sale = position.detail["sales"][-1]
+        why = {STOP: "stop loss", TARGET: "target", BOOK: "part sale", EXIT: "your exit"}[sale["purpose"]]
+        result = f"{'+' if sale['net'] >= 0 else '-'}Rs {abs(sale['net']):,.0f} after charges"
+        day = date.fromisoformat(sale["day"])
+        self.events.append(
+            f"Sold {sale['quantity']} {position.symbol} at {sale['price']:,.2f}, {day:%d %b} ({why}): {result}"
+        )
+
     async def _buy(self, order: ManualOrder, bar: CompletedCandle) -> None:
         day = bar.session_date
         if order.expires_on and day > order.expires_on:
@@ -237,10 +252,11 @@ class _Share:
             )
         )
         self.positions.append(position)
+        self.events.append(f"Bought {order.quantity} {order.symbol} at {price:,.2f}, {day:%d %b}")
         if bar.low <= position.stop_price:
-            await _sell_now(self.session, position, bar, STOP, position.stop_price, "Stop reached.")
+            await self._close(position, bar, STOP, position.stop_price)
         elif order.order_type == "MARKET" and position.target_price and bar.high >= position.target_price:
-            await _sell_now(self.session, position, bar, TARGET, position.target_price, "Target reached.")
+            await self._close(position, bar, TARGET, position.target_price)
 
     async def _hold(self, position: ManualPosition, bar: CompletedCandle) -> None:
         day = bar.session_date
@@ -256,15 +272,16 @@ class _Share:
                 continue
             quantity = position.open_quantity if order.purpose == EXIT else min(order.quantity, position.open_quantity)
             sell(self.session, position, order, quantity, bar.open, day)
+            self._sold(position)
             if position.status == CLOSED:
                 return
             if order.stop_price and order.stop_price > (position.stop_price or 0):
                 note_change(position, bar.opened_at, order.stop_price, position.target_price)
         stop, target = _levels(position, bar.opened_at)
         if stop and bar.low <= stop:
-            await _sell_now(self.session, position, bar, STOP, min(stop, bar.open), "Stop reached.")
+            await self._close(position, bar, STOP, min(stop, bar.open))
         elif target and bar.high >= target:
-            await _sell_now(self.session, position, bar, TARGET, max(target, bar.open), "Target reached.")
+            await self._close(position, bar, TARGET, max(target, bar.open))
 
 
 def _end(order: ManualOrder) -> None:
@@ -320,13 +337,19 @@ async def results_ahead(session: AsyncSession, tokens: Sequence[str], since: dat
 # --- the run -----------------------------------------------------------------------------
 
 
-async def play(session: AsyncSession, day: date, recent: Mapping[str, list[CompletedCandle]] | None = None) -> None:
-    """Play every session up to ``day`` on every open order and holding. The caller commits."""
+async def play(
+    session: AsyncSession, day: date, recent: Mapping[str, list[CompletedCandle]] | None = None
+) -> list[str]:
+    """Play every session up to ``day`` on every open order and holding. The caller commits.
+
+    Returns what happened, a line each, for the message.
+    """
     await lock(session)
     orders, positions = await pending_orders(session), await open_positions(session)
     tokens = list({row.instrument_token for row in (*orders, *positions)})
+    events: list[str] = []
     if not tokens:
-        return
+        return events
     raw = await load_daily_many(session, tokens, from_date=day - LOOKBACK)
     confirmed = await confirmed_adjustments_many(session, tokens)
     results = await results_ahead(session, tokens, day)
@@ -346,14 +369,22 @@ async def play(session: AsyncSession, day: date, recent: Mapping[str, list[Compl
             # No candle came for its last day (a halted share): it ends all the same.
             if order.status == PENDING and order.expires_on and order.expires_on < day:
                 _end(order)
+            if order.side == "BUY" and order.status in (EXPIRED, CANCELLED) and order.reason != YOU_CANCELLED:
+                share.events.append(f"{order.symbol} was not bought. {order.reason}")
         restated = facts.adjust_all(bars, confirmed[token])
         for position in share.positions:
             if position.status == OPEN and bars:
+                before = position.detail.get("advice") or {}
+                advice = advise(position, restated, results.get(token), most_days)
+                if advice["action"] != before.get("action") and advice["action"] in ADVISED:
+                    share.events.append(f"{position.symbol}: {ADVISED[advice['action']]} {advice['why']}")
                 position.detail = {
                     **position.detail,
                     "last": {"day": bars[-1].session_date.isoformat(), "close": float(bars[-1].close)},
-                    "advice": advise(position, restated, results.get(token), most_days),
+                    "advice": advice,
                 }
+        events += share.events
+    return events
 
 
 async def settle(settings: Settings, now: datetime | None = None) -> date | None:
@@ -374,7 +405,7 @@ async def settle(settings: Settings, now: datetime | None = None) -> date | None
         return day
     recent, missing = await history.unstored(settings, tokens, day, now)
     async with SessionLocal() as session:
-        await play(session, day, recent)
+        events = await play(session, day, recent)
         if not missing:
             row = await session.get(ApplicationSetting, STATE_KEY)
             value = {"through": day.isoformat(), "at": datetime.now(UTC).isoformat()}
@@ -384,4 +415,6 @@ async def settle(settings: Settings, now: datetime | None = None) -> date | None
                 row.value = value
         await session.commit()
     logger.info("manual_desk.paper_played", day=day.isoformat(), shares=len(tokens), missing=len(missing))
+    if events:
+        await notify.send(settings, notify.paper_text(events))
     return day

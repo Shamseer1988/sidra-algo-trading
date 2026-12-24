@@ -26,8 +26,11 @@ const KIND: Record<ManualBrief["kind"], string> = { DAILY: "Daily analysis", MOR
 const VERDICT = { KEEP: { label: "Keep", pill: "status-good" }, CAUTION: { label: "Caution", pill: "status-muted" }, DROP: { label: "Drop", pill: "status-bad" } };
 const ENDED: Partial<Record<ManualIdea["status"], string>> = { TARGET: "Target", STOP: "Stop", TIME: "Time up", EXPIRED: "Not bought" };
 const ENTRY = { MARKET: "Buy at the next open, near", TRIGGER: "Buy when it rises to", LIMIT: "Buy when it falls to" };
-// Fewer finished ideas than this say nothing about whether the AI is any good.
-const ENOUGH = 40;
+
+const FIGURES: [string, string, string][] = [
+  ["sales_growth_3y_percent", "Sales growth", "%"], ["profit_growth_3y_percent", "Profit growth", "%"], ["roe_percent", "ROE", "%"], ["roce_percent", "ROCE", "%"],
+  ["debt_to_equity", "Debt to equity", ""], ["promoter_percent", "Promoters", "%"], ["pledged_percent", "Pledged", "%"], ["pe", "P/E", ""],
+];
 
 const signed = (value: number, unit = "%") => `${value > 0 ? "+" : ""}${value.toFixed(unit === "%" ? 1 : 2)}${unit}`;
 const tone = (value: number) => (value >= 0 ? "text-emerald-300" : "text-rose-300");
@@ -220,7 +223,7 @@ export function IdeasTab({ isAdmin, onMessage }: Props) {
       <Panel
         title="Finished ideas"
         testId="manual-finished"
-        note={closed.length ? `${closed.length} closed, average ${signed(average, "R")} after charges. ${closed.length < ENOUGH ? `Too few to judge the AI: wait for at least ${ENOUGH}.` : ""}` : "R is the result in multiples of the money risked, after charges."}
+        note={closed.length ? `${closed.length} closed, average ${signed(average, "R")} after charges. Scorecard says how much that is worth.` : "R is the result in multiples of the money risked, after charges."}
       >
         {finished.length ? (
           <Paged rows={finished} label="ideas">
@@ -261,6 +264,7 @@ function IdeaCard({ idea, action }: { idea: ManualIdea; action: ReactNode }) {
   const amount = (idea.entry ?? 0) * detail.quantity;
   const risk = ((idea.entry ?? 0) - (idea.stop ?? 0)) * detail.quantity;
   const morning = detail.morning;
+  const figures = FIGURES.filter(([id]) => detail.fundamentals?.[id] !== undefined).map(([id, label, unit]) => `${label} ${detail.fundamentals?.[id]}${unit}`);
   return (
     <article className="rounded-md border border-slate-800 p-4 text-sm" data-testid={`manual-idea-${idea.symbol}`}>
       <header className="flex flex-wrap items-center justify-between gap-2">
@@ -283,6 +287,7 @@ function IdeaCard({ idea, action }: { idea: ManualIdea; action: ReactNode }) {
         <div><dt className="inline font-semibold">Before buying: </dt><dd className="inline">{detail.wait_for}</dd></div>
         <div><dt className="inline font-semibold">What could go wrong: </dt><dd className="inline">{detail.risks}</dd></div>
       </dl>
+      {figures.length ? <p className="mt-3 text-xs text-slate-400">Company, from your file: {figures.join(", ")}.</p> : null}
       <p className="mt-3 text-xs text-slate-400">AI&apos;s confidence: {detail.confidence?.toLowerCase()}. Hold up to {detail.holding_days} trading days. Given {day(idea.day)}.</p>
       {detail.notes.map((note) => <p key={note} className="mt-1 text-xs text-amber-300">{note}</p>)}
       {detail.news?.length ? (

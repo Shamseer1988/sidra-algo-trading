@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.db.models import CorporateEvent, ManualNews
-from app.services.manual_desk import history, nse, universe
+from app.services.manual_desk import fundamentals, history, nse, universe
 from app.services.manual_desk.config import ManualDeskSettings
 from app.services.manual_desk.universe import Share
 from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle
@@ -276,6 +276,7 @@ async def build(
     day = benchmark[-1].session_date
     reference = [bar.session_date for bar in benchmark]
     watched, warning = await _surveillance(session, today)
+    figures_day, figures, figures_warning = await fundamentals.latest(session, today)
     news = defaultdict(list)
     for item in await news_since(session, day - timedelta(days=NEWS_DAYS)):
         news[item.pop("token")].append(item)
@@ -301,6 +302,8 @@ async def build(
             if reason:
                 left_out[reason] += 1
             else:
+                if known := figures.get(share.instrument_token):
+                    row["fundamentals"] = known
                 rows.append(row)
         await asyncio.sleep(0)
     if not rows:
@@ -314,7 +317,8 @@ async def build(
         "market": {**market(benchmark, rows), "flows": await flows(session)},
         "sectors": ranked,
         "shares": choose(rows, ranked, desk.candidates),
-        "warnings": [warning] if warning else [],
+        "fundamentals_day": figures_day and figures_day.isoformat(),
+        "warnings": [text for text in (warning, figures_warning) if text],
     }
 
 
