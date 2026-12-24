@@ -149,10 +149,10 @@ export function StrategyRulesForm({
               onChange={(event) => set("entry_trigger", event.target.value as PaperStrategy["entry_trigger"])}
             >
               <option value="CANDLE_CLOSE">After a 1-minute close below the low</option>
-              <option value="LOW_BREAK">The moment the low breaks (paper only)</option>
+              <option value="LOW_BREAK">The moment the low breaks</option>
             </select>
             <span className="mt-1 block text-[11px] font-normal normal-case tracking-normal text-slate-500">
-              The low is the first 5-minute candle&apos;s. &quot;The moment&quot; can never send a live order.
+              The low is the first 5-minute candle&apos;s. On paper &quot;the moment&quot; fills at the low itself. Live, the order goes out after that minute ends, as a limit no further below the low than the entry slippage cap, so it can miss a fast fall.
             </span>
           </label>
         )}

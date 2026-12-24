@@ -666,6 +666,10 @@ class PaperScannerOrchestrator:
                 "scanner.live_entry_refused", signal_id=str(signal.id), step=outcome.step, detail=outcome.detail
             )
 
+    async def _send_alerts(self, signals: list[PaperSignal]) -> None:
+        for signal in signals:
+            await self._alert(signal)
+
     async def _alert(self, signal: PaperSignal) -> None:
         telegram_settings = await configured_settings(self._settings)
         if not telegram_settings.telegram_is_configured:
@@ -974,7 +978,12 @@ class PaperScannerOrchestrator:
         # Every `return` below still releases it, and a signal that did not get
         # it is recorded with its reason like any other blocked signal rather
         # than checked against limits that cannot yet see the entry in flight.
+        #
+        # Registered before the lock, so it runs after the lock is released: a
+        # slow Telegram must not make the next share's entry wait for it.
+        alerts: list[PaperSignal] = []
         async with AsyncExitStack() as stack:
+            stack.push_async_callback(self._send_alerts, alerts)
             if decision.next_state == SIGNALLED:
                 gate = await stack.enter_async_context(entry_gate(self._redis, candle.session_date))
                 block_reason = (
@@ -983,7 +992,12 @@ class PaperScannerOrchestrator:
                     or await self._signal_block_reason(candle, strategy, decision, controls)
                 )
                 if block_reason:
-                    decision = decision.__class__(next_state=AWAITING, reason=block_reason)
+                    # A busy lock says nothing about the setup, so the share keeps
+                    # its place and is judged again on its next candle. Sending it
+                    # back to the start would lose the day for a strategy that arms
+                    # once: the 5-minute gap fade arms only at 9:20.
+                    next_state = AWAITING if gate.held else prior_state
+                    decision = decision.__class__(next_state=next_state, reason=block_reason)
             await self._redis.set(state_key, decision.next_state, ex=STATE_TTL_SECONDS)
             if decision.next_state != SIGNALLED or decision.side is None:
                 if deferred_evaluations is not None:
@@ -1001,7 +1015,7 @@ class PaperScannerOrchestrator:
             signal = await self._record(candle, decision, indicators, strategy, strategy_snapshot)
             if signal is None:
                 return
-            if strategy.paper_only_entry:
+            if strategy.enters_on_break:
                 paper = await self._reserve_paper(signal, trigger_candle=candle)
             else:
                 paper = await self._reserve_paper(signal)
@@ -1011,11 +1025,10 @@ class PaperScannerOrchestrator:
                     json.dumps({"signal_id": str(signal.id), "at": datetime.now(UTC).isoformat()}),
                     ex=STATE_TTL_SECONDS,
                 )
-                await self._alert(signal)
-            # After the paper record and the paper alert, never before. The
-            # operator's record is the system of record and completes regardless;
-            # this call cannot raise, so a live-path failure costs the live order
-            # and nothing else.
+                alerts.append(signal)
+            # After the paper record, never before. The operator's record is the
+            # system of record and completes regardless; this call cannot raise,
+            # so a live-path failure costs the live order and nothing else.
             #
             # Offered even when the paper engine refused. Until this change a paper
             # refusal returned here, which meant the live account's position,
@@ -1027,7 +1040,7 @@ class PaperScannerOrchestrator:
             # the operator's price band -- it enforces too. What a paper refusal
             # still withholds is a paper order, which is the only thing it was ever
             # about.
-            if not strategy.live_orders or strategy.paper_only_entry:
+            if not strategy.live_orders:
                 # Paper-only strategy: nothing reaches the broker, whatever the
                 # deployment's live settings. Checked before anything else on
                 # the live side so no later condition can route around it.

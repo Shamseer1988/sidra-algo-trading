@@ -35,19 +35,28 @@ instead, because a stop for the wrong size is worse than an alert.
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.db.models import LiveOrderSubmission, PaperSignal
-from app.services.broker_adapter import BUY, OPEN_STATUSES, SELL, STATUS_COMPLETE, BrokerAdapter
+from app.services.broker_adapter import (
+    BUY,
+    OPEN_STATUSES,
+    SELL,
+    STATUS_COMPLETE,
+    TERMINAL_STATUSES,
+    BrokerAdapter,
+)
 from app.services.desks import ExitProductUnknownError, exit_product, normalise_desk
+from app.services.live_order_recovery import IN_FLIGHT_SECONDS, NEEDS_REVIEW
 from app.services.live_orders import (
     ACCEPTED,
+    PREPARED,
     UNKNOWN,
     LiveOrderRequest,
     SubmissionOutcome,
@@ -93,6 +102,49 @@ class ProtectionOutcome:
 def _exit_side(position_is_long: bool) -> str:
     """You close a long by selling and a short by buying."""
     return SELL if position_is_long else BUY
+
+
+# A stop whose placement was never confirmed may still be resting. These rows
+# are looked for in the broker's book, by the tag we chose, like any other.
+UNCONFIRMED_STATUSES = (UNKNOWN, PREPARED, NEEDS_REVIEW)
+STOP_STATUSES = (*LIVE_PLACED_STATUSES, *UNCONFIRMED_STATUSES)
+
+
+def is_same_order(submission: LiveOrderSubmission, order: Any) -> bool:
+    """Is this broker order the one this submission sent? By its number, else by our own tag."""
+    numbers = {str(number) for number in (submission.broker_order_numbers or []) if number}
+    if numbers:
+        return str(order.broker_order_id) in numbers
+    return bool(order.client_order_id) and order.client_order_id == submission.client_order_id
+
+
+def may_be_resting(stop: LiveOrderSubmission, book: list) -> bool:
+    """Is this stop working at the broker, or too new for this book to say?
+
+    A stop placed after the book was read, or still on its way to the broker,
+    is on no line of it. Read as missing, it got a second stop beside it, and
+    when both filled the position reversed. So for ``IN_FLIGHT_SECONDS`` a stop
+    the book does not mention counts as there; after that it does not exist.
+    """
+    rows = [order for order in book if is_same_order(stop, order)]
+    if rows:
+        return any(order.status not in TERMINAL_STATUSES for order in rows)
+    created = stop.created_at
+    if created is None:
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - created).total_seconds() < IN_FLIGHT_SECONDS
+
+
+async def lock_stops(session: AsyncSession, instrument_token: str) -> None:
+    """One stop decision per share at a time, until this session next commits.
+
+    The scanner protects a fresh fill on one machine while the minute sweep
+    repairs stops on another. ``_place_exit`` commits its row before sending, so
+    whoever waited here sees that row when it counts what already covers.
+    """
+    await session.scalar(select(func.pg_advisory_xact_lock(func.hashtext(f"live-stop:{instrument_token}"))))
 
 
 def _net_quantity(raw: Any) -> Decimal | None:
@@ -155,7 +207,7 @@ async def covering_stops(
     rows = (
         await session.scalars(
             select(LiveOrderSubmission).where(
-                LiveOrderSubmission.status.in_(LIVE_PLACED_STATUSES),
+                LiveOrderSubmission.status.in_(STOP_STATUSES),
                 LiveOrderSubmission.created_at >= start,
                 LiveOrderSubmission.created_at < end,
             )
@@ -170,14 +222,16 @@ async def covering_stops(
     ]
     if book is None:
         return stops
-    open_ids = {str(order.broker_order_id) for order in book if order.status in OPEN_STATUSES and order.broker_order_id}
-    return [stop for stop in stops if any(str(number) in open_ids for number in (stop.broker_order_numbers or []))]
+    return [stop for stop in stops if may_be_resting(stop, book)]
 
 
-async def _covered_by_other_trades(
+async def _already_covered(
     session: AsyncSession, adapter: BrokerAdapter, *, signal: PaperSignal, net: Decimal
 ) -> int:
-    """How much of this position other trades' working stops already close."""
+    """How much of this position working stops already close.
+
+    This trade's own included: the minute sweep may have placed one first.
+    """
     try:
         book = await adapter.normalised_orders()
     except Exception as exc:  # noqa: BLE001 - this path must not raise
@@ -192,7 +246,7 @@ async def _covered_by_other_trades(
         start=start,
         end=end,
     )
-    return sum(int(stop.quantity or 0) for stop in stops if stop.paper_signal_id != signal.id)
+    return sum(int(stop.quantity or 0) for stop in stops)
 
 
 async def _place_exit(
@@ -469,21 +523,23 @@ async def _protect(
             return ProtectionOutcome(True, "flat", "The partial fill was closed before a stop was needed.")
         net = after
 
-    # Only the part no other trade's stop already closes. The net quantity is
+    # Only the part no working stop already closes. The net quantity is
     # the whole position on this share, and when an earlier entry on it still
     # has a stop resting, a stop sized to all of it closes the earlier shares
     # twice -- and opens the reverse position when both trigger.
-    covered = await _covered_by_other_trades(session, adapter, signal=signal, net=net)
+    await lock_stops(session, token)
+    covered = await _already_covered(session, adapter, signal=signal, net=net)
     if covered:
         remaining = int(abs(net)) - covered
         logger.info(
-            "live_protection.partly_covered symbol=%s held=%s covered_by_others=%s", symbol, abs(net), covered
+            "live_protection.partly_covered symbol=%s held=%s already_covered=%s", symbol, abs(net), covered
         )
         if remaining <= 0:
+            await session.commit()  # Nothing to place: let go of the lock.
             return ProtectionOutcome(
                 True,
                 "covered",
-                f"{abs(net)} of {symbol} is held and stops already working for earlier trades cover {covered}. "
+                f"{abs(net)} of {symbol} is held and stops already working cover {covered}. "
                 "No further stop was placed, because one more would close more than is held.",
             )
         net = Decimal(remaining) if net > 0 else Decimal(-remaining)

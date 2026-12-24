@@ -4,6 +4,7 @@ Audit finding F-04: the emergency stop blocked new entries but left every
 resting order and open position at the broker.
 """
 
+from dataclasses import replace
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -45,7 +46,8 @@ def world(monkeypatch: pytest.MonkeyPatch):
     import app.services.safety as safety
 
     state = SimpleNamespace(
-        positions=[], book=[], ours=set(), stuck=set(), stopped=[], cancelled=[], exits=[], exit_status="ACCEPTED"
+        positions=[], book=[], ours=set(), stuck=set(), stopped=[], cancelled=[], exits=[], exit_status="ACCEPTED",
+        on_cancel=None,
     )
 
     async def stop(_redis, reason, source, *, session=None):  # noqa: ANN001
@@ -66,6 +68,9 @@ def world(monkeypatch: pytest.MonkeyPatch):
         if number in state.stuck:
             return False, f"{number}: broker refused"
         state.cancelled.append(number)
+        state.book = [replace(o, status="CANCELLED") if o.broker_order_id == number else o for o in state.book]
+        if state.on_cancel is not None:
+            state.on_cancel()
         return True, ""
 
     async def market_exit(_session, _adapter, **kwargs):  # noqa: ANN001
@@ -171,3 +176,21 @@ async def test_the_exit_sweep_stands_aside_while_it_runs(monkeypatch: pytest.Mon
     monkeypatch.setattr(live_exit_manager, "_sweep", never)
     outcome = await live_exit_manager.sweep_live_exits(LIVE, SimpleNamespace())
     assert outcome.ran is False and outcome.step == "close_all"
+
+
+async def test_a_stop_that_fills_while_it_is_cancelled_gets_no_exit_beside_it(world) -> None:
+    world.positions = [position("SBIN", "-40"), position("TCS", "10")]
+    world.book = [order("1", "SBIN"), order("2", "TCS")]
+    world.on_cancel = lambda: setattr(world, "positions", [position("SBIN", "0"), position("TCS", "10")])
+    outcome = await module._close_all(LIVE, reason="test", source="web")
+    assert [item["instrument_token"] for item in world.exits] == ["NSE_EQ|TCS"]
+    assert outcome.complete
+    assert any(line.symbol == "SBIN" and line.action == "SKIPPED" for line in outcome.lines)
+
+
+async def test_an_entry_that_fills_while_it_is_cancelled_is_closed_too(world) -> None:
+    world.book = [order("3", "INFY", client="ours-entry")]
+    world.ours = {"ours-entry"}
+    world.on_cancel = lambda: setattr(world, "positions", [position("INFY", "7")])
+    await module._close_all(LIVE, reason="test", source="web")
+    assert [(item["side"], item["quantity"]) for item in world.exits] == [("SELL", 7)]

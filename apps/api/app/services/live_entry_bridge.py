@@ -42,8 +42,10 @@ when it arrives rather than when it was requested. This module only decides
 whether to *ask*.
 """
 
+import json
 import logging
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
 from typing import Any
@@ -149,6 +151,38 @@ class BridgeOutcome:
     detail: str
 
 
+def _enters_on_break(signal: PaperSignal) -> bool:
+    """The signal's entry is a level the price has already broken (``enters_on_break``)."""
+    snapshot = signal.strategy_snapshot if isinstance(getattr(signal, "strategy_snapshot", None), dict) else {}
+    return (snapshot.get("effective_controls") or {}).get("entry_trigger") == "LOW_BREAK"
+
+
+# Older than this and the last price cannot say where the share is now.
+TICK_MAX_AGE_SECONDS = 30
+
+
+async def _past_its_stop(redis: Redis, signal: PaperSignal) -> str | None:
+    """Why this entry is already over, or None. Never raises.
+
+    A signal is acted on some seconds after its candle closed. If the price has
+    crossed the stop meanwhile, the entry would fill and its stop be refused or
+    hit at once. No fresh price means no opinion: the capped LIMIT and the stop
+    still bound the trade.
+    """
+    try:
+        tick = json.loads(await redis.get(f"market:tick:{signal.instrument_token}") or "null")
+        price = Decimal(str(tick["price"]))
+        seen = datetime.fromisoformat(tick["received_timestamp"])
+        if (datetime.now(UTC) - seen).total_seconds() > TICK_MAX_AGE_SECONDS:
+            return None
+        stop = Decimal(str(signal.stop_price))
+    except Exception:  # noqa: BLE001 - an unreadable price is not a reason to refuse
+        return None
+    if price >= stop if signal.side.upper() == "SHORT" else price <= stop:
+        return f"The price is {price}, already past this trade's stop at {stop}. No order was sent."
+    return None
+
+
 async def _controls(session: AsyncSession) -> Any:
     from app.api.routes.settings import DEFAULT_TRADING_CONTROLS, TRADING_KEY, TradingControls
 
@@ -191,7 +225,9 @@ def _order_request(
 
     Under MARKET nothing is capped, because there is no price on a market order
     to cap. That is the setting that put ₹209 behind a ₹100 budget on 5 October,
-    and the catalogue entry says so.
+    and the catalogue entry says so. An entry on a broken level is always a
+    LIMIT: the price has already left that level when the order goes out, and
+    only the cap keeps it the same trade.
 
     The product follows the signal's desk. For the intraday desk that is the
     leverage switch, exactly as before; a swing entry is DELIVERY whatever the
@@ -205,7 +241,7 @@ def _order_request(
     quantity = scale_quantity(int(signal.quantity), risk_multiplier)
     if quantity <= 0:
         raise ValueError("At the drawdown breaker's reduced size this signal rounds to no shares.")
-    if str(getattr(controls, "live_entry_order_type", "")).upper() != "LIMIT":
+    if str(getattr(controls, "live_entry_order_type", "")).upper() != "LIMIT" and not _enters_on_break(signal):
         return LiveOrderRequest(
             instrument_token=signal.instrument_token,
             side=side,
@@ -536,6 +572,10 @@ async def _offer(
         request = _order_request(signal, controls, tick, breaker.risk_multiplier)
     except ValueError as exc:
         return BridgeOutcome(False, "signal", str(exc))
+
+    over = await _past_its_stop(redis, signal)
+    if over is not None:
+        return BridgeOutcome(False, "signal", over)
 
     try:
         adapter = await live_order_adapter(settings, session)

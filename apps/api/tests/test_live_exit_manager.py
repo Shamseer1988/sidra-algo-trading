@@ -12,6 +12,7 @@ disarmed system with an open position is exactly the state this exists for.
 """
 
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -50,7 +51,15 @@ class FakeAdapter:
 
     async def cancel(self, broker_order_id: str):
         self.cancelled.append(broker_order_id)
-        return (True, "") if self._cancel_ok else (False, "order already gone")
+        if not self._cancel_ok:
+            return False, "order already gone"
+        # As the broker does: the next reading of the book shows it cancelled.
+        if isinstance(self._orders, list):
+            self._orders = [
+                replace(order, status="CANCELLED") if order.broker_order_id == broker_order_id else order
+                for order in self._orders
+            ]
+        return True, ""
 
     async def describe(self, order):  # noqa: ANN001
         return SimpleNamespace(
@@ -250,6 +259,11 @@ def wiring(monkeypatch: pytest.MonkeyPatch):
         return state.session
 
     monkeypatch.setattr(module, "SessionLocal", session_factory)
+
+    async def instant(_seconds):
+        return None
+
+    monkeypatch.setattr(module.asyncio, "sleep", instant)
 
     async def adapter_for(_settings, _session):
         return state.adapter
@@ -1603,3 +1617,197 @@ async def test_an_orphan_whose_exit_fails_is_reported_and_not_called_closed(wiri
     assert (item.step, item.acted) == ("exit_failed", False)
     assert "closed at market" not in item.detail
     assert "close it by hand" in item.detail and "broker said no" in item.detail
+
+
+# --- the books move while the sweep is working -------------------------------
+#
+# Two faults the 24 December audit found. A stop can fill while it is being
+# cancelled, and a stop can be placed by the scanner while the sweep is deciding
+# there is none. Either one left more sold than was held.
+
+
+class MovingAdapter(FakeAdapter):
+    """The books change the moment a cancel arrives."""
+
+    def __init__(self, before, after, *, status="COMPLETE", filled=0, orders=None) -> None:
+        super().__init__([before], orders=orders)
+        self._after = [after] if after is not None else []
+        self._status, self._filled = status, filled
+
+    async def cancel(self, broker_order_id: str):
+        self.cancelled.append(broker_order_id)
+        self._positions = self._after
+        self._orders = [
+            replace(order, status=self._status, filled_quantity=self._filled)
+            if order.broker_order_id == broker_order_id
+            else order
+            for order in self._orders
+        ]
+        return self._status == "CANCELLED", "order already executed"
+
+
+def _at_target(wiring) -> None:
+    wiring.signal = signal(target="2850")
+    wiring.close = Decimal("2840")
+
+
+@pytest.mark.asyncio
+async def test_a_stop_that_fills_during_the_cancel_is_the_exit(wiring) -> None:
+    _at_target(wiring)
+    wiring.adapter = MovingAdapter(position(Decimal("-143")), position(Decimal("0")), filled=143)
+    result = await sweep(wiring)
+    assert wiring.adapter.submitted == []
+    assert result.exits[0].step == "already_flat"
+
+
+@pytest.mark.asyncio
+async def test_a_stop_partly_filled_during_the_cancel_leaves_the_rest_to_close(wiring) -> None:
+    _at_target(wiring)
+    wiring.adapter = MovingAdapter(
+        position(Decimal("-143")), position(Decimal("-43")), status="CANCELLED", filled=100
+    )
+    await sweep(wiring)
+    assert [order.quantity for order in wiring.adapter.submitted] == [43]
+
+
+@pytest.mark.asyncio
+async def test_a_position_that_does_not_show_the_fill_yet_gets_no_exit(wiring) -> None:
+    """The order book says the stop filled, the position book is a moment behind."""
+    _at_target(wiring)
+    wiring.adapter = MovingAdapter(position(Decimal("-143")), position(Decimal("-143")), filled=143)
+    result = await sweep(wiring)
+    assert wiring.adapter.submitted == []
+    assert [item.step for item in result.noteworthy] == ["exit_unsettled"]
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_the_broker_has_not_finished_sends_no_exit(wiring) -> None:
+    _at_target(wiring)
+    wiring.adapter = MovingAdapter(position(Decimal("-143")), position(Decimal("-143")), status="OPEN")
+
+    async def accepted(broker_order_id: str):
+        return True, ""
+
+    wiring.adapter.cancel = accepted
+    result = await sweep(wiring)
+    assert wiring.adapter.submitted == []
+    assert result.exits[0].step == "exit_unsettled"
+
+
+@pytest.mark.asyncio
+async def test_an_orphans_stop_that_fills_during_the_cancel_is_the_exit(wiring) -> None:
+    wiring.signal = None
+    wiring.deadline = "15:00"
+    wiring.adapter = MovingAdapter(_orphan("50"), None, filled=50)
+    with _at_ist(15, 5):
+        result = await sweep(wiring)
+    assert wiring.adapter.submitted == []
+    assert result.exits[0].step == "already_flat"
+
+
+@pytest.mark.asyncio
+async def test_a_trail_whose_stop_fills_during_the_cancel_places_no_new_stop(trailing) -> None:
+    trailing.adapter = MovingAdapter(position(Decimal("-143")), position(Decimal("0")), filled=143)
+    result = await sweep(trailing)
+    assert trailing.moves == []
+    assert result.exits[0].step == "already_flat"
+
+
+def _held_short(wiring, monkeypatch, stop, *, orders=None):
+    calls = []
+
+    async def spy(_session, _adapter, **kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(protected=True, flattened=False, detail="")
+
+    monkeypatch.setattr(module, "protect_position", spy)
+    wiring.signal = signal(target="2700")
+    wiring.stops = [stop]
+    wiring.adapter = FakeAdapter([position(Decimal("-143"))], orders=orders or [])
+    return calls
+
+
+def _unconfirmed(status: str, seconds_ago: float):
+    stop = stop_row(numbers=())
+    stop.status = status
+    stop.created_at = datetime.now(UTC) - timedelta(seconds=seconds_ago)
+    return stop
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["PREPARED", "UNKNOWN"])
+async def test_a_stop_still_on_its_way_gets_no_second_one(wiring, monkeypatch, status) -> None:
+    calls = _held_short(wiring, monkeypatch, _unconfirmed(status, 5))
+    result = await sweep(wiring)
+    assert calls == []
+    assert result.exits[0].step == "holding"
+
+
+@pytest.mark.asyncio
+async def test_a_stop_accepted_after_the_book_was_read_gets_no_second_one(wiring, monkeypatch) -> None:
+    stop = stop_row(numbers=("just-placed",))
+    stop.created_at = datetime.now(UTC)
+    calls = _held_short(wiring, monkeypatch, stop)
+    await sweep(wiring)
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_an_unconfirmed_stop_found_in_the_book_by_our_tag_is_cover(wiring, monkeypatch) -> None:
+    stop = _unconfirmed("UNKNOWN", 600)
+    resting = replace(book_order("broker-9"), client_order_id=stop.client_order_id)
+    calls = _held_short(wiring, monkeypatch, stop, orders=[resting])
+    await sweep(wiring)
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_an_unconfirmed_stop_the_book_never_showed_is_replaced(wiring, monkeypatch) -> None:
+    """Counting it forever would leave the position with nothing behind it."""
+    calls = _held_short(wiring, monkeypatch, _unconfirmed("UNKNOWN", 600))
+    await sweep(wiring)
+    assert [call["net"] for call in calls] == [Decimal("-143")]
+
+
+@pytest.mark.asyncio
+async def test_no_exit_is_sent_while_a_stop_is_still_on_its_way(wiring) -> None:
+    _at_target(wiring)
+    wiring.stops = [_unconfirmed("PREPARED", 5)]
+    wiring.adapter = FakeAdapter([position(Decimal("-143"))], orders=[])
+    result = await sweep(wiring)
+    assert wiring.adapter.submitted == []
+    assert result.exits[0].step == "exit_unsettled"
+
+
+@pytest.mark.asyncio
+async def test_a_position_that_changed_during_the_sweep_waits_for_the_next(wiring, monkeypatch) -> None:
+    calls = _held_short(wiring, monkeypatch, stop_row(numbers=()))
+    reads = [[position(Decimal("-143"))], [position(Decimal("0"))]]
+
+    async def positions():
+        return reads.pop(0) if len(reads) > 1 else reads[0]
+
+    wiring.adapter.normalised_positions = positions
+    result = await sweep(wiring)
+    assert calls == []
+    assert result.exits[0].step == "holding"
+
+
+@pytest.mark.asyncio
+async def test_the_brokers_own_price_can_reach_the_target(wiring) -> None:
+    """The last minute closed short of it; the price now is through it."""
+    wiring.signal = signal(target="2850")
+    wiring.close = Decimal("2860")
+    wiring.adapter = FakeAdapter([replace(position(Decimal("-143")), last_price=Decimal("2849"))])
+    result = await sweep(wiring)
+    assert result.exits[0].step == "exited"
+    assert "2849" in result.exits[0].detail
+
+
+@pytest.mark.asyncio
+async def test_a_price_of_zero_is_not_a_price(wiring) -> None:
+    wiring.signal = signal(target="2850")
+    wiring.close = Decimal("2860")
+    wiring.adapter = FakeAdapter([replace(position(Decimal("-143")), last_price=Decimal("0"))])
+    result = await sweep(wiring)
+    assert result.exits[0].step == "holding"

@@ -14,10 +14,11 @@ was the broker's own app.
 2. Cancel every working order that is ours today, and every working order on
    the symbol of an open intraday position, whoever placed it. A stop left
    resting beside a market exit fills too and reverses the position.
-3. For each open INTRADAY position, send a MARKET order for its whole net
-   quantity the other way -- but only once that symbol's orders are confirmed
-   off the book. A position whose orders would not clear is reported, not
-   closed: two exits racing is how a position ends up reversed.
+3. Read the positions again, because an entry can fill and a stop can fill
+   while they are being cancelled. For each INTRADAY position still open, send
+   a MARKET order the other way for what is left -- but only once that symbol's
+   orders are confirmed off the book. A position whose orders would not clear is
+   reported, not closed: two exits racing is how a position ends up reversed.
 
 Delivery positions and holdings are never touched (swing desk, the SIP
 account): the button is the intraday desk's, and selling delivery shares as
@@ -40,7 +41,7 @@ from app.core.config import Settings
 from app.db.models import LiveOrderSubmission
 from app.db.session import SessionLocal
 from app.services.broker_adapter import BUY, INTRADAY, OPEN_STATUSES, SELL
-from app.services.live_exit_manager import _cancel_orders, _market_exit
+from app.services.live_exit_manager import _cancel_orders, _left_to_close, _market_exit
 from app.services.trade_counter import session_bounds_utc
 from app.services.trading_calendar import MARKET_TIMEZONE
 
@@ -146,6 +147,17 @@ async def _close_all(settings: Settings, *, reason: str, source: str) -> CloseAl
                 order.symbol for order in book if order.broker_order_id and str(order.broker_order_id) in stuck
             }
 
+            # Read again: an entry cancelled above may have filled first, and a
+            # position not on the first list would be left open with no stop.
+            before = {(p.instrument_token, p.symbol): p for p in open_intraday}
+            open_intraday = [p for p in await adapter.normalised_positions() if p.net_quantity and p.is_intraday]
+            seen = {(p.instrument_token, p.symbol) for p in open_intraday}
+            for key, position in before.items():
+                if key not in seen:
+                    outcome.lines.append(
+                        CloseAllLine(position.symbol, "SKIPPED", "Already closed at the broker; no exit was needed.")
+                    )
+
             for position in open_intraday:
                 if any(position.identifies(None, symbol) for symbol in stuck_symbols):
                     outcome.lines.append(
@@ -161,7 +173,20 @@ async def _close_all(settings: Settings, *, reason: str, source: str) -> CloseAl
                         CloseAllLine(position.symbol, "NOT_CLOSED", "No instrument token; close it in the broker app.")
                     )
                     continue
-                net = position.net_quantity
+                first = before.get((position.instrument_token, position.symbol), position)
+                net, unsettled = await _left_to_close(adapter, first, first.net_quantity, numbers, book)
+                if net is None:
+                    outcome.lines.append(
+                        CloseAllLine(
+                            position.symbol, "NOT_CLOSED", f"No exit sent: {unsettled}. Close it in the broker app."
+                        )
+                    )
+                    continue
+                if net == 0:
+                    outcome.lines.append(
+                        CloseAllLine(position.symbol, "SKIPPED", "Already closed at the broker; no exit was needed.")
+                    )
+                    continue
                 status, detail = await _market_exit(
                     session,
                     adapter,
