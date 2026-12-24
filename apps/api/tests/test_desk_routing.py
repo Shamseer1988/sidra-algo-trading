@@ -60,7 +60,8 @@ def test_a_split_routes_each_desk_and_bad_values_are_refused():
 def routes(monkeypatch):
     """Point the gateway at a given (intraday, portfolio) pair without the database."""
     # "active": the intraday desk's Upstox account; "swing": the swing desk's.
-    state = {"routes": ("UPSTOX", "UPSTOX"), "active": "1", "swing": "1"}
+    state = {"routes": ("UPSTOX", "UPSTOX"), "active": "1", "intraday": None, "swing": "1"}
+    state["needed"] = {INTRADAY_DESK, SWING_DESK}
 
     async def selected(_session, desk=INTRADAY_DESK):
         intraday, portfolio = state["routes"]
@@ -70,11 +71,15 @@ def routes(monkeypatch):
         return SimpleNamespace(submitting=submitting, account=account)
 
     async def account_for(_session, desk=INTRADAY_DESK):
-        return state["swing"] if desk == SWING_DESK else state["active"]
+        return state["swing"] if desk == SWING_DESK else state["intraday"] or state["active"]
 
     async def active():
         return state["active"]
 
+    async def needed(_session, desk):
+        return desk in state["needed"]
+
+    monkeypatch.setattr(gateway, "desk_needs_broker", needed)
     monkeypatch.setattr(gateway, "upstox_account_for", account_for)
     monkeypatch.setattr("app.services.upstox_accounts.active_account", active)
     monkeypatch.setattr(gateway, "selected_live_broker", selected)
@@ -228,7 +233,11 @@ def refusal(monkeypatch):
     async def switch_refusal(_session, _settings, _now=None):
         return state["reason"]
 
+    async def active():
+        return "1"
+
     monkeypatch.setattr("app.services.upstox_accounts.switch_refusal", switch_refusal)
+    monkeypatch.setattr("app.services.upstox_accounts.active_account", active)
     return state
 
 
@@ -292,3 +301,34 @@ async def test_a_swing_desk_off_upstox_adds_no_account(routes):
     routes.update(routes=("UPSTOX", "FYERS"), active="1", swing="2")
     assert await gateway.upstox_accounts_in_use(None) == ["1"]
     assert [a.name for a in await gateway.live_report_adapters(None, None)] == ["UPSTOX", "FYERS"]
+
+
+# --- 4. market data, intraday and swing each on their own account (24 Dec 2026) ----------------
+
+
+async def test_the_intraday_desk_can_trade_on_the_account_the_data_does_not_come_from(routes):
+    routes.update(active="1", intraday="2", swing="1")
+    assert (await gateway.live_order_adapter(None, None))._client.account == "2"
+    adapters = await gateway.live_report_adapters(None, None)
+    assert [(a.desk, a._client.account) for a in adapters] == [(INTRADAY_DESK, "2"), (SWING_DESK, None)]
+
+
+async def test_a_desk_that_needs_no_broker_asks_for_no_login_and_blocks_nothing(routes):
+    """24 Dec 2026: swing on Account 2, nothing live, and two failure messages every morning."""
+    routes.update(active="1", swing="2", needed={INTRADAY_DESK})
+    assert await gateway.upstox_accounts_in_use(None) == ["1"]
+    assert [a._client.account for a in await gateway.live_report_adapters(None, None)] == [None]
+
+
+async def test_with_nothing_live_the_morning_check_reads_the_market_data_account(routes):
+    routes.update(active="1", intraday="2", swing="2", needed=set())
+    assert await gateway.upstox_accounts_in_use(None) == ["1"]
+    assert [a._client.account for a in await gateway.live_report_adapters(None, None)] == [None]
+
+
+async def test_two_desks_sharing_one_account_are_one_book(routes):
+    routes.update(active="1", intraday="2", swing="2")
+    assert await gateway.upstox_accounts_in_use(None) == ["1", "2"]
+    adapters = await gateway.live_report_adapters(None, None)
+    assert [a._client.account for a in adapters] == ["2"]
+    assert getattr(adapters[0], "desk", None) is None
