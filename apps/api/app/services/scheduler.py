@@ -369,8 +369,8 @@ def _make_broker_figures_job(settings: Settings):
         from app.db.models import LiveOrderSubmission
         from app.db.session import SessionLocal
         from app.services import broker_day_figures, live_fills
-        from app.services.trade_counter import LIVE_PLACED_STATUSES, session_bounds_utc
         from app.services.live_execution_gateway import upstox_token_for
+        from app.services.trade_counter import LIVE_PLACED_STATUSES, session_bounds_utc
         from app.services.upstox_orders import UpstoxError, UpstoxReportClient, UpstoxSession
 
         session_date = datetime.now(UTC).astimezone(MARKET_TIMEZONE).date()
