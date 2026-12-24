@@ -842,6 +842,72 @@ export type ManualData = {
   market_hours: boolean;
   job: { status: "running" | "done" | "failed"; started_at: string; finished_at: string | null; detail: string } | null;
 };
+export type ManualSource = { title: string; url: string; host: string };
+export type ManualStance = "STRONG" | "RANGE" | "WEAK";
+export type ManualIdea = {
+  id: string;
+  day: string;
+  symbol: string;
+  sector: string;
+  status: "PENDING" | "ACTIVE" | "TARGET" | "STOP" | "TIME" | "EXPIRED" | "REFUSED" | "WATCHING";
+  entry_type: "MARKET" | "TRIGGER" | "LIMIT" | null;
+  entry: number | null;
+  stop: number | null;
+  target: number | null;
+  valid_until: string | null;
+  r: number | null;
+  detail: {
+    why: string;
+    wait_for: string;
+    close: number;
+    capital: number;
+    quantity: number;
+    reward: number | null;
+    refused: string[];
+    notes: string[];
+    risks?: string;
+    confidence?: "HIGH" | "MEDIUM" | "LOW";
+    holding_days?: number;
+    news?: { id: string; day: string; headline: string; url: string | null }[];
+    sources?: ManualSource[];
+    morning?: { day: string; verdict: "KEEP" | "CAUTION" | "DROP"; why: string; sources: ManualSource[] };
+    outcome?: { reason: string; entry_day: string | null; entry_price: number | null; exit_day: string | null; exit_price: number | null; last_close: number | null };
+  };
+};
+export type ManualBrief = {
+  id: string;
+  kind: "DAILY" | "MORNING" | "WEEKLY";
+  day: string;
+  status: "QUEUED" | "DONE" | "FAILED";
+  model: string | null;
+  failure: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  facts: {
+    looked_at?: number | null;
+    usable?: number | null;
+    left_out?: Record<string, number> | null;
+    market?: { stance?: ManualStance; nifty?: { close: number; change_1d: number; change_20d: number }; percent_above?: Record<"20_day" | "50_day" | "200_day", number>; rose_today?: number; fell_today?: number } | null;
+    sectors?: { sector: string; shares: number; change_1d: number; change_5d: number; change_20d: number; percent_above_50_day: number }[] | null;
+    warnings?: string[] | null;
+  };
+  result: {
+    market: { stance: ManualStance; view: string; global_cues: string; sources: ManualSource[] };
+    why_so_few?: string;
+    weak?: { symbol: string; why: string }[];
+    removed?: { symbol: string; why: string }[];
+  } | null;
+};
+export type ManualAnalysis = {
+  connection: { status: "READY" | "NO_LOGIN" | "OFFLINE"; seen_at: string | null };
+  running: boolean;
+  last_run: ManualBrief | null;
+  plan: ManualBrief | null;
+  morning: ManualBrief | null;
+  ideas: ManualIdea[];
+  watch: ManualIdea[];
+  history: ManualIdea[];
+};
 export type PortfolioSettings = { enabled: boolean; monthly_contribution: number; variants: string[] };
 export type V3GSettings = { enabled: boolean; capital: number; name?: string; note?: string; paper_only?: boolean };
 export type PortfolioTrade = { side: "BUY" | "SELL"; symbol: string; token: string; quantity: number; price: number; value: number; charges: number; reason: string };
@@ -1018,6 +1084,8 @@ export const api = {
     request<ManualDeskSettingsView>("/manual-desk/settings", { method: "PUT", body: JSON.stringify(value) }),
   manualMarket: () => request<ManualMarket>("/manual-desk/market"),
   collectManualMarket: () => request<{ detail: string }>("/manual-desk/market/collect", { method: "POST" }),
+  manualAnalysis: () => request<ManualAnalysis>("/manual-desk/analysis"),
+  runManualAnalysis: (kind: ManualBrief["kind"]) => request<{ detail: string }>("/manual-desk/analysis", { method: "POST", body: JSON.stringify({ kind }) }),
   manualData: () => request<ManualData>("/manual-desk/data"),
   fetchManualHistory: () => request<{ detail: string }>("/manual-desk/data/history", { method: "POST" }),
   portfolioSettings: () => request<PortfolioSettings>("/portfolio/settings"),

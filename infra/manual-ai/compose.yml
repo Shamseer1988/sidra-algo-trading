@@ -1,0 +1,32 @@
+# The Manual Desk's AI worker, on VM 160 beside the research worker. It cannot trade.
+#
+#   /opt/sidra-manual-ai/compose.yml     this file
+#   /opt/sidra-manual-ai/src/            the deployed commit
+#   /opt/sidra-manual-ai/manual-ai.env   mode 600, two lines, filled in by the owner:
+#       REDIS_URL=                       the same value as in /opt/sidra/research.env
+#       CLAUDE_CODE_OAUTH_TOKEN=         made with `claude setup-token`; never paste it anywhere else
+#
+# Never set ANTHROPIC_API_KEY here: the run would be billed to it instead of the Claude plan.
+name: sidra-manual-ai
+services:
+  manual-ai-worker:
+    build:
+      context: ./src
+      dockerfile: infra/docker/manual-ai.Dockerfile
+    image: sidra-manual-ai-worker
+    restart: unless-stopped
+    init: true
+    # Redis is reached through the NAS relay on 127.0.0.1, like the research worker.
+    network_mode: host
+    env_file: manual-ai.env
+    environment:
+      HOME: /home/node
+    read_only: true
+    tmpfs: ["/tmp", "/home/node:uid=1000,gid=1000,mode=0700"]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 128
+    mem_limit: 1g
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "3" }

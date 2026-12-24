@@ -3,12 +3,14 @@
 PAPER ONLY. No route here can reach a broker or change another desk's setting.
 """
 
+from typing import Literal
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
 from app.db.models import ApplicationSetting, AuditLog, User, UserRole
-from app.services.manual_desk import collect, config, history
+from app.services.manual_desk import briefs, collect, config, history
 from app.services.settings_history import record_revision, summarise
 
 router = APIRouter(prefix="/manual-desk", tags=["Manual Desk (paper)"])
@@ -95,3 +97,32 @@ async def fetch_history(
     await session.commit()
     background.add_task(history.fetch, settings)
     return {"detail": "Fetching daily candles."}
+
+
+class AnalysisRequest(BaseModel):
+    kind: Literal["DAILY", "MORNING", "WEEKLY"] = "DAILY"
+
+
+@router.get("/analysis")
+async def analysis(session: DbSession, settings: AppSettings, _: CurrentUser) -> dict:
+    """The last analysis, the open ideas, the watch list and what became of earlier ideas."""
+    return await briefs.view(session, settings)
+
+
+@router.post("/analysis", status_code=status.HTTP_202_ACCEPTED)
+async def analyse_now(
+    request: AnalysisRequest,
+    background: BackgroundTasks,
+    session: DbSession,
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """Run one analysis now. It uses the owner's Claude plan, so one at a time."""
+    if await briefs.busy(session):
+        raise HTTPException(status.HTTP_409_CONFLICT, "An analysis is already running. Wait for it to finish.")
+    session.add(
+        AuditLog(user_id=user.id, event_type="manual_desk.analysis_started", metadata_json={"kind": request.kind})
+    )
+    await session.commit()
+    background.add_task(briefs.start, settings, request.kind)
+    return {"detail": "Reading the market. The AI usually answers within 5 to 15 minutes."}

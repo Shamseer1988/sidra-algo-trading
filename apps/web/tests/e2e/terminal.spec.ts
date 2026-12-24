@@ -2325,7 +2325,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(await tabs("Intraday")).toHaveText(["Dashboard", "Scanner", "Strategies", "Orders", "Reports", "Risk", "Settings"]);
     await expect(await tabs("Swing")).toHaveText(["Dashboard", "Tomorrow's plan", "Live desk", "Reports", "Backtest", "Settings"]);
     await expect(await tabs("Portfolio")).toHaveText(["Dashboard", "Month plan", "Books", "Reports", "Research", "Settings"]);
-    await expect(await tabs("Manual")).toHaveText(["Today", "Data", "Settings"]);
+    await expect(await tabs("Manual")).toHaveText(["Today", "Ideas", "Watchlist", "Data", "Settings"]);
     await expect(await tabs("Admin")).toHaveText(["System health", "Diagnostics", "Audit log"]);
   });
 
@@ -4033,7 +4033,7 @@ const PHONE_SCREENS = [
   "orders/orders", "orders/positions", "history/trades", "reports/calendar", "reports/strategies", "reports/quality", "risk",
   "research/studies", "research/data", "swing/portfolio", "swing/plan", "swing/live", "swing/history", "swing/backtest",
   "settings/setup", "settings/general", "settings/intraday", "settings/connections", "settings/charges", "settings/users",
-  "manual/today", "manual/data", "manual/settings",
+  "manual/today", "manual/ideas", "manual/watchlist", "manual/data", "manual/settings",
   "diagnostics", "system", "audit",
 ];
 
@@ -4996,7 +4996,38 @@ const MANUAL_SETTINGS = {
   max_turnover_percent: 1, universe: "WATCHLIST", candidates: 40, max_ideas: 5, max_holding_days: 15, ai_model: "claude-sonnet-5-6", ai_web_search: true,
 };
 
+const MANUAL_VIEW = { stance: "STRONG", view: "Most shares are above their averages.", global_cues: "US markets rose overnight.", sources: [{ title: "Markets wrap", url: "https://example.com/wrap", host: "example.com" }] };
+const MANUAL_IDEA = {
+  id: "i1", day: "2026-12-24", symbol: "INFY", sector: "Information Technology", status: "PENDING", entry_type: "TRIGGER", entry: 1500, stop: 1450, target: 1610, valid_until: "2026-12-31", r: null,
+  detail: {
+    why: "Large order and a rising sector.", wait_for: "A move above the 20-day high.", risks: "A weak US market.", close: 1480, capital: 500000, quantity: 66, reward: 2.1, confidence: "MEDIUM", holding_days: 10,
+    refused: [], notes: ["The app does not know the next results date; check it before buying."],
+    news: [{ id: "N1", day: "2026-12-24", headline: "Order win", url: "https://nsearchives.nseindia.in/x.pdf" }], sources: [{ title: "Order report", url: "https://example.com/order", host: "example.com" }],
+  },
+};
+const MANUAL_BRIEF = {
+  id: "b1", kind: "DAILY", day: "2026-12-24", status: "DONE", model: "claude-sonnet-5-6", failure: null, started_at: "2026-12-24T13:00:00+00:00", finished_at: "2026-12-24T13:08:00+00:00",
+  facts: {
+    looked_at: 506, usable: 410, left_out: { "too little trading": 60, "under ASM or GSM": 36 }, warnings: [],
+    market: { stance: "RANGE", nifty: { close: 26100, change_1d: 0.4, change_20d: 1.8 }, percent_above: { "20_day": 61, "50_day": 54, "200_day": 58 }, rose_today: 250, fell_today: 160 },
+    sectors: [
+      { sector: "Information Technology", shares: 30, change_1d: 1.1, change_5d: 2.4, change_20d: 6.2, percent_above_50_day: 80 },
+      { sector: "Realty", shares: 12, change_1d: -0.9, change_5d: -2.1, change_20d: -5.5, percent_above_50_day: 20 },
+    ],
+  },
+  result: { market: MANUAL_VIEW, why_so_few: "Only one share had a clear level.", weak: [{ symbol: "DLF", why: "Falling with its sector." }], removed: [{ symbol: "TCS", why: "Broke its average." }] },
+};
+const MANUAL_ANALYSIS = {
+  connection: { status: "READY", seen_at: "2026-12-24T13:10:00+00:00" }, running: false, last_run: MANUAL_BRIEF, plan: MANUAL_BRIEF, morning: null, ideas: [MANUAL_IDEA],
+  watch: [{ ...MANUAL_IDEA, id: "w1", symbol: "HCLTECH", status: "WATCHING", valid_until: null, detail: { ...MANUAL_IDEA.detail, wait_for: "A close above 1,700." } }],
+  history: [
+    { ...MANUAL_IDEA, id: "h1", symbol: "SBIN", status: "TARGET", r: 1.9, detail: { ...MANUAL_IDEA.detail, outcome: { reason: "Target reached.", entry_day: "2026-12-10", entry_price: 800, exit_day: "2026-12-18", exit_price: 860, last_close: 861 } } },
+    { ...MANUAL_IDEA, id: "h2", symbol: "WIPRO", status: "REFUSED", detail: { ...MANUAL_IDEA.detail, refused: ["The stop is 4.0 ATR from the entry; it must be 1 to 3."] } },
+  ],
+};
+
 async function mockManual(page: Page) {
+  await page.route("**/api/v1/manual-desk/analysis", (route: Route) => route.fulfill({ json: MANUAL_ANALYSIS }));
   const saved: Record<string, unknown>[] = [];
   let settings: Record<string, unknown> = MANUAL_SETTINGS;
   await page.route("**/api/v1/manual-desk/settings", async (route: Route) => {
@@ -5051,6 +5082,62 @@ test.describe("Manual Desk", () => {
     await expect(page.getByTestId("manual-surveillance")).toContainText("MARSONS");
     await expect(page.getByTestId("manual-filings").getByRole("link", { name: "Filing" })).toHaveAttribute("rel", "noopener noreferrer");
     await shot(page, "manual-today");
+  });
+
+  test("Today shows the AI's view beside the rule, and a run can be started", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockManual(page);
+    const asked: unknown[] = [];
+    await page.route("**/api/v1/manual-desk/analysis", async (route: Route) => {
+      if (route.request().method() === "POST") {
+        asked.push(route.request().postDataJSON());
+        return route.fulfill({ status: 202, json: { detail: "Reading the market." } });
+      }
+      return route.fulfill({ json: { ...MANUAL_ANALYSIS, running: asked.length > 0 } });
+    });
+    await page.goto("/#manual/today");
+    await expect(page.getByTestId("manual-ai")).toContainText("Connected");
+    await expect(page.getByTestId("manual-view")).toContainText("Sideways");
+    await expect(page.getByTestId("manual-view")).toContainText("Most shares are above their averages.");
+    await expect(page.getByTestId("manual-sectors")).toContainText("Realty");
+    await expect(page.getByTestId("manual-weak")).toContainText("DLF");
+    await page.getByRole("button", { name: "Run analysis now" }).click();
+    await expect(page.getByRole("button", { name: "Running…" })).toBeDisabled();
+    expect(asked).toEqual([{ kind: "DAILY" }]);
+  });
+
+  test("a failed run says why, and earlier picks are not shown as today's", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockManual(page);
+    const failed = { ...MANUAL_BRIEF, id: "b2", day: "2026-12-25", status: "FAILED", result: null, failure: "The Claude plan's usage limit is reached, so there are no picks." };
+    await page.route("**/api/v1/manual-desk/analysis", (route: Route) => route.fulfill({ json: { ...MANUAL_ANALYSIS, connection: { status: "OFFLINE", seen_at: null }, last_run: failed } }));
+    await page.goto("/#manual/today");
+    await expect(page.getByTestId("manual-ai")).toContainText("Not connected");
+    await expect(page.getByTestId("manual-ai")).toContainText("usage limit is reached");
+    await expect(page.getByTestId("manual-view")).toContainText("24 Dec 2026");
+    await page.goto("/#manual/ideas");
+    await page.reload();
+    await expect(page.getByTestId("manual-old-picks")).toContainText("24 Dec 2026");
+  });
+
+  test("Ideas give the price, size and reason, and keep refused and finished ones", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockManual(page);
+    await page.goto("/#manual/ideas");
+    const card = page.getByTestId("manual-idea-INFY");
+    await expect(card).toContainText("Buy when it rises to");
+    await expect(card).toContainText("66 shares");
+    await expect(card).toContainText("₹99,000");
+    await expect(card).toContainText("19.8% of capital");
+    await expect(card.getByRole("link", { name: /example\.com/ })).toHaveAttribute("rel", "noopener noreferrer");
+    await expect(page.getByTestId("manual-finished")).toContainText("Target reached.");
+    await expect(page.getByTestId("manual-refused")).toContainText("4.0 ATR");
+    await shot(page, "manual-ideas");
+    await page.goto("/#manual/watchlist");
+    await page.reload();
+    await expect(page.getByTestId("manual-watch")).toContainText("A close above 1,700.");
+    await expect(page.getByTestId("manual-removed")).toContainText("TCS");
+    await shot(page, "manual-watchlist");
   });
 
   test("Data says how many shares are ready and offers the fetch", async ({ page }) => {
