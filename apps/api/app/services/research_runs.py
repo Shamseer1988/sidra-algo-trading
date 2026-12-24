@@ -171,14 +171,20 @@ async def candles_for(
     )
 
 
-def _calendar_for(data_source: dict):  # noqa: ANN202 - a context manager
-    """A dataset replay needs the dataset's own sessions as its calendar; the live store does not."""
-    from contextlib import nullcontext
+async def _calendar_for(data_source: dict, settings: Any):  # noqa: ANN202 - a context manager
+    """The calendar the replay reads its candles with.
 
-    from app.services.research_data import replay_calendar
+    A dataset replay uses the dataset's own sessions. The live store uses the
+    saved exchange calendar: the built-in one knows 2026 only, and would drop
+    every candle of a year confirmed on the Calendar screen.
+    """
+    from app.services.research_data import replay_calendar, using_calendar
+    from app.services.trading_calendar import DEFAULT_TRADING_CALENDAR, runtime_calendar
 
     sessions = data_source.get("sessions")
-    return replay_calendar(sessions) if sessions else nullcontext()
+    if sessions:
+        return replay_calendar(sessions)
+    return using_calendar(await runtime_calendar(settings, DEFAULT_TRADING_CALENDAR))
 
 
 def _summary_of(data_source: dict) -> dict:
@@ -262,7 +268,7 @@ async def run_backtest_job(session: AsyncSession, payload: dict, settings: Any, 
         session, measured_with, request, tokens, timeframe, start, end
     )
     sector_of_token = await sector_lookup(session, list(by_instrument))
-    with _calendar_for(data_source):
+    with await _calendar_for(data_source, settings):
         result, _ = run_portfolio_backtest(
             by_instrument,
             benchmark,
@@ -348,7 +354,7 @@ async def run_sweep_job(session: AsyncSession, payload: dict, settings: Any, use
     )
     sector_of_token = await sector_lookup(session, list(by_instrument))
     try:
-        with _calendar_for(data_source):
+        with await _calendar_for(data_source, settings):
             sweep_result = run_parameter_sweep(
                 base_strategy,
                 controls,

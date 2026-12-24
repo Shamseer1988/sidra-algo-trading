@@ -668,8 +668,8 @@ class DatasetCalendar(TradingCalendar):
 
 
 @contextmanager
-def replay_calendar(sessions: Iterable[date]) -> Iterator[DatasetCalendar]:
-    """Use the dataset's sessions as the calendar for indicator calculations, then restore.
+def using_calendar(calendar: TradingCalendar) -> Iterator[None]:
+    """Make ``calendar`` the default of the indicator calculations, then restore.
 
     Process-local: it replaces ``market_calculations``' module default, which is
     only safe in a process that does nothing else -- the research worker's job
@@ -677,10 +677,22 @@ def replay_calendar(sessions: Iterable[date]) -> Iterator[DatasetCalendar]:
     """
     from app.services import market_calculations
 
-    calendar = DatasetCalendar(sessions)
     previous = market_calculations.DEFAULT_TRADING_CALENDAR
     market_calculations.DEFAULT_TRADING_CALENDAR = calendar
     try:
-        yield calendar
+        yield
     finally:
         market_calculations.DEFAULT_TRADING_CALENDAR = previous
+
+
+@contextmanager
+def replay_calendar(sessions: Iterable[date]) -> Iterator[DatasetCalendar]:
+    """Use the dataset's sessions as the calendar for indicator calculations, then restore.
+
+    Process-local: it replaces ``market_calculations``' module default, which is
+    only safe in a process that does nothing else -- the research worker's job
+    process. Never call it in the API or the scanner.
+    """
+    calendar = DatasetCalendar(sessions)
+    with using_calendar(calendar):
+        yield calendar
