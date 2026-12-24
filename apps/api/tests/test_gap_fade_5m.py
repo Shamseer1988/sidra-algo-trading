@@ -250,7 +250,7 @@ def published(**extra_fields) -> dict:
 def jbma() -> dict:
     """JBMA on 24 December 2026, from the exchange's own candles."""
     first = {"open": 507.0, "high": 513.0, "low": 495.1, "close": 497.7, "rvol": 117.6, "complete": True}
-    return {"opening_5m": first, "prior_day": {"close": 492.45}, "atr": None}
+    return {"opening_5m": first, "prior_day": {"close": 492.45}, "atr": None, "vwap": 502.0}
 
 
 def test_it_takes_the_published_jbma_trade_at_the_published_prices():
@@ -271,13 +271,13 @@ def test_the_saved_strategy_still_skips_jbma_for_its_price_band():
 
 
 def test_a_minute_that_opens_below_the_low_sells_at_its_open_not_at_the_low():
-    signal = extra.evaluate_gap_fade_5m(candle(5, 385, 385.5, 384, 385.2), indicators(), {}, published(), extra.GF5_ARMED)
+    signal = extra.evaluate_gap_fade_5m(candle(5, 385, 385.5, 384, 385.2), {**indicators(), "vwap": 389.0}, {}, published(), extra.GF5_ARMED)
     assert signal.entry_price == Decimal("385")
 
 
 def test_touching_the_low_is_not_breaking_it():
     waiting = extra.evaluate_gap_fade_5m(
-        candle(5, 388, 389, 386.25, 387), indicators(), {}, published(), extra.GF5_ARMED
+        candle(5, 388, 389, 386.25, 387), {**indicators(), "vwap": 389.0}, {}, published(), extra.GF5_ARMED
     )
     assert waiting.next_state == extra.GF5_ARMED and waiting.side is None
 
