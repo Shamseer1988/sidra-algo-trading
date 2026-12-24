@@ -937,6 +937,74 @@ export type ManualAnalysis = {
   watch: ManualIdea[];
   history: ManualIdea[];
 };
+export type ManualShare = { symbol: string; name: string; sector: string };
+export type ManualTicket = { symbol: string; order_type: "MARKET" | "TRIGGER" | "LIMIT"; price: string | null; stop: string; target: string | null; quantity: number; idea_id: string | null };
+export type ManualReview = {
+  share: ManualShare;
+  last: { price: number; day: string };
+  entry: number;
+  quantity: number;
+  suggested: number;
+  amount: number;
+  capital_percent: number;
+  risk: number;
+  charges: number;
+  reward: number | null;
+  stance: ManualStance;
+  checks: { id: string; label: string; used: number; limit: number; ok: boolean }[];
+  blocks: string[];
+  warnings: string[];
+  first_session: string | null;
+  expires_on: string;
+};
+export type ManualHolding = {
+  id: string;
+  source: "PAPER" | "OWN";
+  symbol: string;
+  sector: string;
+  quantity: number;
+  bought_quantity: number;
+  entry_date: string;
+  entry: number;
+  stop: number | null;
+  target: number | null;
+  last: { day: string; close: number } | null;
+  pnl: number;
+  charges: number;
+  exit_date: string | null;
+  exit_reason: string | null;
+  sales: { day: string; purpose: string; quantity: number; price: number; net: number }[];
+  advice: { action: "HOLD" | "BOOK" | "EXIT" | "REVIEW"; why: string } | null;
+  selling: boolean;
+  news: { id: string; day: string; headline: string; url: string | null }[];
+};
+export type ManualOrder = {
+  id: string;
+  symbol: string;
+  purpose: "ENTRY" | "BOOK" | "EXIT" | "STOP" | "TARGET";
+  order_type: ManualTicket["order_type"];
+  status: "PENDING" | "FILLED" | "CANCELLED" | "EXPIRED";
+  quantity: number;
+  price: number | null;
+  stop: number | null;
+  target: number | null;
+  submitted_at: string;
+  expires_on: string | null;
+  cancelling: boolean;
+  reason: string | null;
+  filled_on: string | null;
+  filled_price: number | null;
+  charges: number | null;
+};
+export type ManualBook = {
+  enabled: boolean;
+  summary: { capital: number; positions: number; max_positions: number; invested: number; invested_limit: number; stance: ManualStance; open_risk: number; open_risk_limit: number; month: number; month_limit: number };
+  played_through: string | null;
+  holdings: ManualHolding[];
+  closed: ManualHolding[];
+  orders: ManualOrder[];
+  order_history: ManualOrder[];
+};
 export type PortfolioSettings = { enabled: boolean; monthly_contribution: number; variants: string[] };
 export type V3GSettings = { enabled: boolean; capital: number; name?: string; note?: string; paper_only?: boolean };
 export type PortfolioTrade = { side: "BUY" | "SELL"; symbol: string; token: string; quantity: number; price: number; value: number; charges: number; reason: string };
@@ -1115,6 +1183,18 @@ export const api = {
   collectManualMarket: () => request<{ detail: string }>("/manual-desk/market/collect", { method: "POST" }),
   manualAnalysis: () => request<ManualAnalysis>("/manual-desk/analysis"),
   runManualAnalysis: (kind: ManualBrief["kind"]) => request<{ detail: string }>("/manual-desk/analysis", { method: "POST", body: JSON.stringify({ kind }) }),
+  manualShares: () => request<ManualShare[]>("/manual-desk/shares"),
+  manualBook: () => request<ManualBook>("/manual-desk/book"),
+  reviewManualTicket: (ticket: ManualTicket) => request<ManualReview>("/manual-desk/ticket/review", { method: "POST", body: JSON.stringify(ticket) }),
+  approveManualTicket: (ticket: ManualTicket) => request<{ detail: string }>("/manual-desk/orders", { method: "POST", body: JSON.stringify(ticket) }),
+  cancelManualOrder: (id: string) => request<{ detail: string }>(`/manual-desk/orders/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+  addManualHolding: (value: { symbol: string; quantity: number; price: string; bought_on: string; stop: string | null; target: string | null }) =>
+    request<{ detail: string }>("/manual-desk/holdings", { method: "POST", body: JSON.stringify(value) }),
+  removeManualHolding: (id: string) => request<{ detail: string }>(`/manual-desk/holdings/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  sellManualHolding: (id: string, sale: { purpose: "BOOK" | "EXIT"; quantity?: number; price?: string; sold_on?: string }) =>
+    request<{ detail: string }>(`/manual-desk/holdings/${encodeURIComponent(id)}/sell`, { method: "POST", body: JSON.stringify(sale) }),
+  changeManualLevels: (id: string, levels: { stop: string | null; target: string | null }) =>
+    request<{ detail: string }>(`/manual-desk/holdings/${encodeURIComponent(id)}/levels`, { method: "PUT", body: JSON.stringify(levels) }),
   manualData: () => request<ManualData>("/manual-desk/data"),
   fetchManualHistory: () => request<{ detail: string }>("/manual-desk/data/history", { method: "POST" }),
   portfolioSettings: () => request<PortfolioSettings>("/portfolio/settings"),

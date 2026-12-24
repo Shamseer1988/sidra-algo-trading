@@ -59,6 +59,9 @@ RECENT_DAYS = 12
 MAX_UNREAD_SHARE = 0.2
 TODAY_URL = "https://api.upstox.com/v3/historical-candle/intraday/{key}/days/1"
 PAST_DAYS_URL = "https://api.upstox.com/v3/historical-candle/{key}/days/1/{to_date}/{from_date}"
+# A ticket is checked at every keystroke; Upstox is asked at most once a minute for each share.
+PRICE_KEPT = timedelta(seconds=60)
+_prices: dict[str, tuple[datetime, CompletedCandle]] = {}
 
 
 class HistoryError(RuntimeError):
@@ -299,7 +302,22 @@ async def recent_candles(settings: Settings, day: date, now: datetime) -> dict[s
     benchmark = settings.upstox_nifty_benchmark_key
     async with SessionLocal() as session:
         shares = await universe.shares(session, settings, await config.load(session))
-        tokens = [share.instrument_token for share in shares]
+    tokens = [share.instrument_token for share in shares]
+    index, missing = await unstored(settings, [benchmark], day, now)
+    if missing:
+        raise HistoryError(f"Upstox has not given the closing prices of {day:%d %b} yet.")
+    found, missing = await unstored(settings, tokens, day, now)
+    logger.info("manual_desk.recent_prices", day=day.isoformat(), fetched=len(found), missing=len(missing))
+    if len(missing) > MAX_UNREAD_SHARE * len(tokens):
+        raise HistoryError(f"The prices of {day:%d %b} are missing for {len(missing)} of {len(tokens)} shares.")
+    return index | found
+
+
+async def unstored(
+    settings: Settings, tokens: Sequence[str], day: date, now: datetime
+) -> tuple[dict[str, list[CompletedCandle]], list[str]]:
+    """The candles up to ``day`` missing from the database, and the shares with none for ``day`` at all."""
+    async with SessionLocal() as session:
         stored = dict(
             (
                 await session.execute(
@@ -307,7 +325,7 @@ async def recent_candles(settings: Settings, day: date, now: datetime) -> dict[s
                     .where(
                         MarketCandle.timeframe_seconds == DAILY_TIMEFRAME_SECONDS,
                         MarketCandle.session_date >= day - timedelta(days=RECENT_DAYS),
-                        MarketCandle.instrument_token.in_([*tokens, benchmark]),
+                        MarketCandle.instrument_token.in_(tokens),
                     )
                     .group_by(MarketCandle.instrument_token)
                 )
@@ -317,40 +335,57 @@ async def recent_candles(settings: Settings, day: date, now: datetime) -> dict[s
     before = _session_before(await runtime_calendar(settings), day) if is_today else day
     found: dict[str, list[CompletedCandle]] = {}
 
-    async def read(http: httpx.AsyncClient, token: str) -> None:
-        since = stored.get(token, day - timedelta(days=RECENT_DAYS)) + timedelta(days=1)
-        key, urls = quote(token, safe=""), []
-        if since <= before:
-            urls.append(PAST_DAYS_URL.format(key=key, to_date=before, from_date=since))
-        if is_today:
-            urls.append(TODAY_URL.format(key=key))
-        bars = {}
-        for url in urls:
-            response = await http.get(url)
-            response.raise_for_status()
-            for row in (response.json().get("data") or {}).get("candles") or []:
-                bar = parse_daily_row(row, token)
-                if bar is not None and since <= bar.session_date <= day:
-                    bars[bar.session_date] = bar
-            await asyncio.sleep(REQUEST_PAUSE_SECONDS)
-        found[token] = [bars[at] for at in sorted(bars)]
-
     def has_day(token: str) -> bool:
-        return stored.get(token) == day or any(bar.session_date == day for bar in found.get(token, ()))
+        last = stored.get(token)
+        return (last is not None and last >= day) or any(bar.session_date == day for bar in found.get(token, ()))
 
     async with httpx.AsyncClient(timeout=20.0, headers={"Accept": "application/json"}) as http:
-        for wanted in ([benchmark], tokens, tokens):  # a share that failed is asked once more
+        for wanted in (tokens, tokens):  # a share that failed is asked once more
             for token in wanted:
                 if has_day(token) or token in found:
                     continue
+                since = stored.get(token, day - timedelta(days=RECENT_DAYS)) + timedelta(days=1)
                 try:
-                    await read(http, token)
+                    found[token] = await _read(http, token, since, before, day if is_today else None)
                 except (httpx.HTTPError, ValueError) as exc:
                     logger.warning("manual_desk.price_unread", instrument=token, error=type(exc).__name__)
-            if not has_day(benchmark):
-                raise HistoryError(f"Upstox has not given the closing prices of {day:%d %b} yet.")
-    missing = sum(not has_day(token) for token in tokens)
-    logger.info("manual_desk.recent_prices", day=day.isoformat(), fetched=len(found), missing=missing)
-    if missing > MAX_UNREAD_SHARE * len(tokens):
-        raise HistoryError(f"The prices of {day:%d %b} are missing for {missing} of {len(tokens)} shares.")
-    return found
+    return found, [token for token in tokens if not has_day(token)]
+
+
+async def _read(
+    http: httpx.AsyncClient, token: str, since: date, before: date, today: date | None
+) -> list[CompletedCandle]:
+    """One share's daily candles from ``since`` to ``before``, and ``today``'s when asked for."""
+    key, urls = quote(token, safe=""), []
+    if since <= before:
+        urls.append(PAST_DAYS_URL.format(key=key, to_date=before, from_date=since))
+    if today:
+        urls.append(TODAY_URL.format(key=key))
+    bars = {}
+    for url in urls:
+        response = await http.get(url)
+        response.raise_for_status()
+        for row in (response.json().get("data") or {}).get("candles") or []:
+            bar = parse_daily_row(row, token)
+            if bar is not None and since <= bar.session_date <= (today or before):
+                bars[bar.session_date] = bar
+        await asyncio.sleep(REQUEST_PAUSE_SECONDS)
+    return [bars[at] for at in sorted(bars)]
+
+
+async def last_price(token: str, now: datetime) -> CompletedCandle | None:
+    """The newest daily candle Upstox gives for one share; in market hours, today's as it stands now."""
+    kept = _prices.get(token)
+    if kept and now - kept[0] < PRICE_KEPT:
+        return kept[1]
+    today = now.date()
+    try:
+        async with httpx.AsyncClient(timeout=10.0, headers={"Accept": "application/json"}) as http:
+            bars = await _read(http, token, today - timedelta(days=RECENT_DAYS), today - timedelta(days=1), today)
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("manual_desk.price_unread", instrument=token, error=type(exc).__name__)
+        return None
+    if not bars:
+        return None
+    _prices[token] = (now, bars[-1])
+    return bars[-1]
