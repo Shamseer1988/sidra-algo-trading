@@ -9,6 +9,10 @@ export const metadata: Metadata = {
 // Under the phone's own bars, with the footer menu padded clear of them.
 export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#ffffff" };
 
+// Rendered per request, which sends no-store. A prerendered page goes out with a
+// one-year s-maxage, and Cloudflare kept serving it after a deploy.
+export const dynamic = "force-dynamic";
+
 // The manifest is what makes the installed app open without an address bar. It is
 // linked by hand for use-credentials: without the cookie, Cloudflare Access on the
 // public address answers the manifest request with its login redirect.
