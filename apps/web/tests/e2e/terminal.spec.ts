@@ -2343,7 +2343,7 @@ test.describe("Phase 9 Release Gate 1: Browser E2E Tests", () => {
     await expect(await tabs("Intraday")).toHaveText(["Dashboard", "Scanner", "Strategies", "Orders", "Reports", "Risk", "Settings"]);
     await expect(await tabs("Swing")).toHaveText(["Dashboard", "Tomorrow's plan", "Live desk", "Reports", "Backtest", "Settings"]);
     await expect(await tabs("Portfolio")).toHaveText(["Dashboard", "Month plan", "Books", "Reports", "Research", "Settings"]);
-    await expect(await tabs("Manual")).toHaveText(["Today", "Ideas", "Watchlist", "Data", "Settings"]);
+    await expect(await tabs("Manual")).toHaveText(["Today", "Ideas", "Watchlist", "Holdings", "Orders", "Data", "Settings"]);
     await expect(await tabs("Admin")).toHaveText(["System health", "Diagnostics", "Audit log"]);
   });
 
@@ -4175,7 +4175,7 @@ const PHONE_SCREENS = [
   "orders/orders", "orders/positions", "history/trades", "reports/calendar", "reports/strategies", "reports/quality", "risk",
   "research/studies", "research/data", "swing/portfolio", "swing/plan", "swing/live", "swing/history", "swing/backtest",
   "settings/setup", "settings/general", "settings/intraday", "settings/connections", "settings/charges", "settings/users",
-  "manual/today", "manual/ideas", "manual/watchlist", "manual/data", "manual/settings",
+  "manual/today", "manual/ideas", "manual/watchlist", "manual/holdings", "manual/orders", "manual/data", "manual/settings",
   "diagnostics", "system", "audit",
 ];
 
@@ -5168,7 +5168,35 @@ const MANUAL_ANALYSIS = {
   ],
 };
 
+const MANUAL_REVIEW = {
+  share: { symbol: "INFY", name: "Infosys", sector: "Information Technology" }, last: { price: 1480, day: "2026-12-24" }, entry: 1500, quantity: 66, suggested: 60, amount: 99000, capital_percent: 19.8,
+  risk: 3300, charges: 310, reward: 2.1, stance: "RANGE", blocks: ["Money in Information Technology is over the limit."], warnings: ["The app does not know the next results date; check it before buying."],
+  checks: [
+    { id: "risk", label: "Risk on this trade", used: 3300, limit: 3750, ok: true },
+    { id: "sector", label: "Money in Information Technology", used: 159000, limit: 150000, ok: false },
+  ],
+  first_session: "2026-12-28", expires_on: "2026-12-31",
+};
+const MANUAL_HOLDING = {
+  id: "p1", source: "PAPER", symbol: "HCLTECH", sector: "Information Technology", quantity: 40, bought_quantity: 40, entry_date: "2026-12-21", entry: 1500, stop: 1450, target: 1650,
+  last: { day: "2026-12-24", close: 1605 }, pnl: 4080, charges: 120, exit_date: null, exit_reason: null, sales: [], selling: false,
+  advice: { action: "BOOK", why: "It has made twice the risk. Sell half and move the stop to your entry price." }, news: [{ id: "N2", day: "2026-12-24", headline: "Order win", url: "https://nsearchives.nseindia.in/y.pdf" }],
+};
+const MANUAL_ORDER = {
+  id: "o1", symbol: "SBIN", purpose: "ENTRY", order_type: "TRIGGER", status: "PENDING", quantity: 100, price: 850, stop: 820, target: 920, submitted_at: "2026-12-24T14:00:00+00:00", expires_on: "2026-12-31",
+  cancelling: false, reason: null, filled_on: null, filled_price: null, charges: null,
+};
+const MANUAL_BOOK = {
+  enabled: true, played_through: "2026-12-24",
+  summary: { capital: 500000, positions: 2, max_positions: 7, invested: 145000, invested_limit: 250000, stance: "RANGE", open_risk: 5000, open_risk_limit: 20000, month: -1250, month_limit: 30000 },
+  holdings: [MANUAL_HOLDING, { ...MANUAL_HOLDING, id: "p2", source: "OWN", symbol: "ITC", sector: "Fast Moving Consumer Goods", stop: null, target: null, last: null, pnl: -80, news: [], advice: { action: "HOLD", why: "Not checked yet. It is checked each evening." } }],
+  closed: [{ ...MANUAL_HOLDING, id: "p3", symbol: "WIPRO", quantity: 0, exit_date: "2026-12-18", exit_reason: "Stop reached.", pnl: -1250, advice: null }],
+  orders: [MANUAL_ORDER], order_history: [{ ...MANUAL_ORDER, id: "o2", symbol: "HCLTECH", order_type: "MARKET", price: null, status: "FILLED", filled_on: "2026-12-21", filled_price: 1500, charges: 100 }],
+};
+
 async function mockManual(page: Page) {
+  await page.route("**/api/v1/manual-desk/book", (route: Route) => route.fulfill({ json: MANUAL_BOOK }));
+  await page.route("**/api/v1/manual-desk/shares", (route: Route) => route.fulfill({ json: [MANUAL_REVIEW.share] }));
   await page.route("**/api/v1/manual-desk/analysis", (route: Route) => route.fulfill({ json: MANUAL_ANALYSIS }));
   const saved: Record<string, unknown>[] = [];
   let settings: Record<string, unknown> = MANUAL_SETTINGS;
@@ -5282,6 +5310,101 @@ test.describe("Manual Desk", () => {
     await shot(page, "manual-watchlist");
   });
 
+  test("a paper ticket is filled from the idea, held back by a limit, reviewed and then approved", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockManual(page);
+    const placed: unknown[] = [];
+    await page.route("**/api/v1/manual-desk/ticket/review", (route: Route) => {
+      const { quantity } = route.request().postDataJSON() as { quantity: number };
+      const inside = quantity <= 60;
+      return route.fulfill({ json: inside ? { ...MANUAL_REVIEW, quantity, amount: 90000, risk: 3000, blocks: [], checks: MANUAL_REVIEW.checks.map((row) => ({ ...row, ok: true })) } : MANUAL_REVIEW });
+    });
+    await page.route("**/api/v1/manual-desk/orders", (route: Route) => {
+      placed.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: { detail: "Paper order for 60 INFY placed." } });
+    });
+    await page.goto("/#manual/ideas");
+    await page.getByTestId("manual-idea-INFY").getByRole("button", { name: "Paper Ticket" }).click();
+    const ticket = page.getByTestId("manual-ticket");
+    await expect(ticket).toContainText("Paper, no real money");
+    await expect(ticket.getByLabel("Entry price (₹)")).toHaveValue("1500");
+    await expect(ticket.getByLabel("Stop loss (₹)")).toHaveValue("1450");
+    await expect(ticket.getByRole("alert")).toContainText("Information Technology is over the limit");
+    await expect(ticket.getByRole("button", { name: "Review" })).toBeDisabled();
+    await shot(page, "manual-ticket");
+    await ticket.getByRole("button", { name: "Use 60" }).click();
+    await ticket.getByRole("button", { name: "Review" }).click();
+    await expect(ticket.getByTestId("ticket-sentence")).toContainText("Buy 60 INFY when it rises to 1,500");
+    await shot(page, "manual-ticket-review");
+    expect(placed).toEqual([]);
+    await ticket.getByRole("button", { name: "Submit & Approve" }).click();
+    await expect(ticket).toHaveCount(0);
+    expect(placed).toEqual([{ symbol: "INFY", order_type: "TRIGGER", price: "1500", stop: "1450", target: "1610", quantity: 60, idea_id: "i1" }]);
+  });
+
+  test("Holdings give the advice and sell only after a question; a refusal is shown", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockManual(page);
+    const sent: unknown[] = [];
+    await page.route("**/api/v1/manual-desk/holdings/p1/sell", (route: Route) => {
+      sent.push(route.request().postDataJSON());
+      return route.fulfill({ json: { detail: "It will be sold at the next opening price." } });
+    });
+    await page.route("**/api/v1/manual-desk/holdings/p1/levels", (route: Route) => route.fulfill({ status: 409, json: { detail: "A stop loss is never moved down. It is 1450.00 now." } }));
+    await page.goto("/#manual/holdings");
+    const card = page.getByTestId("holding-HCLTECH");
+    await expect(card).toContainText("Book half");
+    await expect(card).toContainText("+₹4,080");
+    await expect(page.getByTestId("holding-ITC")).toContainText("Keep the stop loss placed at your broker");
+    await expect(page.getByTestId("manual-summary")).toContainText("₹1,45,000");
+    await expect(page.getByTestId("manual-closed")).toContainText("Stop reached.");
+    await shot(page, "manual-holdings");
+    await card.getByRole("button", { name: "Book half" }).click();
+    await expect(page.getByTestId("manual-ask")).toContainText("20 shares will be sold");
+    expect(sent).toEqual([]);
+    await page.getByTestId("manual-ask").getByRole("button", { name: "Sell 20" }).click();
+    await expect.poll(() => sent).toEqual([{ purpose: "BOOK" }]);
+    await card.getByRole("button", { name: "Change stop / target" }).click();
+    await page.getByTestId("manual-ask").getByLabel("Stop loss (₹)").fill("1400");
+    await page.getByTestId("manual-ask").getByRole("button", { name: "Save" }).click();
+    await expect(page.getByTestId("manual-ask").getByRole("alert")).toContainText("never moved down");
+  });
+
+  test("a share held at a broker is added by hand", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockManual(page);
+    const added: Record<string, unknown>[] = [];
+    await page.route("**/api/v1/manual-desk/holdings", (route: Route) => {
+      added.push(route.request().postDataJSON() as Record<string, unknown>);
+      return route.fulfill({ status: 201, json: { detail: "INFY added." } });
+    });
+    await page.goto("/#manual/holdings");
+    await page.getByRole("button", { name: "Add a share I own" }).click();
+    const box = page.getByTestId("manual-ask");
+    await expect(box.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
+    await box.getByLabel("Share").fill("infy");
+    await box.getByLabel("Quantity").fill("5");
+    await box.getByLabel("Bought at (₹)").fill("1490");
+    await shot(page, "manual-own");
+    await box.getByRole("button", { name: "Add", exact: true }).click();
+    await expect.poll(() => added.length).toBe(1);
+    expect(added[0]).toMatchObject({ symbol: "INFY", quantity: 5, price: "1490", stop: null, target: null });
+  });
+
+  test("Orders wait, can be cancelled, and keep their history", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockManual(page);
+    let cancelled = 0;
+    await page.route("**/api/v1/manual-desk/orders/o1/cancel", (route: Route) => { cancelled += 1; return route.fulfill({ json: { detail: "Order cancelled." } }); });
+    await page.goto("/#manual/orders");
+    await expect(page.getByTestId("manual-waiting")).toContainText("Rises to 850");
+    await expect(page.getByTestId("manual-order-history")).toContainText("Done");
+    await shot(page, "manual-orders");
+    await page.getByRole("button", { name: "Cancel the order for SBIN" }).click();
+    await expect.poll(() => cancelled).toBe(1);
+    await expect(page.getByRole("button", { name: "New paper ticket" })).toBeVisible();
+  });
+
   test("Data says how many shares are ready and offers the fetch", async ({ page }) => {
     await setupMockRoutes(page, "ADMIN");
     await mockManual(page);
@@ -5324,5 +5447,13 @@ test.describe("Manual Desk", () => {
     await page.reload();
     await expect(page.getByTestId("manual-today")).toBeVisible();
     await expect(page.getByRole("button", { name: "Read NSE now" })).toHaveCount(0);
+    await page.goto("/#manual/ideas");
+    await page.reload();
+    await expect(page.getByTestId("manual-idea-INFY")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Paper Ticket" })).toHaveCount(0);
+    await page.goto("/#manual/holdings");
+    await page.reload();
+    await expect(page.getByTestId("holding-HCLTECH")).toBeVisible();
+    await expect(page.getByRole("button", { name: /Book half|Exit|Add a share/ })).toHaveCount(0);
   });
 });

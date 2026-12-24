@@ -1250,6 +1250,20 @@ def _make_manual_desk_settle_job(settings: Settings):
     return _job
 
 
+def _make_manual_desk_paper_job(settings: Settings):
+    """Play the day's candles on the Manual Desk's paper orders. Reaches no broker."""
+
+    async def _job() -> None:
+        from app.services.manual_desk import paper
+
+        try:
+            await paper.settle(settings)
+        except Exception as exc:  # noqa: BLE001 - the next run plays what this one missed
+            logger.exception("scheduler.manual_desk_paper_failed", error=str(exc))
+
+    return _job
+
+
 def _make_manual_desk_missing_job(settings: Settings):
     async def _job() -> None:
         from app.services.manual_desk import briefs
@@ -1582,6 +1596,18 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         replace_existing=True,
         max_instances=1,
     )
+
+    # Also with the desk off: a holding keeps its stop. Later runs do nothing once a day is played.
+    for hour, minute in ((8, 20), (18, 15), (19, 15), (20, 15), (21, 15)):
+        scheduler.add_job(
+            _make_manual_desk_paper_job(settings),
+            trigger=CronTrigger(hour=hour, minute=minute, timezone="Asia/Kolkata"),
+            id=f"manual_desk_paper_{hour:02d}{minute:02d}",
+            name=f"Manual Desk: play paper orders ({hour:02d}:{minute:02d} IST)",
+            replace_existing=True,
+            misfire_grace_time=1800,
+            max_instances=1,
+        )
 
     global _active_scheduler
     _active_scheduler = scheduler

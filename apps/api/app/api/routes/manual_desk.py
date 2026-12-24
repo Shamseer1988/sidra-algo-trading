@@ -3,14 +3,16 @@
 PAPER ONLY. No route here can reach a broker or change another desk's setting.
 """
 
-from typing import Literal
+from collections.abc import Awaitable
+from typing import Any, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, require_roles
 from app.db.models import ApplicationSetting, AuditLog, User, UserRole
-from app.services.manual_desk import briefs, collect, config, history
+from app.services.manual_desk import briefs, collect, config, history, paper, tickets, universe
 from app.services.settings_history import record_revision, summarise
 
 router = APIRouter(prefix="/manual-desk", tags=["Manual Desk (paper)"])
@@ -126,3 +128,121 @@ async def analyse_now(
     await session.commit()
     background.add_task(briefs.start, settings, request.kind)
     return {"detail": "Reading the market. The AI usually answers within 5 to 15 minutes."}
+
+
+# --- paper orders and holdings ---------------------------------------------------------------
+
+
+async def _done(session: DbSession, user: User, event: str, work: Awaitable[Any], **facts: Any) -> Any:
+    """Carry out one change, with its audit row, or say why it is refused."""
+    try:
+        result = await work
+    except tickets.DeskError as exc:
+        await session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    session.add(AuditLog(user_id=user.id, event_type=f"manual_desk.{event}", metadata_json=facts))
+    await session.commit()
+    return result
+
+
+@router.get("/shares")
+async def share_list(session: DbSession, settings: AppSettings, _: CurrentUser) -> list[dict]:
+    """The shares a ticket may name."""
+    found = await universe.shares(session, settings, await config.load(session))
+    rows = [{"symbol": share.symbol, "name": share.name, "sector": share.sector} for share in found]
+    return sorted(rows, key=lambda row: row["symbol"])
+
+
+@router.get("/book")
+async def paper_book(session: DbSession, _: CurrentUser) -> dict:
+    """Holdings, paper orders and the money in use."""
+    return await tickets.view(session)
+
+
+@router.post("/ticket/review")
+async def review_ticket(
+    request: tickets.Ticket,
+    session: DbSession,
+    settings: AppSettings,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """What the ticket would cost and risk, against every limit. Stores nothing."""
+    try:
+        return await tickets.review(session, settings, request)
+    except tickets.DeskError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+
+@router.post("/orders", status_code=status.HTTP_201_CREATED)
+async def approve_ticket(
+    request: tickets.Ticket,
+    session: DbSession,
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """Submit & Approve: a PAPER order. It is played on daily candles and reaches no broker."""
+    work = tickets.approve(session, settings, request, user.id)
+    await _done(session, user, "paper_order_approved", work, **request.model_dump(mode="json"))
+    return {"detail": f"Paper order for {request.quantity} {request.symbol} placed."}
+
+
+@router.post("/orders/{order_id}/cancel")
+async def cancel_order(
+    order_id: UUID,
+    session: DbSession,
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    work = tickets.cancel(session, settings, order_id)
+    return {"detail": await _done(session, user, "paper_order_cancelled", work, order_id=str(order_id))}
+
+
+@router.post("/holdings", status_code=status.HTTP_201_CREATED)
+async def add_holding(
+    request: tickets.OwnHolding,
+    background: BackgroundTasks,
+    session: DbSession,
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """Watch a share held at a broker. The app never sells it."""
+    work = tickets.add_own(session, settings, request)
+    await _done(session, user, "own_holding_added", work, **request.model_dump(mode="json"))
+    background.add_task(paper.settle, settings)
+    return {"detail": f"{request.symbol} added. Its stop loss must be placed at your broker."}
+
+
+@router.delete("/holdings/{position_id}")
+async def remove_holding(
+    position_id: UUID, session: DbSession, user: User = Depends(require_roles(UserRole.ADMIN))
+) -> dict:
+    work = tickets.remove_own(session, position_id)
+    symbol = await _done(session, user, "own_holding_removed", work, position_id=str(position_id))
+    return {"detail": f"{symbol} removed."}
+
+
+@router.post("/holdings/{position_id}/sell")
+async def sell_holding(
+    position_id: UUID,
+    request: tickets.Sale,
+    session: DbSession,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """A paper sale at the next open; for a share held at a broker, the record of a sale made there."""
+    work = tickets.sell(session, position_id, request, user.id)
+    facts = {"position_id": str(position_id), **request.model_dump(mode="json")}
+    return {"detail": await _done(session, user, "holding_sold", work, **facts)}
+
+
+@router.put("/holdings/{position_id}/levels")
+async def change_levels(
+    position_id: UUID,
+    request: tickets.Levels,
+    session: DbSession,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """A new stop, never lower, or a new target. They count from the next session's open."""
+    work = tickets.change_levels(session, position_id, request)
+    facts = {"position_id": str(position_id), **request.model_dump(mode="json")}
+    await _done(session, user, "levels_changed", work, **facts)
+    return {"detail": "Saved. It counts from the next session."}
