@@ -13,7 +13,9 @@ import subprocess
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
+from urllib.parse import unquote
 
+import httpx
 import pytest
 from fastapi import BackgroundTasks, HTTPException
 from pydantic import ValidationError
@@ -28,6 +30,7 @@ from app.db.session import SessionLocal
 from app.services import telegram, telegram_config
 from app.services.manual_desk import analysis, briefs, config, facts, history, nse, tracking, universe
 from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle
+from app.services.trading_calendar import TradingCalendar
 
 DESK = config.ManualDeskSettings()
 TODAY = datetime.now(MARKET_TIMEZONE).date()
@@ -35,6 +38,8 @@ INDEX = "NSE_INDEX|Manual Analysis"
 TOKENS = [f"NSE_EQ|INE000MANAN{n}" for n in range(3)]
 SHARES = [universe.Share(token, f"SHARE{n}", f"Share {n}", "Realty") for n, token in enumerate(TOKENS)]
 ADMIN = SimpleNamespace(id=None)
+# The ``desk`` fixture replaces both, so the tests of the functions themselves keep them here.
+REAL_LAST_SESSION, REAL_RECENT_CANDLES = history.last_session, history.recent_candles
 
 
 def _bar(day: date, open_: float, high: float, low: float, close: float, token: str = TOKENS[0]) -> CompletedCandle:
@@ -276,11 +281,15 @@ async def desk(monkeypatch):
     async def shares(session, settings, desk):  # noqa: ANN001, ARG001
         return SHARES
 
-    async def no_top_up(settings):  # noqa: ANN001, ARG001
-        return 0
+    async def last_session(settings, now):  # noqa: ANN001, ARG001
+        return TODAY
+
+    async def recent_candles(settings, day, now):  # noqa: ANN001, ARG001
+        return {}
 
     monkeypatch.setattr(universe, "shares", shares)
-    monkeypatch.setattr(history, "top_up", no_top_up)
+    monkeypatch.setattr(history, "last_session", last_session)
+    monkeypatch.setattr(history, "recent_candles", recent_candles)
     await clear()
     yield settings
     await clear()
@@ -374,26 +383,32 @@ async def test_one_analysis_from_facts_to_followed_ideas(desk):
     assert done["status"] == "TARGET" and 2.8 < done["r"] < 3
 
 
+async def _add_idea(**values):  # noqa: ANN003, ANN202
+    idea = ManualIdea(
+        **{
+            "instrument_token": TOKENS[0],
+            "symbol": "SHARE0",
+            "sector": "Realty",
+            "list_name": "BUY",
+            "status": "PENDING",
+            "entry_type": "MARKET",
+            "entry_price": Decimal(300),
+            "stop_price": Decimal(280),
+            "target_price": Decimal(360),
+            "valid_until": values["session_date"] + timedelta(days=7),
+            "detail": {"quantity": 100, "holding_days": 10},
+            **values,
+        }
+    )
+    async with SessionLocal() as session:
+        session.add(idea)
+        await session.commit()
+        return idea.id
+
+
 async def test_a_split_after_the_idea_does_not_look_like_a_stop(desk):
     day = TODAY - timedelta(days=3)
-    async with SessionLocal() as session:
-        session.add(
-            ManualIdea(
-                session_date=day,
-                instrument_token=TOKENS[0],
-                symbol="SHARE0",
-                sector="Realty",
-                list_name="BUY",
-                status="PENDING",
-                entry_type="MARKET",
-                entry_price=Decimal(300),
-                stop_price=Decimal(280),
-                target_price=Decimal(360),
-                valid_until=TODAY,
-                detail={"quantity": 100, "holding_days": 10},
-            )
-        )
-        await session.commit()
+    await _add_idea(session_date=day, created_at=datetime.combine(day, time(19), tzinfo=MARKET_TIMEZONE))
     halves = [(300, 305, 295, 300), (301, 305, 299, 300), (150, 152, 149, 151)]
     await _store([_bar(day + timedelta(days=n), *bar) for n, bar in enumerate(halves)])
     async with SessionLocal() as session:
@@ -419,10 +434,16 @@ async def test_a_failed_answer_leaves_no_picks_and_says_why(desk, message, words
     assert view["plan"] is None and view["ideas"] == [] and view["last_run"]["facts"]["usable"] == 3
 
 
-async def test_without_a_worker_or_todays_prices_nothing_is_sent(desk):
+async def test_without_a_worker_or_todays_prices_nothing_is_sent(desk, monkeypatch):
     await _ready(desk, last=TODAY - timedelta(days=1))
     redis = request_redis(desk.redis_url)
-    await briefs.start(desk, "DAILY", needs_day=TODAY)
+
+    async def too_early(settings, now):  # noqa: ANN001, ARG001
+        raise history.HistoryError("Ready after 6:00 PM.")
+
+    with monkeypatch.context() as early:
+        early.setattr(history, "last_session", too_early)
+        await briefs.start(desk, "DAILY")
     await redis.delete(worker.HEARTBEAT_KEY)
     await briefs.start(desk, "DAILY")
     await _beat(desk, login=False)
@@ -430,7 +451,7 @@ async def test_without_a_worker_or_todays_prices_nothing_is_sent(desk):
     async with SessionLocal() as session:
         rows = (await session.scalars(select(ManualBrief).order_by(ManualBrief.started_at))).all()
         assert [row.status for row in rows] == ["FAILED"] * 3
-        assert "are not stored yet" in rows[0].failure_detail
+        assert rows[0].failure_detail == "Ready after 6:00 PM."
         assert [row.failure_detail for row in rows[1:]] == [briefs.OFFLINE, briefs.NO_TOKEN]
     assert await redis.llen(worker.JOBS_KEY) == 0
 
@@ -462,8 +483,8 @@ async def test_the_morning_check_marks_open_ideas_only(desk):
 async def test_the_schedule_keeps_quiet_when_off_closed_or_done(desk, monkeypatch):
     calls = []
 
-    async def start(settings, kind, *, needs_day=None):  # noqa: ANN001, ARG001
-        calls.append((kind, needs_day))
+    async def start(settings, kind):  # noqa: ANN001, ARG001
+        calls.append(kind)
 
     open_today = SimpleNamespace(session_for=lambda day: object())
 
@@ -478,7 +499,7 @@ async def test_the_schedule_keeps_quiet_when_off_closed_or_done(desk, monkeypatc
         session.add(ApplicationSetting(key=config.SETTINGS_KEY, value={"enabled": True}))
         await session.commit()
     await briefs.run_scheduled(desk, "DAILY")
-    assert calls == [("DAILY", TODAY)]
+    assert calls == ["DAILY"]
     async with SessionLocal() as session:
         failed = await briefs._add(session, "DAILY", TODAY, status="FAILED", failure_detail=briefs.OFFLINE, facts={})
     await briefs.run_scheduled(desk, "DAILY")
@@ -526,27 +547,156 @@ async def test_an_evening_without_picks_is_told_once_with_the_reason(desk, monke
     assert await briefs.tell_if_missing(desk) is False
 
 
-async def test_todays_candles_are_fetched_in_the_evening_only_where_missing(desk, monkeypatch):
-    monkeypatch.undo()
+# --- the day's prices -----------------------------------------------------------------------
 
-    async def shares(session, settings, desk):  # noqa: ANN001, ARG001
-        return SHARES
+# Wednesday 23 and Thursday 24 December 2026 are sessions; Friday 25 is a holiday.
+CALENDAR = TradingCalendar(holiday_labels={date(2026, 12, 25): "Christmas"}, confirmed_years={2026})
+THURSDAY = date(2026, 12, 24)
 
-    asked = []
 
-    async def backfill(tokens, start, end, *, access_token):  # noqa: ANN001
-        asked.append((list(tokens), end, access_token))
-        return SimpleNamespace(total_stored=len(tokens), failures={})
+def _at(day: date, hour: int, minute: int = 0) -> datetime:
+    return datetime.combine(day, time(hour, minute), tzinfo=MARKET_TIMEZONE)
 
-    monkeypatch.setattr(universe, "shares", shares)
-    monkeypatch.setattr(history, "backfill_daily_range", backfill)
-    evening = datetime.combine(date(2026, 12, 23), time(18, 30), tzinfo=MARKET_TIMEZONE)
-    assert await history.top_up(desk, evening.replace(hour=17)) == 0 and asked == []
-    await history.top_up(desk, evening)
-    assert asked == [([INDEX], evening.date(), None)]  # no index candle: the exchange was closed
-    await _store([_bar(evening.date(), 1, 1, 1, 1, token) for token in (INDEX, TOKENS[0])])
-    await history.top_up(desk, evening)
-    assert asked[-1] == (TOKENS[1:], evening.date(), None)
+
+@pytest.fixture
+def calendar(monkeypatch):
+    async def known(settings):  # noqa: ANN001, ARG001
+        return CALENDAR
+
+    monkeypatch.setattr(history, "runtime_calendar", known)
+
+
+@pytest.mark.parametrize(
+    ("now", "day"),
+    [
+        (_at(THURSDAY, 8), date(2026, 12, 23)),  # before the open: yesterday is the last session
+        (_at(THURSDAY, 9, 15), None),
+        (_at(THURSDAY, 17, 59), None),
+        (_at(THURSDAY, 18), THURSDAY),
+        (_at(date(2026, 12, 25), 19), THURSDAY),  # a holiday
+        (_at(date(2026, 12, 26), 10), THURSDAY),  # the Saturday review
+        (_at(date(2027, 1, 20), 19), None),  # a year without a holiday list
+    ],
+)
+async def test_a_plan_uses_the_last_finished_session_or_none(calendar, now, day):
+    if day is None:
+        with pytest.raises(history.HistoryError):
+            await REAL_LAST_SESSION(None, now)
+    else:
+        assert await REAL_LAST_SESSION(None, now) == day
+
+
+class Upstox:
+    """Upstox as it answers in the evening: its history stops at yesterday, today is on the intraday endpoint."""
+
+    def __init__(self, today: date, silent: tuple[str, ...] = (), broken_once: tuple[str, ...] = ()) -> None:
+        self.today, self.silent, self.broken, self.asked = today, silent, set(broken_once), []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        parts = unquote(request.url.raw_path.decode()).split("/")
+        live = "intraday" in parts
+        token = parts[4] if live else parts[3]
+        self.asked.append((token, "today" if live else f"{parts[-1]}..{parts[-2]}"))
+        if token in self.broken:
+            self.broken.remove(token)
+            return httpx.Response(500)
+        last = self.today if live else min(date.fromisoformat(parts[-2]), self.today - timedelta(days=1))
+        first = self.today if live else date.fromisoformat(parts[-1])
+        days = [last - timedelta(days=n) for n in range((last - first).days + 1)]
+        rows = [
+            [f"{day}T00:00:00+05:30", 300, 306, 294, 303, 2_000_000, 0] for day in days if CALENDAR.session_for(day)
+        ]
+        return httpx.Response(200, json={"data": {"candles": [] if token in self.silent else rows}})
+
+
+@pytest.fixture
+def upstox(monkeypatch, calendar):
+    client = httpx.AsyncClient
+
+    def use(server: Upstox) -> Upstox:
+        monkeypatch.setattr(
+            history.httpx, "AsyncClient", lambda **options: client(transport=httpx.MockTransport(server), **options)
+        )
+        monkeypatch.setattr(history, "REQUEST_PAUSE_SECONDS", 0)
+        return server
+
+    return use
+
+
+async def _stored_days() -> list[date]:
+    async with SessionLocal() as session:
+        query = select(MarketCandle.session_date).where(MarketCandle.instrument_token.in_([INDEX, *TOKENS]))
+        return list((await session.scalars(query)).all())
+
+
+async def test_the_evening_reads_todays_prices_without_storing_them(desk, upstox):
+    await _store([_bar(date(2026, 12, 23), 1, 1, 1, 1, token) for token in (INDEX, *TOKENS[:2])])
+    await _store([_bar(date(2026, 12, 21), 1, 1, 1, 1, TOKENS[2])])
+    server = upstox(Upstox(THURSDAY, broken_once=(TOKENS[1],)))
+    before = await _stored_days()
+    found = await REAL_RECENT_CANDLES(desk, THURSDAY, _at(THURSDAY, 18, 30))
+    assert {token: [bar.session_date.day for bar in bars] for token, bars in found.items()} == {
+        INDEX: [24],
+        TOKENS[0]: [24],
+        TOKENS[1]: [24],  # refused once, then read
+        TOKENS[2]: [22, 23, 24],  # two older days were missing too
+    }
+    assert (TOKENS[2], "2026-12-22..2026-12-23") in server.asked and (TOKENS[0], "today") in server.asked
+    # The swing desk plans from what is stored, so nothing may be added there.
+    assert await _stored_days() == before
+
+
+async def test_on_a_saturday_the_last_session_comes_from_history(desk, upstox):
+    await _store([_bar(date(2026, 12, 23), 1, 1, 1, 1, token) for token in (INDEX, *TOKENS)])
+    saturday = date(2026, 12, 26)
+    server = upstox(Upstox(saturday))
+    found = await REAL_RECENT_CANDLES(desk, THURSDAY, _at(saturday, 10))
+    assert all([bar.session_date for bar in found[token]] == [THURSDAY] for token in (INDEX, *TOKENS))
+    assert not any(what == "today" for _, what in server.asked)
+
+
+async def test_missing_prices_stop_the_plan_and_say_so(desk, upstox):
+    await _store([_bar(date(2026, 12, 23), 1, 1, 1, 1, token) for token in (INDEX, *TOKENS)])
+    upstox(Upstox(THURSDAY, silent=(INDEX,)))
+    with pytest.raises(history.HistoryError, match="has not given the closing prices of 24 Dec"):
+        await REAL_RECENT_CANDLES(desk, THURSDAY, _at(THURSDAY, 19))
+    upstox(Upstox(THURSDAY, silent=(TOKENS[1],)))
+    with pytest.raises(history.HistoryError, match="missing for 1 of 3 shares"):
+        await REAL_RECENT_CANDLES(desk, THURSDAY, _at(THURSDAY, 19))
+
+
+async def test_todays_prices_reach_the_facts_and_the_earlier_ideas(desk, monkeypatch):
+    yesterday = TODAY - timedelta(days=1)
+    await _ready(desk, last=yesterday)
+    await _add_idea(session_date=yesterday, created_at=_at(yesterday, 19))
+
+    async def recent(settings, day, now):  # noqa: ANN001, ARG001
+        return {token: [_bar(TODAY, 300, 365, 299, 350, token)] for token in (INDEX, *TOKENS)}
+
+    monkeypatch.setattr(history, "recent_candles", recent)
+    await briefs.start(desk, "DAILY")
+    async with SessionLocal() as session:
+        brief = await session.scalar(select(ManualBrief))
+        assert (brief.status, brief.session_date) == ("QUEUED", TODAY)
+        assert {share["close"] for share in brief.facts["shares"]} == {350}
+        assert (await session.scalar(select(ManualIdea))).status == "TARGET"
+    assert TODAY not in await _stored_days()
+
+
+async def test_an_idea_is_judged_only_on_sessions_that_opened_after_it(desk):
+    wednesday = date(2026, 12, 23)
+    await _store([_bar(wednesday, 300, 305, 295, 300), _bar(THURSDAY, 300, 305, 299, 300)])
+    # From Wednesday's prices, given on Thursday after the close: the plan was already out of date.
+    late = await _add_idea(session_date=wednesday, created_at=_at(THURSDAY, 19, 35))
+    during = await _add_idea(session_date=wednesday, created_at=_at(THURSDAY, 11))
+    early = await _add_idea(session_date=wednesday, created_at=_at(THURSDAY, 8))
+    async with SessionLocal() as session:
+        await tracking.update(session)
+        ideas = {idea.id: idea for idea in (await session.scalars(select(ManualIdea))).all()}
+    assert (ideas[late].status, ideas[late].outcome_r) == ("EXPIRED", None)
+    assert ideas[late].detail["outcome"]["reason"] == tracking.OLD_PRICES
+    # Thursday had already opened for the second, so it still waits; the third could be bought that day.
+    assert (ideas[during].status, ideas[early].status) == ("PENDING", "ACTIVE")
 
 
 # --- the worker -----------------------------------------------------------------------------

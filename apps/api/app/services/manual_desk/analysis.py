@@ -218,7 +218,7 @@ def check_pick(answer: Pick, share: dict, desk: ManualDeskSettings) -> Checked:
     if pays < MIN_REWARD:
         found.refused.append(f"The target pays {pays:.1f} times the risk after charges; it must pay 1.5.")
     elif pays < 2:
-        found.notes.append(f"The target pays {pays:.1f} times the risk, less than the usual 2.")
+        found.notes.append(f"The target pays {pays:.2f} times the risk, less than the usual 2.")
     found.plan = Plan(kind, entry, stop, target, size, pays)
     if share.get("results_on"):
         found.notes.append(f"Results on {share['results_on']}.")

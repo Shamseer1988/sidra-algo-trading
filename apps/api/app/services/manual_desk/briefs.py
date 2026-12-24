@@ -80,7 +80,9 @@ async def _watch(session: AsyncSession, brief: ManualBrief | None) -> list[Manua
     return list((await session.scalars(query.order_by(ManualIdea.created_at, ManualIdea.symbol))).all())
 
 
-async def _facts(session: AsyncSession, settings: Settings, desk: config.ManualDeskSettings, kind: str) -> dict:
+async def _facts(
+    session: AsyncSession, settings: Settings, desk: config.ManualDeskSettings, kind: str, recent: dict
+) -> dict:
     ideas = [
         {
             "symbol": idea.symbol,
@@ -95,7 +97,7 @@ async def _facts(session: AsyncSession, settings: Settings, desk: config.ManualD
     ]
     plan = await _latest_plan(session)
     if kind != MORNING:
-        sheet = await facts.build(session, settings, desk)
+        sheet = await facts.build(session, settings, desk, recent)
         previous = [
             {"symbol": row.symbol, "wait_for": row.detail.get("wait_for")} for row in await _watch(session, plan)
         ]
@@ -138,37 +140,41 @@ async def busy(session: AsyncSession) -> bool:
     )
 
 
-async def start(settings: Settings, kind: str, *, needs_day: date | None = None) -> UUID | None:
+async def start(settings: Settings, kind: str) -> UUID | None:
     """Make the facts and send them to the AI. Every problem ends as a FAILED brief with its reason.
 
-    ``needs_day`` refuses facts older than that session, so yesterday's prices
-    are never analysed as today's.
+    A plan always uses the last finished session's prices, or is not made at all,
+    whether the schedule or a person asked for it.
     """
     if _making.locked():
         return None
     async with _making:
-        return await _start(settings, kind, needs_day)
+        return await _start(settings, kind)
 
 
-async def _start(settings: Settings, kind: str, needs_day: date | None) -> UUID | None:
+async def _start(settings: Settings, kind: str) -> UUID | None:
     async with SessionLocal() as session:
         if await session.scalar(select(ManualBrief.id).where(ManualBrief.status == QUEUED).limit(1)):
             return None
         desk = await config.load(session)
-        today = datetime.now(MARKET_TIMEZONE).date()
+        now = datetime.now(MARKET_TIMEZONE)
         try:
-            if kind == DAILY:
-                await history.top_up(settings)
-            await tracking.update(session)
+            recent: dict = {}
+            if kind != MORNING:
+                day = await history.last_session(settings, now)
+                recent = await history.recent_candles(settings, day, now)
+            await tracking.update(session, recent)
             await session.commit()
-            sheet = await _facts(session, settings, desk, kind)
-            if needs_day and sheet["day"] < needs_day.isoformat():
-                raise facts.FactsError(f"The daily prices for {needs_day:%d %b} are not stored yet.")
+            sheet = await _facts(session, settings, desk, kind, recent)
         except Exception as exc:  # noqa: BLE001 - shown on the screen; the next run starts clean
             logger.exception("manual_desk.facts_failed", kind=kind)
             await session.rollback()
-            detail = str(exc) if isinstance(exc, facts.FactsError) else f"The facts failed: {type(exc).__name__}."
-            brief = await _add(session, kind, today, status=FAILED, failure_detail=detail, facts={})
+            detail = (
+                str(exc)
+                if isinstance(exc, (facts.FactsError, history.HistoryError))
+                else f"The facts failed: {type(exc).__name__}."
+            )
+            brief = await _add(session, kind, now.date(), status=FAILED, failure_detail=detail, facts={})
             return brief.id
         day = date.fromisoformat(sheet["day"])
         state = (await connection(settings))["status"]
@@ -352,7 +358,7 @@ async def run_scheduled(settings: Settings, kind: str) -> None:
     no_worker = earlier and earlier[0].failure_detail in (OFFLINE, NO_TOKEN)
     if no_worker and (await connection(settings))["status"] != "READY":
         return  # nothing has changed since the last try
-    await start(settings, kind, needs_day=today if kind == DAILY else None)
+    await start(settings, kind)
 
 
 async def tell_if_missing(settings: Settings) -> bool:

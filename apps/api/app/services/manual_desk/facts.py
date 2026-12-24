@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from statistics import median
@@ -230,11 +230,16 @@ async def flows(session: AsyncSession) -> list[dict]:
     return [{"day": r.day.isoformat(), "who": r.category, "net_crore": r.detail.get("net")} for r in rows.all()]
 
 
-async def adjusted(session: AsyncSession, tokens: Sequence[str], since: date) -> dict[str, list[CompletedCandle]]:
+async def adjusted(
+    session: AsyncSession, tokens: Sequence[str], since: date, recent: Mapping[str, list[CompletedCandle]]
+) -> dict[str, list[CompletedCandle]]:
     """Daily candles since a day with splits and bonuses applied, as the paper desks read them."""
     raw = await load_daily_many(session, tokens, from_date=since)
     confirmed = await confirmed_adjustments_many(session, tokens)
-    return {token: adjust_all(bars, confirmed[token]) for token, bars in raw.items()}
+    return {
+        token: adjust_all(history.with_recent(bars, recent.get(token, ())), confirmed[token])
+        for token, bars in raw.items()
+    }
 
 
 def adjust_all(bars: list[CompletedCandle], confirmed: Sequence[CorporateEvent]) -> list[CompletedCandle]:
@@ -251,12 +256,21 @@ async def _surveillance(session: AsyncSession, today: date) -> tuple[set[str], s
     return set(row.detail.get("shares", {})), old
 
 
-async def build(session: AsyncSession, settings: Settings, desk: ManualDeskSettings) -> dict:
-    """Everything one analysis is given. ``day`` is the last session the index has a candle for."""
+async def build(
+    session: AsyncSession,
+    settings: Settings,
+    desk: ManualDeskSettings,
+    recent: Mapping[str, list[CompletedCandle]] | None = None,
+) -> dict:
+    """Everything one analysis is given. ``day`` is the last session the index has a candle for.
+
+    ``recent`` holds the newest candles, those not stored yet (``history.recent_candles``).
+    """
+    recent = recent or {}
     today = datetime.now(MARKET_TIMEZONE).date()
     since = today - LOOKBACK
     benchmark_key = settings.upstox_nifty_benchmark_key
-    benchmark = (await adjusted(session, [benchmark_key], since))[benchmark_key]
+    benchmark = (await adjusted(session, [benchmark_key], since, recent))[benchmark_key]
     if len(benchmark) < history.MIN_SESSIONS:
         raise FactsError("NIFTY has less than a year of daily prices stored.")
     day = benchmark[-1].session_date
@@ -280,7 +294,7 @@ async def build(session: AsyncSession, settings: Settings, desk: ManualDeskSetti
     # A batch at a time: a year of candles for 500 shares is too much to hold at once on the NAS.
     for start in range(0, len(shares), BATCH):
         batch = shares[start : start + BATCH]
-        candles = await adjusted(session, [share.instrument_token for share in batch], since)
+        candles = await adjusted(session, [share.instrument_token for share in batch], since, recent)
         for share in batch:
             row = _row(share, candles[share.instrument_token], reference, news, due)
             reason = _unusable(row, watched, minimum_turnover(desk), day)
