@@ -412,3 +412,17 @@ async def test_the_telegram_alert_is_sent_after_the_lock_is_free(monkeypatch: py
     monkeypatch.setattr(orchestrator, "_alert", alert)
     await chains[SBIN].run(CEILING_OF_ONE)
     assert locked_during_alert == [False]
+
+
+async def test_only_one_process_decides_about_a_shares_stop_at_a_time() -> None:
+    """Real Postgres: the scanner and the minute sweep are on two machines."""
+    from app.services.live_protection import lock_stops
+
+    async with SessionLocal() as sweep, SessionLocal() as scanner:
+        await lock_stops(sweep, SBIN)
+        await lock_stops(scanner, PNB)  # Another share does not wait.
+        waiting = asyncio.create_task(lock_stops(scanner, SBIN))
+        await asyncio.sleep(0.2)
+        assert not waiting.done()
+        await sweep.commit()
+        await asyncio.wait_for(waiting, 5)
