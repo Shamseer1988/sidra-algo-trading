@@ -310,7 +310,19 @@ export function AppShell() {
   // secret rotated in .env without re-registering leaves every inbound update
   // rejected with 401, which under TELEGRAM_APPROVAL blocks orders silently.
   async function registerTelegramWebhook() { try { setTelegram(await api.registerTelegramWebhook()); setMessage("Telegram webhook registered. Inbound approvals now use the current secret."); } catch (error) { setMessage(error instanceof Error ? error.message : "Telegram webhook registration failed"); } }
-  async function signOut() { await api.logout(); router.replace("/login"); router.refresh(); }
+  // A 401 or 403 here means the session cookies are already gone (signed out in
+  // another tab, or expired), so there is nothing left to end: leave the page.
+  // A full page load, so no signed-in screen stays behind if the router stalls.
+  async function signOut() {
+    try { await api.logout(); }
+    catch (error) {
+      if (!(error instanceof ApiError && (error.status === 401 || error.status === 403))) {
+        setMessage(error instanceof Error ? error.message : "Sign out failed");
+        return;
+      }
+    }
+    window.location.replace("/login");
+  }
 
   if (loading) return <main className="grid min-h-screen place-items-center bg-terminal-950 text-sm text-slate-400"><RefreshCw className="mr-2 h-4 w-4 animate-spin" />Loading protected terminal…</main>;
   if (!user || !overview || !scanner || !safety || !telegram || !controls) return null;
