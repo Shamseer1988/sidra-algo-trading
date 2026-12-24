@@ -754,6 +754,7 @@ async def test_the_evening_run_reads_the_price_plays_it_once_and_stores_no_candl
         return {TOKENS[0]: [bar(day, 101, 105, 99, 104)]}, []
 
     monkeypatch.setattr(history, "unstored", unstored)
+    await ready.session_ready(MON, SYMBOLS)
     assert await paper.settle(SETTINGS, at(MON, 14)) is None  # the market is open
     assert await paper.settle(SETTINGS, at(MON, 18, 15)) == MON
     assert await paper.settle(SETTINGS, at(MON, 19, 15)) == MON

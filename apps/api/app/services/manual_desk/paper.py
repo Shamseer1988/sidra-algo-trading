@@ -55,6 +55,7 @@ COSTS = CostModel()
 
 
 STANCE_AGE = timedelta(days=7)  # an older reading of the market is no reading
+MIN_BARS = 63  # what facts.measure needs
 lock = records.lock
 
 
@@ -447,7 +448,10 @@ async def _decide(
         return None
     known = facts.adjust_all([row for row in share.bars if row.session_date <= day], share.confirmed)
     before = known[:-1]
-    if not before or before[-1].session_date < gate.previous:
+    if len(before) <= MIN_BARS:
+        _hold_order(order, "There is too little price history to judge it.")
+        return None
+    if before[-1].session_date < gate.previous:
         _hold_order(order, "The price of the session before is missing.")
         return None
     measured = facts.measure(before[-260:])
