@@ -19,6 +19,8 @@ class ShareView(BaseModel):
     symbol: str
     name: str
     in_nifty200: bool
+    # The NSE size index it is in; None when it is in none of them.
+    index: str | None = None
     known: bool
     sector: str | None
     # Whether a strategy with live orders may evaluate this share. True for
@@ -65,6 +67,7 @@ class SearchResult(BaseModel):
     symbol: str
     name: str
     in_nifty200: bool
+    index: str | None = None
     source: str
     sector: str | None
 
@@ -116,6 +119,7 @@ async def _view(session, settings) -> WatchlistView:  # noqa: ANN001
                 symbol=member.symbol,
                 name=member.name,
                 in_nifty200=True,
+                index=watchlist_store.index_of(member.instrument_token, member.symbol),
                 known=True,
                 sector=None
                 if watchlist_store.sector_of(member.symbol).startswith("UNMAPPED:")
@@ -157,6 +161,7 @@ async def search(_: CurrentUser, q: str = Query(min_length=2, max_length=40)) ->
                 symbol=listing.symbol,
                 name=listing.name,
                 in_nifty200=listing.in_nifty200,
+                index=watchlist_store.index_of(listing.instrument_key, listing.symbol),
                 source=listing.source,
                 sector=None if group.startswith("UNMAPPED:") else group,
             )

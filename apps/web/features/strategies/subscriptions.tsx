@@ -125,7 +125,7 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
     if (!adding) return;
     setShares((current) => [
       ...current,
-      { instrument_key: adding.instrument_key, symbol: adding.symbol, name: adding.name, in_nifty200: adding.in_nifty200, known: true, sector: adding.sector, added: true },
+      { instrument_key: adding.instrument_key, symbol: adding.symbol, name: adding.name, in_nifty200: adding.in_nifty200, index: adding.index, known: true, sector: adding.sector, added: true },
     ]);
     onMessage(`${adding.symbol} added to the list. Save to apply.`);
     setAdding(null);
@@ -330,7 +330,7 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
                           <span className="block truncate text-xs text-slate-400">{item.name}</span>
                         </span>
                         <span className="shrink-0 text-[11px] text-slate-500">
-                          {already ? "Already listed" : item.in_nifty200 ? "NIFTY 200" : "NSE"}
+                          {already ? "Already listed" : item.index ?? "NSE"}
                         </span>
                       </button>
                     </li>
@@ -369,7 +369,9 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
                           <div style={{ width: "20rem", whiteSpace: "normal" }}>{share.name}</div>
                         </td>
                         <td className="text-xs">{share.sector ?? <span className="text-amber-400" title="No sector group: the per-sector limit treats it as its own group.">Own group</span>}</td>
-                        <td className="text-xs text-slate-400">{share.in_nifty200 ? "NIFTY 200" : "—"}</td>
+                        <td className="text-xs text-slate-400">
+                          {share.index ?? <span className="text-slate-500" title="In none of NSE's size indices, which hold its 750 largest shares.">Outside the top 750</span>}
+                        </td>
                         <td className="text-xs">
                           <input
                             type="checkbox"
@@ -430,7 +432,7 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
             <dt className="text-slate-500">Upstox key</dt>
             <dd className="font-mono text-xs text-slate-300">{adding.instrument_key}</dd>
             <dt className="text-slate-500">Index</dt>
-            <dd className="text-slate-300">{adding.in_nifty200 ? "NIFTY 200 member" : "NSE equity, outside the NIFTY 200"}</dd>
+            <dd className="text-slate-300">{adding.index ?? "NSE equity, outside its 750 largest shares"}</dd>
             <dt className="text-slate-500">Sector group</dt>
             <dd className={adding.sector ? "text-slate-300" : "text-amber-400"}>{adding.sector ?? "None: the per-sector limit will treat it as its own group"}</dd>
             <dt className="text-slate-500">Name from</dt>

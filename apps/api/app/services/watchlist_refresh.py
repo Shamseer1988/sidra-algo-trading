@@ -345,7 +345,9 @@ async def run_scheduled(settings: Settings, now: datetime | None = None) -> str 
     history = await fill_history(settings, calendar, now)
     if change is None:
         return None
-    names = {s["instrument_key"]: s["symbol"] for s in await watchlist_store.describe(change.added + change.removed)}
+    shares = await watchlist_store.describe(change.added + change.removed)
+    names = {s["instrument_key"]: s["symbol"] for s in shares}
+    no_sector = [s["instrument_key"] for s in shares if s["sector"] is None and s["instrument_key"] in set(change.added)]
 
     def listed(keys: list[str]) -> str:
         shown = ", ".join(names.get(k, k) for k in keys[:15])
@@ -356,6 +358,8 @@ async def run_scheduled(settings: Settings, now: datetime | None = None) -> str 
         f"In ({'paper and live' if change.live_all else 'paper only'}): {listed(change.added)}",
         f"Out: {listed(change.removed)}",
     ]
+    if no_sector:
+        lines.append(f"No sector group yet, so the sector limit counts each alone: {listed(no_sector)}")
     if history.short:
         lines.append(f"Short of volume history: {len(history.short)}")
     return "\n".join(lines)
