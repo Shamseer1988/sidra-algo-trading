@@ -25,7 +25,7 @@ from app.core.request_redis import request_redis
 from app.db.models import ManualBrief, ManualIdea
 from app.db.session import SessionLocal
 from app.manual_ai_worker import HEARTBEAT_KEY, JOBS_KEY, RESULTS_KEY
-from app.services.manual_desk import analysis, config, facts, history, tracking
+from app.services.manual_desk import analysis, config, facts, history, notify, scorecard, tracking
 from app.services.manual_desk.analysis import DAILY, MORNING, WEEKLY, Checked
 from app.services.market_calculations import MARKET_TIMEZONE
 from app.services.trading_calendar import runtime_calendar
@@ -165,6 +165,7 @@ async def _start(settings: Settings, kind: str) -> UUID | None:
                 recent = await history.recent_candles(settings, day, now)
             await tracking.update(session, recent)
             await session.commit()
+            await _yardsticks(session, settings, recent)
             sheet = await _facts(session, settings, desk, kind, recent)
         except Exception as exc:  # noqa: BLE001 - shown on the screen; the next run starts clean
             logger.exception("manual_desk.facts_failed", kind=kind)
@@ -200,6 +201,16 @@ async def _start(settings: Settings, kind: str) -> UUID | None:
         return brief.id
 
 
+async def _yardsticks(session: AsyncSession, settings: Settings, recent: dict) -> None:
+    """The Scorecard's comparisons. A fault in them must not cost the day its analysis."""
+    try:
+        await scorecard.update(session, settings, recent)
+        await session.commit()
+    except Exception:  # noqa: BLE001 - the next run works them out again
+        logger.exception("manual_desk.scorecard_failed")
+        await session.rollback()
+
+
 async def _fail(session: AsyncSession, brief: ManualBrief, detail: str) -> None:
     brief.status, brief.failure_detail, brief.finished_at = FAILED, detail[:500], datetime.now(UTC)
     await session.commit()
@@ -230,6 +241,14 @@ async def settle(settings: Settings) -> int:
                 logger.exception("manual_desk.answer_failed")
                 await session.rollback()
                 await _fail(session, await session.get(ManualBrief, brief_id), _bad_answer(exc))
+                continue
+            try:
+                text = await _message(session, brief)
+            except Exception:  # noqa: BLE001 - the plan is saved; only the message is lost
+                logger.exception("manual_desk.message_failed")
+                text = None
+        if text:
+            await notify.send(settings, text)
     async with SessionLocal() as session:
         lost = await session.scalars(
             select(ManualBrief).where(
@@ -239,6 +258,17 @@ async def settle(settings: Settings) -> int:
         for brief in lost.all():
             await _fail(session, brief, "The AI did not answer in 40 minutes, so there are no picks.")
     return taken
+
+
+async def _message(session: AsyncSession, brief: ManualBrief) -> str | None:
+    if brief.status != DONE:
+        return None  # the evening's last try says there are no picks
+    if brief.kind == MORNING:
+        return notify.morning_text(brief, await _open_ideas(session))
+    ideas = await session.scalars(
+        select(ManualIdea).where(ManualIdea.brief_id == brief.id).order_by(ManualIdea.created_at, ManualIdea.symbol)
+    )
+    return notify.plan_text(brief, ideas.all())
 
 
 def _bad_answer(exc: Exception) -> str:
@@ -306,6 +336,7 @@ def _idea(brief: ManualBrief, found: Checked, list_name: str, desk: config.Manua
         "quantity": plan.quantity if plan else 0,
         "capital": desk.capital,
         "reward": round(float(plan.reward), 2) if plan else None,
+        "fundamentals": found.share.get("fundamentals"),
     }
     if isinstance(pick, analysis.Idea):
         news = {row["id"]: row for row in found.share["news"]}
@@ -378,18 +409,9 @@ async def tell_if_missing(settings: Settings) -> bool:
         ).all()
     if any(brief.status == DONE for brief in tried):
         return False
-    from app.services.telegram import TelegramNotificationService
-    from app.services.telegram_config import configured_settings
-
-    effective = await configured_settings(settings)
-    if not effective.telegram_is_configured:
-        return False
     # The reason can quote the AI worker, so it goes out as plain text, never as HTML.
     reason = tried[0].failure_detail if tried and tried[0].failure_detail else "The analysis did not run."
-    await TelegramNotificationService(effective).send_message(
-        f"Manual Desk: no AI picks today.\n{reason}", parse_mode=None
-    )
-    return True
+    return await notify.send(settings, f"Manual Desk: no AI picks today.\n{reason}")
 
 
 # --- the screen --------------------------------------------------------------------------

@@ -9,7 +9,9 @@ import { formatPrice } from "../../lib/formatting";
 import { usePolling } from "../../lib/use-polling";
 import { SaveHint } from "../portfolio/save-hint";
 import { AnalysisPanels, IdeasTab, WatchlistTab } from "./analysis";
+import { FundamentalsPanel } from "./fundamentals";
 import { HoldingsTab, OrdersTab } from "./holdings";
+import { ScorecardTab } from "./scorecard";
 import { day, Empty, moment, Panel, type Props, rupees, said } from "./shared";
 
 /**
@@ -24,6 +26,7 @@ export function ManualWorkspace({ tab, ...props }: Props & { tab: string }) {
   if (tab === "watchlist") return <WatchlistTab {...props} />;
   if (tab === "holdings") return <HoldingsTab {...props} />;
   if (tab === "orders") return <OrdersTab {...props} />;
+  if (tab === "scorecard") return <ScorecardTab {...props} />;
   if (tab === "settings") return <SettingsTab {...props} />;
   return tab === "data" ? <DataTab {...props} /> : <TodayTab {...props} />;
 }
@@ -228,6 +231,8 @@ function DataTab({ isAdmin, onMessage }: Props) {
         ) : null}
       </Panel>
 
+      <FundamentalsPanel isAdmin={isAdmin} onMessage={onMessage} />
+
       {data.not_ready.length ? (
         <Panel title="Shares not ready" note="The desk leaves these out until they are.">
           <Paged rows={data.not_ready} label="shares">
@@ -353,6 +358,10 @@ function SettingsTab({ isAdmin, onMessage }: Props) {
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={draft.enabled} disabled={!isAdmin} onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} />
           Desk on: read the market facts and run the AI analysis on schedule
+        </label>
+        <label className="mt-3 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={draft.telegram} disabled={!isAdmin} onChange={(event) => setDraft({ ...draft, telegram: event.target.checked })} />
+          Telegram messages: the evening plan, a morning warning, and paper trades
         </label>
       </Panel>
       <Panel title="Capital" note="Every limit below is a percentage of this, so changing it changes them all. It applies to new trades only.">

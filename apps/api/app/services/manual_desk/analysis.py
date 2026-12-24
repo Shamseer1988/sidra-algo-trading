@@ -22,12 +22,13 @@ from app.services.manual_desk.facts import LEVEL_LEGEND, as_decimal
 from app.services.swing_backtest import CostModel
 
 # Change it whenever the wording changes: results are only comparable within one version.
-PROMPT_VERSION = "2026-12-24.1"
+PROMPT_VERSION = "2026-12-24.2"
 DAILY, WEEKLY, MORNING = "DAILY", "WEEKLY", "MORNING"
 MAX_WATCH = 20
 MIN_STOP_ATR, MAX_STOP_ATR = Decimal("1"), Decimal("3")
 MAX_ENTRY_ATR = Decimal("2")
 MIN_REWARD = Decimal("1.5")
+PLEDGE_NOTE = 20  # % of the promoters' shares
 
 
 class _Answer(BaseModel):
@@ -107,6 +108,10 @@ global cues: US and Asian markets, GIFT Nifty, crude, USD/INR, RBI and governmen
 2. Find the sectors money is moving into and out of.
 3. Go through the {count} shares below. For the few you like, search for recent news and the next results \
 date; avoid a share with results due in the next 3 sessions.
+   "fundamentals", on a share that has it, holds company figures the owner uploaded on fundamentals_day: \
+yearly growth over 3 years, return on equity and on capital, debt to equity, promoter holding and the part of \
+it pledged, P/E, market value. Prefer sound companies and name a weak figure as a risk. Ignore debt to equity \
+for banks and lenders. For a share without it, do not guess.
 4. Give at most {ideas} buy ideas. {ideas_note}
 5. Give a watch list of at most {watch} shares that are close but not ready, with what you are waiting for.
 6. previous_watch is the last watch list. Keep, promote or put in "removed" each share on it, with the reason.
@@ -220,6 +225,9 @@ def check_pick(answer: Pick, share: dict, desk: ManualDeskSettings) -> Checked:
     elif pays < 2:
         found.notes.append(f"The target pays {pays:.2f} times the risk, less than the usual 2.")
     found.plan = Plan(kind, entry, stop, target, size, pays)
+    pledged = (share.get("fundamentals") or {}).get("pledged_percent", 0)
+    if pledged >= PLEDGE_NOTE:
+        found.notes.append(f"{pledged:g}% of the promoters' shares are pledged.")
     if share.get("results_on"):
         found.notes.append(f"Results on {share['results_on']}.")
     else:

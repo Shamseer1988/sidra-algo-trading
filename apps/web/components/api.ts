@@ -850,6 +850,7 @@ export type ManualDeskSettings = {
   max_holding_days: number;
   ai_model: "claude-sonnet-5-6" | "claude-opus-5-6" | "claude-haiku-5-5";
   ai_web_search: boolean;
+  telegram: boolean;
 };
 export type ManualDeskSettingsView = { settings: ManualDeskSettings; limits: Record<string, number>; paper_only: boolean };
 export type ManualNewsItem = { id: string; kind: string; day: string; published_at: string | null; symbol: string | null; category: string | null; headline: string; url: string | null; detail: { buy?: number; sell?: number; net?: number } };
@@ -898,6 +899,7 @@ export type ManualIdea = {
     risks?: string;
     confidence?: "HIGH" | "MEDIUM" | "LOW";
     holding_days?: number;
+    fundamentals?: Record<string, number> | null;
     news?: { id: string; day: string; headline: string; url: string | null }[];
     sources?: ManualSource[];
     morning?: { day: string; verdict: "KEEP" | "CAUTION" | "DROP"; why: string; sources: ManualSource[] };
@@ -937,6 +939,37 @@ export type ManualAnalysis = {
   ideas: ManualIdea[];
   watch: ManualIdea[];
   history: ManualIdea[];
+};
+export type ManualScore = { count: number; won: number; average: number | null; total: number; best: number | null; worst: number | null; range: [number, number] | null; rupees?: number };
+type ManualAgainst = { count: number; ideas: number | null; yardstick: number | null };
+export type ManualScoreVersion = {
+  model: string;
+  prompt: string;
+  first: string;
+  last: string;
+  ideas: number;
+  ends: Partial<Record<ManualIdea["status"], number>>;
+  results: ManualScore;
+  confidence: (ManualScore & { level: "HIGH" | "MEDIUM" | "LOW" })[];
+  against: { others: ManualAgainst; nifty: ManualAgainst };
+  progress: { trades: number; enough_trades: number; days: number; enough_days: number; ready: boolean };
+};
+export type ManualScorecard = {
+  since: string | null;
+  refused: number;
+  not_counted: number;
+  versions: ManualScoreVersion[];
+  groups: Record<"ai" | "taken" | "left" | "your_ai_trades" | "your_own_trades" | "swing_desk", ManualScore>;
+};
+export type ManualFundamentals = {
+  day: string | null;
+  file: string | null;
+  state: "NONE" | "GOOD" | "OLD" | "UNUSED";
+  report: { columns: string[]; ignored_columns: string[]; not_in_list: number; unreadable: number } | null;
+  listed: number;
+  covered: number;
+  missing: string[];
+  columns: { label: string; also: string[] }[];
 };
 export type ManualShare = { symbol: string; name: string; sector: string };
 export type ManualTicket = { symbol: string; order_type: "MARKET" | "TRIGGER" | "LIMIT"; price: string | null; stop: string; target: string | null; quantity: number; idea_id: string | null };
@@ -1196,6 +1229,10 @@ export const api = {
     request<{ detail: string }>(`/manual-desk/holdings/${encodeURIComponent(id)}/sell`, { method: "POST", body: JSON.stringify(sale) }),
   changeManualLevels: (id: string, levels: { stop: string | null; target: string | null }) =>
     request<{ detail: string }>(`/manual-desk/holdings/${encodeURIComponent(id)}/levels`, { method: "PUT", body: JSON.stringify(levels) }),
+  manualScorecard: () => request<ManualScorecard>("/manual-desk/scorecard"),
+  manualFundamentals: () => request<ManualFundamentals>("/manual-desk/fundamentals"),
+  uploadManualFundamentals: (filename: string, text: string) =>
+    request<{ detail: string }>("/manual-desk/fundamentals", { method: "POST", body: JSON.stringify({ filename, text }) }),
   manualData: () => request<ManualData>("/manual-desk/data"),
   fetchManualHistory: () => request<{ detail: string }>("/manual-desk/data/history", { method: "POST" }),
   portfolioSettings: () => request<PortfolioSettings>("/portfolio/settings"),
