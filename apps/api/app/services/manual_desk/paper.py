@@ -91,8 +91,7 @@ async def superseded(session: AsyncSession, idea: ManualIdea, before: datetime |
         ManualIdea.instrument_token == idea.instrument_token,
         ManualIdea.list_name == "BUY",
         ManualIdea.status != tracking.REFUSED,
-        ManualIdea.created_at > idea.created_at,
-        ManualIdea.brief_id.is_distinct_from(idea.brief_id),
+        ManualIdea.created_at > idea.created_at,  # ideas of one analysis share their moment
     )
     if before:
         query = query.where(ManualIdea.created_at < before)

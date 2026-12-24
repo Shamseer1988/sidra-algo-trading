@@ -314,6 +314,8 @@ async def test_paper_trades_are_told_once_each(desk):
             )
         )
         await session.commit()
+    friday = SUN - timedelta(days=2)
+    await store(*[bar(friday - timedelta(days=n), 100, 102, 98, 100, TOKENS[0]) for n in range(30)])
 
     ready_for: set[date] = set()
 
