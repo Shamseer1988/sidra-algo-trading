@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import CorporateEvent, ManualIdea
-from app.services.manual_desk import facts, history
+from app.services.manual_desk import facts, history, records
 from app.services.market_calculations import CompletedCandle
 from app.services.swing_backtest import CostModel
 from app.services.swing_data import adjustments, confirmed_adjustments_many, load_daily_many
