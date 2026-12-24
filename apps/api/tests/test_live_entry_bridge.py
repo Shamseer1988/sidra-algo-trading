@@ -9,8 +9,9 @@ The rest are refusals. A bridge that fires when it should not is worse than one
 that never fires, because the second failure is at least obvious.
 """
 
+import json
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
@@ -867,3 +868,54 @@ async def test_a_swing_entry_is_delivery_even_with_leverage_on(wiring, order_typ
     await run(wiring, sig=swing)
     assert wiring.requested.request.product == "DELIVERY"
     assert wiring.requested.request.desk == "SWING"
+
+
+# --- an entry on a broken level, and a price already past the stop ------------
+
+
+def low_break_signal() -> PaperSignal:
+    """The snapshot the scanner really writes for the Trade Talks rules."""
+    from app.services.extra_strategies import GAP_FADE_5M_VERSION
+    from app.services.strategy_registry import StrategyConfiguration
+
+    row = signal("SHORT", entry="495.10", stop="513.00", quantity=41, risk="750")
+    row.strategy_snapshot = StrategyConfiguration(
+        name="Low break", strategy_type=GAP_FADE_5M_VERSION, live_orders=True, entry_trigger="LOW_BREAK"
+    ).snapshot({"account_capital": 100_000})
+    return row
+
+
+def test_a_broken_low_is_sold_with_a_limit_even_when_the_setting_is_market() -> None:
+    order = module._order_request(low_break_signal(), controls(order_type="MARKET", cap_percent=0), Decimal("0.05"))
+    # A tenth of the Rs 17.90 stop below the low (493.31, on the tick grid), and never more than Rs 750 at risk.
+    assert (order.side, order.order_type, order.price) == ("SELL", "LIMIT", Decimal("493.35"))
+    assert order.quantity * (Decimal("513.00") - order.price) <= Decimal("750")
+
+
+class TickRedis(FakeRedis):
+    def __init__(self, price: str, age_seconds: float = 1.0) -> None:
+        super().__init__()
+        seen = datetime.now(UTC) - timedelta(seconds=age_seconds)
+        self.tick = json.dumps({"price": price, "received_timestamp": seen.isoformat()})
+
+    async def get(self, key: str) -> str | None:
+        return self.tick if key.startswith("market:tick:") else None
+
+
+@pytest.mark.parametrize(
+    ("side", "price", "age", "refused"),
+    [
+        ("SHORT", "455.00", 1, True),
+        ("SHORT", "454.95", 1, False),
+        ("LONG", "443.90", 1, True),
+        ("LONG", "444.05", 1, False),
+        ("SHORT", "460.00", 60, False),  # Too old to say where the share is now.
+    ],
+)
+async def test_an_entry_whose_price_is_past_its_stop_is_not_sent(side, price, age, refused) -> None:
+    said = await module._past_its_stop(TickRedis(price, age), signal(side))
+    assert (said is not None) is refused
+
+
+async def test_no_price_does_not_stop_an_entry() -> None:
+    assert await module._past_its_stop(FakeRedis(), signal()) is None

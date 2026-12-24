@@ -32,6 +32,7 @@ and closing it would be acting on a guess. The reconciler already blocks on
 exposure it cannot explain; this reports and leaves it.
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -40,10 +41,18 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.db.models import LiveOrderSubmission, MarketCandle, PaperSignal
 from app.db.session import SessionLocal
-from app.services.broker_adapter import BUY, INTRADAY, OPEN_STATUSES, SELL, STATUS_REJECTED, BrokerAdapter
+from app.services.broker_adapter import (
+    BUY,
+    INTRADAY,
+    OPEN_STATUSES,
+    SELL,
+    STATUS_COMPLETE,
+    STATUS_REJECTED,
+    BrokerAdapter,
+)
 from app.services.desks import INTRADAY_DESK, ExitProductUnknownError, exit_product, normalise_desk
 from app.services.exit_rules import (
     BREAKEVEN_AT_R,
@@ -66,7 +75,14 @@ from app.services.live_orders import (
     prepare_submission,
     send_prepared_order,
 )
-from app.services.live_protection import covering_stops, protect_position
+from app.services.live_protection import (
+    STOP_STATUSES,
+    covering_stops,
+    is_same_order,
+    lock_stops,
+    may_be_resting,
+    protect_position,
+)
 from app.services.price_ticks import TICK, round_to_tick
 from app.services.trade_counter import LIVE_PLACED_STATUSES, session_bounds_utc
 from app.services.trading_calendar import MARKET_TIMEZONE, MarketPhase, TradingCalendar
@@ -96,6 +112,11 @@ TARGET_PRICE_MAX_AGE_MINUTES = 5.0
 # until they were closed by hand. A refusal that repeats is not going to stop
 # repeating, so after three the position is closed at market.
 STOPS_REJECTED_BEFORE_CLOSE = 3
+
+# After a cancel, how long to wait for the broker's two books to agree on what
+# is still held before leaving the position to the next minute's sweep.
+SETTLE_POLL_ATTEMPTS = 4
+SETTLE_POLL_SECONDS = 0.5
 
 MARKET = "MARKET"
 STOP_MARKET = "SL-M"
@@ -154,6 +175,8 @@ class ExitSweepOutcome:
                 "orphan_book_unreadable",
                 "orphan_unnamed",
                 "exit_failed",
+                # A stop was cancelled and the exit is waiting for the books to agree.
+                "exit_unsettled",
             }
         ]
 
@@ -163,6 +186,12 @@ def _decimal(value) -> Decimal | None:  # noqa: ANN001
         return Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError):
         return None
+
+
+def _live_price(position) -> Decimal | None:  # noqa: ANN001
+    """The broker's own last price for this position, or None when it gave none."""
+    price = _decimal(getattr(position, "last_price", None))
+    return price if price is not None and price > 0 else None
 
 
 def target_reached(*, long: bool, close: Decimal, target: Decimal) -> bool:
@@ -181,7 +210,12 @@ async def _latest_candle(session: AsyncSession, instrument_token: str) -> Market
     """
     return await session.scalar(
         select(MarketCandle)
-        .where(MarketCandle.instrument_token == instrument_token)
+        .where(
+            MarketCandle.instrument_token == instrument_token,
+            # The table also holds 5-minute and daily rows; one of those would
+            # judge the target, or move the stop, on the wrong bar.
+            MarketCandle.timeframe_seconds == get_settings().candle_timeframe_seconds,
+        )
         .order_by(MarketCandle.closed_at.desc())
         .limit(1)
     )
@@ -303,7 +337,7 @@ async def _recorded_stops(session: AsyncSession, signal_id, start, end) -> list[
     rows = await session.scalars(
         select(LiveOrderSubmission).where(
             LiveOrderSubmission.paper_signal_id == signal_id,
-            LiveOrderSubmission.status.in_(LIVE_PLACED_STATUSES),
+            LiveOrderSubmission.status.in_(STOP_STATUSES),
             LiveOrderSubmission.created_at >= start,
             LiveOrderSubmission.created_at < end,
         )
@@ -317,7 +351,7 @@ def _open_ids(book: list) -> set[str]:
 
 
 def _working(stops: list[LiveOrderSubmission], book: list | None) -> list[LiveOrderSubmission]:
-    """The stops the broker's book still shows as open.
+    """The stops the broker's book still shows as open, or is too old to show at all.
 
     Our own record says ACCEPTED forever: nothing writes a submission back to
     cancelled, and nothing can, because a cancellation we sent and a fill the
@@ -335,8 +369,7 @@ def _working(stops: list[LiveOrderSubmission], book: list | None) -> list[LiveOr
     """
     if book is None:
         return stops
-    open_ids = _open_ids(book)
-    return [stop for stop in stops if any(str(number) in open_ids for number in (stop.broker_order_numbers or []))]
+    return [stop for stop in stops if may_be_resting(stop, book)]
 
 
 def _rejected(stops: list[LiveOrderSubmission], book: list | None) -> int:
@@ -433,6 +466,162 @@ def _ids_to_clear(position, stops: list[LiveOrderSubmission], book: list | None)
         return sorted({str(number) for stop in stops for number in (stop.broker_order_numbers or []) if number})
     ours = {str(number) for stop in _working(stops, book) for number in (stop.broker_order_numbers or []) if number}
     return sorted(_ids_resting_on(book, position) | ours)
+
+
+def _closed_by(book: list, numbers: list[str], position, exit_side: str) -> int:  # noqa: ANN001
+    """How many shares of this position these orders have already closed, by the order book."""
+    total = 0
+    for order in book:
+        if (
+            str(order.broker_order_id) in numbers
+            and position.identifies(None, order.symbol)
+            and (order.side or exit_side).upper() == exit_side
+        ):
+            whole = order.quantity if order.status == STATUS_COMPLETE else 0
+            total += int(order.filled_quantity or whole or 0)
+    return total
+
+
+async def _held_now(adapter: BrokerAdapter, position) -> Decimal | None:  # noqa: ANN001
+    """This same position, read again: its share and its product. None if unreadable."""
+    try:
+        records = await adapter.normalised_positions()
+    except Exception as exc:  # noqa: BLE001 - one share's re-read must not end the sweep for the others
+        logger.warning("live_exit_manager.position_reread_failed symbol=%s error=%s", position.symbol, exc)
+        return None
+    total = Decimal("0")
+    for record in records:
+        if not record.same_holding(position):
+            continue
+        if record.net_quantity is None:
+            return None
+        total += record.net_quantity
+    return total
+
+
+def _on_their_way(stops: list[LiveOrderSubmission], book: list | None) -> bool:
+    """Is one of these stops still being sent, so there is no order to cancel yet?"""
+    return any(
+        not (stop.broker_order_numbers or [])
+        and not any(is_same_order(stop, order) for order in book or [])
+        and may_be_resting(stop, [])
+        for stop in stops
+    )
+
+
+async def _left_to_close(
+    adapter: BrokerAdapter, position, net: Decimal, numbers: list[str], book: list | None  # noqa: ANN001
+) -> tuple[Decimal | None, str]:
+    """What is still held once these orders are off the book, or None and why it is not known.
+
+    A stop can fill while it is being cancelled. The quantity read at the start
+    of the sweep is then already closed, and a market exit for it opens the
+    reverse position. So the position is read again, and believed only when it
+    agrees with the order book: nothing else working on the share, and every
+    share a cancelled order traded already taken off the position.
+    """
+    why = "the position could not be read again"
+    for attempt in range(SETTLE_POLL_ATTEMPTS):
+        if attempt:
+            await asyncio.sleep(SETTLE_POLL_SECONDS)
+        try:
+            after = await adapter.normalised_orders()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("live_exit_manager.settle_book_unreadable symbol=%s error=%s", position.symbol, exc)
+            after = None
+        held = await _held_now(adapter, position)
+        if held is None:
+            continue
+        if held == 0:
+            return held, ""
+        if (held > 0) != (net > 0):
+            return None, "the position changed direction while its orders were being cancelled"
+        if after is not None:
+            if any(o.status in OPEN_STATUSES and position.identifies(None, o.symbol) for o in after):
+                why = "an order on it is still working after the cancel"
+                continue
+            traded = 0
+            if book is not None:
+                exit_side = SELL if net > 0 else BUY
+                traded = _closed_by(after, numbers, position, exit_side) - _closed_by(book, numbers, position, exit_side)
+            if traded > 0 and abs(held) > abs(net) - traded:
+                why = f"a cancelled order had already traded {traded}, which the position does not show yet"
+                continue
+        return held, ""
+    return None, why
+
+
+@dataclass
+class _Cleared:
+    """What cancelling the orders on a position left to do."""
+
+    net: Decimal | None = None
+    # Set when no exit may be sent, or none is needed.
+    stopped: PositionExit | None = None
+
+    @property
+    def quantity(self) -> int:
+        return int(abs(self.net or 0))
+
+
+async def _clear_for_exit(
+    adapter: BrokerAdapter,
+    position,  # noqa: ANN001 - BrokerPositionRecord
+    net: Decimal,
+    numbers: list[str],
+    book: list | None,
+    why: str,
+    stops: list[LiveOrderSubmission] | None = None,
+) -> _Cleared:
+    """Take these orders off the book, then say how much is left to close."""
+    symbol, quantity = position.symbol, int(abs(net))
+    if _on_their_way(stops or [], book):
+        return _Cleared(
+            stopped=PositionExit(
+                symbol,
+                False,
+                "exit_unsettled",
+                f"{why}, but a stop for it is still on its way to the broker and cannot be cancelled yet. "
+                "Nothing was sent; the next sweep, a minute from now, tries again.",
+                why,
+                quantity,
+            )
+        )
+    cleared, problem = await _cancel_orders(adapter, numbers)
+    if not cleared:
+        # No second order while anything may still be live: both could fill, and
+        # the position would end up reversed rather than flat.
+        return _Cleared(
+            stopped=PositionExit(
+                symbol,
+                False,
+                "cancel_failed",
+                f"{why}, but a resting order could not be cancelled ({problem}). "
+                "No exit was sent; close this by hand.",
+                why,
+                quantity,
+            )
+        )
+    left, unsettled = await _left_to_close(adapter, position, net, numbers, book)
+    if left is None:
+        return _Cleared(
+            stopped=PositionExit(
+                symbol,
+                False,
+                "exit_unsettled",
+                f"{why}, but no exit was sent: {unsettled}. Its stop may already be cancelled. "
+                "The next sweep, a minute from now, tries again; check it at the broker.",
+                why,
+                quantity,
+            )
+        )
+    if left == 0:
+        return _Cleared(
+            stopped=PositionExit(
+                symbol, False, "already_flat", f"{why}, and it was already closed at the broker.", why, 0
+            )
+        )
+    return _Cleared(net=left)
 
 
 def _exit_product(signal: PaperSignal, records: list[LiveOrderSubmission]) -> tuple[str | None, str | None]:
@@ -673,21 +862,24 @@ async def _hold_or_protect(
         # position would end up reversed rather than flat.
         return holding
 
-    ours = await _recorded_stops(session, signal.id, start, end)
-    working = _working(ours, book)
-    # How much of the position is actually covered, not merely whether a stop
-    # exists. The check used to stop at "any working stop" and return, so a stop
-    # for 1 behind a position of 2 -- which is what a partially filled entry
-    # leaves -- read as protected, once a minute, all day.
-    #
-    # Counting every trade's working stops on this share, not only this
-    # signal's. The position is the broker's net for the share, and an earlier
-    # trade's resting stop closes part of it. Counting only the latest signal's
-    # read that as a shortfall and placed another stop, so the stops together
-    # came to more than was held, and filling both reversed the position.
-    others = [
-        stop
-        for stop in await covering_stops(
+    async def cover() -> tuple[list[LiveOrderSubmission], list[LiveOrderSubmission], int]:
+        """Our stops for this trade, those working, and how many shares all working stops close.
+
+        How much of the position is actually covered, not merely whether a stop
+        exists. The check used to stop at "any working stop" and return, so a
+        stop for 1 behind a position of 2 -- which is what a partially filled
+        entry leaves -- read as protected, once a minute, all day.
+
+        Counting every trade's working stops on this share, not only this
+        signal's. The position is the broker's net for the share, and an earlier
+        trade's resting stop closes part of it. Counting only the latest
+        signal's read that as a shortfall and placed another stop, so the stops
+        together came to more than was held, and filling both reversed the
+        position.
+        """
+        ours = await _recorded_stops(session, signal.id, start, end)
+        working = _working(ours, book)
+        every = await covering_stops(
             session,
             instrument_token=signal.instrument_token,
             exit_side=SELL if net > 0 else BUY,
@@ -695,9 +887,28 @@ async def _hold_or_protect(
             start=start,
             end=end,
         )
-        if stop.paper_signal_id != signal.id
-    ]
-    covered = sum(int(stop.quantity or 0) for stop in working) + sum(int(stop.quantity or 0) for stop in others)
+        others = [stop for stop in every if stop.paper_signal_id != signal.id]
+        return ours, working, sum(int(stop.quantity or 0) for stop in [*working, *others])
+
+    ours, working, covered = await cover()
+    if covered < quantity:
+        # The book and the position were read before this. The scanner may have
+        # placed the stop, or the position may have changed, since then: take
+        # the lock and look again before calling it unprotected.
+        await lock_stops(session, signal.instrument_token)
+        fresh = await _held_now(adapter, position)
+        if fresh == net:
+            ours, working, covered = await cover()
+        if fresh != net or covered >= quantity:
+            await session.commit()  # Nothing to place: let go of the lock.
+        if fresh != net:
+            return PositionExit(
+                symbol,
+                False,
+                "holding",
+                f"The position read {net}, then {'nothing' if fresh is None else fresh}; the next sweep looks again.",
+                quantity=quantity,
+            )
     if covered >= quantity:
         # Protected. The only thing left to ask is whether the stop should now
         # be somewhere better than it is.
@@ -737,16 +948,18 @@ async def _hold_or_protect(
         # with no stop at all there was nothing to cancel; a stop covering part
         # of the position is a stop that would fill beside this exit and reverse
         # what is left.
-        cleared, problem = await _cancel_orders(adapter, _ids_to_clear(position, ours, book))
-        if not cleared:
-            return PositionExit(
-                symbol,
-                False,
-                "cancel_failed",
-                f"{gap} with {left:.0f} minute(s) to square-off, and the resting orders could not be "
-                f"cleared ({problem}). No exit was sent; close this by hand.",
-                quantity=quantity,
-            )
+        cleared = await _clear_for_exit(
+            adapter,
+            position,
+            net,
+            _ids_to_clear(position, ours, book),
+            book,
+            f"{gap} with {left:.0f} minute(s) to square-off",
+            ours,
+        )
+        if cleared.stopped is not None:
+            return cleared.stopped
+        quantity = cleared.quantity
         status, detail = await _market_exit(
             session,
             adapter,
@@ -769,16 +982,18 @@ async def _hold_or_protect(
     # the same way, so the position is closed instead, exactly as at the deadline.
     rejected = _rejected(ours, book)
     if rejected >= STOPS_REJECTED_BEFORE_CLOSE:
-        cleared, problem = await _cancel_orders(adapter, _ids_to_clear(position, ours, book))
-        if not cleared:
-            return PositionExit(
-                symbol,
-                False,
-                "cancel_failed",
-                f"{gap}; the broker rejected {rejected} stops, and the resting orders could not be "
-                f"cleared ({problem}). No exit was sent; close this by hand.",
-                quantity=quantity,
-            )
+        cleared = await _clear_for_exit(
+            adapter,
+            position,
+            net,
+            _ids_to_clear(position, ours, book),
+            book,
+            f"{gap}; the broker rejected {rejected} stops",
+            ours,
+        )
+        if cleared.stopped is not None:
+            return cleared.stopped
+        quantity = cleared.quantity
         status, detail = await _market_exit(
             session,
             adapter,
@@ -951,7 +1166,8 @@ async def _trail_stop(
     # Cancel first, always. Placing the new stop while the old one rests leaves
     # two live stops behind one position, and when one fills the other opens a
     # reversed one.
-    cleared, problem = await _cancel_orders(adapter, _ids_to_clear(position, working, book))
+    numbers = _ids_to_clear(position, working, book)
+    cleared, problem = await _cancel_orders(adapter, numbers)
     if not cleared:
         return PositionExit(
             symbol,
@@ -962,11 +1178,25 @@ async def _trail_stop(
             quantity=quantity,
         )
 
+    left, unsettled = await _left_to_close(adapter, position, net, numbers, book)
+    if left == 0:
+        return PositionExit(
+            symbol, False, "already_flat", f"The stop for {symbol} filled before it could be moved.", quantity=0
+        )
+    if left is None:
+        return PositionExit(
+            symbol,
+            False,
+            "trail_failed",
+            f"The stop for {symbol} was cancelled to move it to {level}, but {unsettled}, so no new stop was "
+            "placed. The next sweep, a minute from now, puts one back; check it at the broker.",
+            quantity=quantity,
+        )
     outcome = await protect_position(
         session,
         adapter,
         signal=signal,
-        net=net,
+        net=left,
         product=product,
         symbol=symbol,
         stop_price=level,
@@ -1048,15 +1278,17 @@ async def _square_off_orphan(
             f"{quantity} open past the {deadline} deadline with no instrument token. Close it by hand.",
             quantity=quantity,
         )
-    cleared, problem = await _cancel_orders(adapter, sorted(_ids_resting_on(book, position)))
-    if not cleared:
-        return PositionExit(
-            symbol,
-            False,
-            "cancel_failed",
-            f"Could not clear orders on it ({problem}); no exit sent beside them. Close it by hand.",
-            quantity=quantity,
-        )
+    cleared = await _clear_for_exit(
+        adapter,
+        position,
+        net,
+        sorted(_ids_resting_on(book, position)),
+        book,
+        f"{quantity} open with no trade of ours behind it, past the {deadline} deadline",
+    )
+    if cleared.stopped is not None:
+        return cleared.stopped
+    quantity = cleared.quantity
     status, detail = await _market_exit(
         session,
         adapter,
@@ -1139,10 +1371,16 @@ async def _consider(
     )
     reason = time_exit_due(opened_at=signal.created_at, now=now, rules=rules)
 
+    target = _decimal(signal.target_price)
+    live = _live_price(position)
+    if reason is None and target is not None and live is not None and target_reached(long=long, close=live, target=target):
+        # The broker's price now, not only the last minute's close: a target
+        # touched and lost inside a minute was a profit nobody took.
+        reason = f"Target reached at {live}"
+
     if reason is None:
         candle = await _latest_candle(session, signal.instrument_token)
         close = _decimal(candle.close) if candle is not None else None
-        target = _decimal(signal.target_price)
         unusable = (
             price_refusal(candle.closed_at if candle else None, now)
             if close is not None
@@ -1228,18 +1466,10 @@ async def _consider(
         # whose manual order disappeared deserves to find out why from
         # somewhere other than the broker's app.
         logger.info("live_exit_manager.clearing_book symbol=%s orders=%s", symbol, ",".join(clearing))
-    cancelled, problem = await _cancel_orders(adapter, clearing)
-    if not cancelled:
-        # No second order while anything may still be live: both could fill, and
-        # the position would end up reversed rather than flat.
-        return PositionExit(
-            symbol,
-            False,
-            "cancel_failed",
-            f"{reason}, but a resting order could not be cancelled ({problem}). No exit was sent; close this by hand.",
-            reason,
-            quantity,
-        )
+    cleared = await _clear_for_exit(adapter, position, net, clearing, book, reason, stops)
+    if cleared.stopped is not None:
+        return cleared.stopped
+    quantity = cleared.quantity
 
     status, detail = await _market_exit(
         session,

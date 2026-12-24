@@ -356,3 +356,73 @@ async def test_without_the_lock_both_entries_go_through(monkeypatch: pytest.Monk
     await asyncio.gather(*(chain.run(CEILING_OF_ONE) for chain in chains.values()))
 
     assert len(await live_entries_today()) == 2
+
+
+# --- a busy lock costs a candle, not the day -------------------------------
+
+
+async def _run_with_lock(monkeypatch: pytest.MonkeyPatch, *, held: bool, prior: str) -> str | None:
+    @asynccontextmanager
+    async def gate(*_args, **_kwargs):
+        yield SimpleNamespace(held=held, block_reason=None if held else "Another entry is being placed right now.")
+
+    monkeypatch.setattr(module, "entry_gate", gate)
+    orchestrator, _chains = build(monkeypatch)
+
+    class Decision(SimpleNamespace):
+        def __init__(self, **fields):
+            super().__init__(**{"side": None, "reason": "", "score_breakdown": {}, **fields})
+
+    monkeypatch.setattr(
+        module.StrategyRegistry,
+        "evaluate",
+        staticmethod(lambda *_a, **_k: Decision(next_state=SIGNALLED, side="LONG")),
+    )
+
+    async def ceiling(*_args):
+        return "Daily trade ceiling reached"
+
+    monkeypatch.setattr(orchestrator, "_signal_block_reason", ceiling)
+    strategy = StrategyConfiguration(id="busy", name="ORB Retest", strategy_type="orb-retest-v1")
+    key = orchestrator._state_key(candle(SBIN), strategy)
+    await orchestrator._redis.set(key, prior)
+    await orchestrator._evaluate_strategy(candle(SBIN), {}, {}, CEILING_OF_ONE, strategy)
+    return await orchestrator._redis.get(key)
+
+
+async def test_a_busy_lock_leaves_the_setup_where_it_was(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert await _run_with_lock(monkeypatch, held=False, prior="ARMED") == "ARMED"
+
+
+async def test_a_real_limit_still_sends_the_setup_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert await _run_with_lock(monkeypatch, held=True, prior="ARMED") == module.AWAITING
+
+
+async def test_the_telegram_alert_is_sent_after_the_lock_is_free(monkeypatch: pytest.MonkeyPatch) -> None:
+    orchestrator, chains = build(monkeypatch)
+    locked_during_alert = []
+
+    async def reserve(_signal):  # noqa: ANN001
+        return PaperOutcome(queued=True, blocks_live=False, reason="")
+
+    async def alert(_signal):  # noqa: ANN001
+        locked_during_alert.append(any("entry_gate" in key for key in orchestrator._redis.values))
+
+    monkeypatch.setattr(orchestrator, "_reserve_paper", reserve)
+    monkeypatch.setattr(orchestrator, "_alert", alert)
+    await chains[SBIN].run(CEILING_OF_ONE)
+    assert locked_during_alert == [False]
+
+
+async def test_only_one_process_decides_about_a_shares_stop_at_a_time() -> None:
+    """Real Postgres: the scanner and the minute sweep are on two machines."""
+    from app.services.live_protection import lock_stops
+
+    async with SessionLocal() as sweep, SessionLocal() as scanner:
+        await lock_stops(sweep, SBIN)
+        await lock_stops(scanner, PNB)  # Another share does not wait.
+        waiting = asyncio.create_task(lock_stops(scanner, SBIN))
+        await asyncio.sleep(0.2)
+        assert not waiting.done()
+        await sweep.commit()
+        await asyncio.wait_for(waiting, 5)

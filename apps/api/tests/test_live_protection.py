@@ -977,3 +977,14 @@ async def test_a_swing_stop_is_delivery_and_recorded_on_the_swing_desk(monkeypat
     assert outcome.step == "stopped"
     assert adapter.submitted[0].product == "DELIVERY"
     assert desks == ["SWING"]
+
+
+@pytest.mark.asyncio
+async def test_a_stop_the_sweep_placed_first_for_this_trade_is_counted() -> None:
+    """The minute sweep and the scanner both protect a fresh fill; one stop is enough."""
+    sub = submission()
+    adapter = FakeAdapter([position(Decimal("-10"))], [accepted()])
+    adapter.orders = [working()]
+    outcome = await protect(adapter, sub=sub, stops=[resting_stop(side="BUY", quantity=10, signal_id=sub.paper_signal_id)])
+    assert outcome.step == "covered"
+    assert adapter.submitted == []

@@ -212,7 +212,7 @@ async def test_only_the_strongest_volumes_may_trade_whatever_order_they_break_in
 
 @asynccontextmanager
 async def open_gate(redis, session_date):
-    yield SimpleNamespace(block_reason=None)
+    yield SimpleNamespace(held=True, block_reason=None)
 
 
 async def test_a_share_with_no_standing_is_not_selected():
@@ -289,7 +289,7 @@ def test_the_defaults_are_the_rules_already_running():
     assert "entry_trigger" not in other.effective_controls({"account_capital": 100_000})
 
 
-async def test_the_low_break_entry_never_runs_as_a_live_strategy(monkeypatch):
+async def test_the_low_break_entry_runs_live_when_switched_live(monkeypatch):
     stored = [
         configured(entry_trigger="LOW_BREAK").model_copy(update={"live_orders": True}).model_dump(),
         configured().model_copy(update={"live_orders": True, "id": "close"}).model_dump(),
@@ -304,15 +304,33 @@ async def test_the_low_break_entry_never_runs_as_a_live_strategy(monkeypatch):
 
     monkeypatch.setattr(registry.StrategyRegistry, "_desk_mode", classmethod(both))
     running = {item.id: item.live_orders for item in await registry.StrategyRegistry.enabled(Session())}
-    assert running == {"gf5-test": False, "close": True}
+    assert running == {"gf5-test": True, "close": True}
 
 
-async def test_it_cannot_be_switched_live(monkeypatch):
+async def test_it_can_be_switched_live_from_the_screen(monkeypatch):
+    from app.services import demotion_rule
+
+    saved = []
+
     async def stored(session):
         return {"gf5-test": configured(entry_trigger="LOW_BREAK")}
 
+    async def persist(session, strategies, *_args):
+        saved.extend(strategies)
+        return strategies
+
+    async def restart(*_args):
+        return None
+
     monkeypatch.setattr(settings_routes, "_stored_strategies", stored)
-    request = settings_routes.StrategyModeRequest(mode="LIVE", confirm_live=True)
-    with pytest.raises(HTTPException) as refused:
-        await settings_routes.set_strategy_mode("gf5-test", request, None, None)
-    assert refused.value.status_code == 422 and "paper engine" in refused.value.detail
+    monkeypatch.setattr(settings_routes, "_persist_strategies", persist)
+    monkeypatch.setattr(demotion_rule, "restart_count", restart)
+    unconfirmed = settings_routes.StrategyModeRequest(mode="LIVE")
+    with pytest.raises(HTTPException):
+        await settings_routes.set_strategy_mode("gf5-test", unconfirmed, None, None)
+    assert saved == []
+    await settings_routes.set_strategy_mode(
+        "gf5-test", settings_routes.StrategyModeRequest(mode="LIVE", confirm_live=True), None, None
+    )
+    assert [(item.live_orders, item.entry_trigger) for item in saved] == [(True, "LOW_BREAK")]
+

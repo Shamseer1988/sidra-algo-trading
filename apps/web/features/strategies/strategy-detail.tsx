@@ -173,7 +173,7 @@ export function StrategyDetailView({
               <>
                 <div>
                   <dt>Sells</dt>
-                  <dd>{detail.limits.entry_trigger === "LOW_BREAK" ? "the moment the low breaks (paper only)" : "after a 1-minute close below the low"}</dd>
+                  <dd>{detail.limits.entry_trigger === "LOW_BREAK" ? "the moment the low breaks" : "after a 1-minute close below the low"}</dd>
                 </div>
                 <div>
                   <dt>Near a price band</dt>

@@ -109,8 +109,9 @@ class StrategyConfiguration(BaseModel):
     top_by_opening_volume: int | None = Field(default=None, ge=1, le=50)
     # Gap-Up Fade 5-minute only. CANDLE_CLOSE waits for a 1-minute close below
     # the first 5-minute low. LOW_BREAK sells the moment that low trades, as a
-    # resting sell-stop would: PAPER ONLY, because the live path places no
-    # stop-entry order (``paper_only_entry``).
+    # resting sell-stop would. That is what the paper engine fills; a live order
+    # goes out when the minute that broke the low has closed, as a LIMIT no
+    # further from the low than the entry slippage cap (``live_entry_bridge``).
     entry_trigger: Literal["CANDLE_CLOSE", "LOW_BREAK"] = "CANDLE_CLOSE"
     # Gap-Up Fade 5-minute only: leave alone a share whose first candle came
     # within 1% of a 5%, 10% or 20% price band.
@@ -210,8 +211,8 @@ class StrategyConfiguration(BaseModel):
         return {"configuration": self.model_dump(), "effective_controls": self.effective_controls(base_controls)}
 
     @property
-    def paper_only_entry(self) -> bool:
-        """Whether this configuration enters in a way only the paper engine can."""
+    def enters_on_break(self) -> bool:
+        """Whether the entry is the broken level itself, inside the signal's own candle."""
         return self.strategy_type == GAP_FADE_5M_VERSION and self.entry_trigger == "LOW_BREAK"
 
     def allows_instrument(self, instrument_token: str) -> bool:
@@ -389,9 +390,7 @@ class StrategyRegistry:
             StrategyConfiguration.model_validate(item) for item in (setting.value if setting else DEFAULT_STRATEGIES)
         ]
         running = [
-            # An entry the broker path cannot place never reaches it, whatever
-            # the stored live flag says.
-            item.model_copy(update={"live_orders": False}) if item.paper_only_entry else item
+            item
             for item in strategies
             if item.enabled and item.strategy_type in cls._definitions
         ]
