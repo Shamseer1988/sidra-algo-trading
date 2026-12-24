@@ -1,6 +1,6 @@
 """What became of every idea, taken or not, replayed from daily candles.
 
-Stateless: each run replays an idea from the session after it was given, so a
+Stateless: each run replays an idea from the first session that opened after it was given, so a
 late or corrected candle only needs another run. Where a daily candle cannot say
 which came first the worse is assumed: a stop and a target on one day is a stop,
 and a target on the day of a trigger or limit entry does not count.
@@ -8,7 +8,7 @@ and a target on the day of a trigger or limit entry does not count.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import ManualIdea
-from app.services.manual_desk import facts
+from app.services.manual_desk import facts, history
 from app.services.market_calculations import CompletedCandle
 from app.services.swing_backtest import CostModel
 from app.services.swing_data import adjustments, confirmed_adjustments_many, load_daily_many
@@ -25,6 +25,7 @@ from app.services.swing_data import adjustments, confirmed_adjustments_many, loa
 PENDING, ACTIVE, REFUSED = "PENDING", "ACTIVE", "REFUSED"
 OPEN = (PENDING, ACTIVE)
 VALID_WEEKDAYS = 5
+OLD_PRICES = "Made from the prices of an earlier day, so it is not counted."
 
 
 @dataclass(frozen=True)
@@ -99,8 +100,8 @@ def replay(
     return Outcome(PENDING, "Waiting for the entry price.")
 
 
-async def update(session: AsyncSession) -> int:
-    """Replay every open buy idea. The caller commits."""
+async def update(session: AsyncSession, recent: Mapping[str, list[CompletedCandle]] | None = None) -> int:
+    """Replay every open buy idea. The caller commits. ``recent`` is ``history.recent_candles``."""
     ideas = (
         await session.scalars(select(ManualIdea).where(ManualIdea.list_name == "BUY", ManualIdea.status.in_(OPEN)))
     ).all()
@@ -111,23 +112,30 @@ async def update(session: AsyncSession) -> int:
     raw = await load_daily_many(session, tokens, from_date=min(idea.session_date for idea in ideas))
     confirmed = await confirmed_adjustments_many(session, tokens)
     for idea in ideas:
-        bars = raw[idea.instrument_token]
+        bars = history.with_recent(raw[idea.instrument_token], (recent or {}).get(idea.instrument_token, ()))
         factor = Decimal("1")
         for event in adjustments(bars, confirmed[idea.instrument_token]):
             if bars and idea.session_date < event.ex_date <= bars[-1].session_date:
                 factor *= event.price_factor
         restated = facts.adjust_all(bars, confirmed[idea.instrument_token])
-        after = [bar for bar in restated if bar.session_date > idea.session_date]
+        later = [bar for bar in restated if bar.session_date > idea.session_date]
+        # A session that had opened when the idea was given could not have been traded on it.
+        after = [bar for bar in later if bar.opened_at > idea.created_at]
+        old = any(bar.closed_at <= idea.created_at for bar in later)
         detail = dict(idea.detail or {})
-        outcome = replay(
-            idea.entry_type,
-            idea.entry_price / factor,
-            idea.stop_price / factor,
-            idea.target_price / factor,
-            max(1, int(detail.get("quantity", 1) * factor)),
-            idea.valid_until,
-            int(detail.get("holding_days", 15)),
-            after,
+        outcome = (
+            Outcome("EXPIRED", OLD_PRICES)
+            if old
+            else replay(
+                idea.entry_type,
+                idea.entry_price / factor,
+                idea.stop_price / factor,
+                idea.target_price / factor,
+                max(1, int(detail.get("quantity", 1) * factor)),
+                idea.valid_until,
+                int(detail.get("holding_days", 15)),
+                after,
+            )
         )
         idea.status, idea.outcome_r = outcome.status, outcome.r
         detail["outcome"] = {

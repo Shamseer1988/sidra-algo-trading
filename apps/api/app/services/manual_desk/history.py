@@ -12,11 +12,15 @@ for shares that need it, and never rewrites a day already stored.
 
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
+from urllib.parse import quote
 
+import httpx
 import structlog
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,15 +30,18 @@ from app.db.models import ApplicationSetting, CorporateEvent, MarketCandle
 from app.db.session import SessionLocal
 from app.services import swing_tools
 from app.services.manual_desk import config, universe
-from app.services.market_calculations import MARKET_TIMEZONE
+from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle
 from app.services.swing_data import (
     ADJUSTING_EVENTS,
     AUTO_MIN_FACTOR,
     FACTOR_TOLERANCE,
     MIN_SUSPICIOUS_JUMP,
+    REQUEST_PAUSE_SECONDS,
     STANDARD_FACTORS,
     backfill_daily_range,
+    parse_daily_row,
 )
+from app.services.trading_calendar import TradingCalendar, runtime_calendar
 from app.services.upstox_backfill import DAILY_TIMEFRAME_SECONDS
 
 logger = structlog.get_logger("manual_desk.history")
@@ -45,9 +52,13 @@ HISTORY_DAYS = 730
 # A day or two without a trade is a quiet share; more is missing data.
 MAX_MISSING = 5
 STALE_AFTER = timedelta(hours=2)
-# Upstox's daily candle for today is final by then; the swing worker waits for the same hour.
+# The close that Upstox gives for today is the exchange's final one well before this.
 TODAY_FINAL_AFTER = time(18, 0)
-TOP_UP_DAYS = 12
+RECENT_DAYS = 12
+# An analysis of only part of the market would look like one of all of it.
+MAX_UNREAD_SHARE = 0.2
+TODAY_URL = "https://api.upstox.com/v3/historical-candle/intraday/{key}/days/1"
+PAST_DAYS_URL = "https://api.upstox.com/v3/historical-candle/{key}/days/1/{to_date}/{from_date}"
 
 
 class HistoryError(RuntimeError):
@@ -250,36 +261,96 @@ async def fetch(settings: Settings) -> None:
         await _finish("failed", f"{type(exc).__name__}: {exc}")
 
 
-async def top_up(settings: Settings, now: datetime | None = None) -> int:
-    """Store today's daily candle in the evening, for the index and every share still without it.
+async def last_session(settings: Settings, now: datetime) -> date:
+    """The latest session whose closing prices can be had, or the reason there is none to use yet.
 
-    The app's own watchlist job stores it only the next morning. Asks for nothing
-    more once the index shows the exchange was closed, and never raises for a
-    share that failed: that share is left out of the day's analysis as out of date.
+    From the open until the evening the answer is a refusal, not the day before:
+    ideas made then would rest on prices the market has already left behind.
     """
-    now = (now or datetime.now(MARKET_TIMEZONE)).astimezone(MARKET_TIMEZONE)
-    today, benchmark = now.date(), settings.upstox_nifty_benchmark_key
-    if now.time() < TODAY_FINAL_AFTER or today.weekday() >= 5:
-        return 0
-    since = today - timedelta(days=TOP_UP_DAYS)
-    stored = (await backfill_daily_range([benchmark], since, today, access_token=None)).total_stored
+    calendar, day = await runtime_calendar(settings), now.date()
+    if (session := calendar.session_for(day)) is not None and now.time() >= session.regular_open:
+        if now.time() < max(TODAY_FINAL_AFTER, session.post_market_close):
+            raise HistoryError("Today's closing prices are ready after 6:00 PM. Run the analysis then.")
+        return day
+    return _session_before(calendar, day)
+
+
+def _session_before(calendar: TradingCalendar, day: date) -> date:
+    for back in range(1, RECENT_DAYS):
+        if calendar.session_for(day - timedelta(days=back)) is not None:
+            return day - timedelta(days=back)
+    raise HistoryError(f"No trading day before {day:%d %b %Y} is known. Check the NSE holiday list in Settings.")
+
+
+def with_recent(bars: list[CompletedCandle], recent: Sequence[CompletedCandle]) -> list[CompletedCandle]:
+    """Stored candles followed by the newer ones ``recent_candles`` fetched."""
+    return bars + [bar for bar in recent if not bars or bar.session_date > bars[-1].session_date]
+
+
+async def recent_candles(settings: Settings, day: date, now: datetime) -> dict[str, list[CompletedCandle]]:
+    """The daily candles up to ``day`` that are not stored yet, for the index and every share.
+
+    The app stores a day only the next morning, because Upstox's history has no
+    candle for today until after midnight; today's comes from its intraday
+    endpoint. **Nothing here is stored.** The swing worker plans a day as soon as
+    that day's candles are in ``market_candles``, so writing them in the evening
+    would change when, and on what, that desk plans.
+    """
+    benchmark = settings.upstox_nifty_benchmark_key
     async with SessionLocal() as session:
         shares = await universe.shares(session, settings, await config.load(session))
         tokens = [share.instrument_token for share in shares]
-        have = set(
+        stored = dict(
             (
-                await session.scalars(
-                    select(MarketCandle.instrument_token).where(
+                await session.execute(
+                    select(MarketCandle.instrument_token, func.max(MarketCandle.session_date))
+                    .where(
                         MarketCandle.timeframe_seconds == DAILY_TIMEFRAME_SECONDS,
-                        MarketCandle.session_date == today,
+                        MarketCandle.session_date >= day - timedelta(days=RECENT_DAYS),
                         MarketCandle.instrument_token.in_([*tokens, benchmark]),
                     )
+                    .group_by(MarketCandle.instrument_token)
                 )
             ).all()
         )
-    wanted = [token for token in tokens if token not in have]
-    if benchmark not in have or not wanted:
-        return stored
-    report = await backfill_daily_range(wanted, since, today, access_token=None)
-    logger.info("manual_desk.topped_up", shares=len(wanted), failed=len(report.failures))
-    return stored + report.total_stored
+    is_today = day == now.date()
+    before = _session_before(await runtime_calendar(settings), day) if is_today else day
+    found: dict[str, list[CompletedCandle]] = {}
+
+    async def read(http: httpx.AsyncClient, token: str) -> None:
+        since = stored.get(token, day - timedelta(days=RECENT_DAYS)) + timedelta(days=1)
+        key, urls = quote(token, safe=""), []
+        if since <= before:
+            urls.append(PAST_DAYS_URL.format(key=key, to_date=before, from_date=since))
+        if is_today:
+            urls.append(TODAY_URL.format(key=key))
+        bars = {}
+        for url in urls:
+            response = await http.get(url)
+            response.raise_for_status()
+            for row in (response.json().get("data") or {}).get("candles") or []:
+                bar = parse_daily_row(row, token)
+                if bar is not None and since <= bar.session_date <= day:
+                    bars[bar.session_date] = bar
+            await asyncio.sleep(REQUEST_PAUSE_SECONDS)
+        found[token] = [bars[at] for at in sorted(bars)]
+
+    def has_day(token: str) -> bool:
+        return stored.get(token) == day or any(bar.session_date == day for bar in found.get(token, ()))
+
+    async with httpx.AsyncClient(timeout=20.0, headers={"Accept": "application/json"}) as http:
+        for wanted in ([benchmark], tokens, tokens):  # a share that failed is asked once more
+            for token in wanted:
+                if has_day(token) or token in found:
+                    continue
+                try:
+                    await read(http, token)
+                except (httpx.HTTPError, ValueError) as exc:
+                    logger.warning("manual_desk.price_unread", instrument=token, error=type(exc).__name__)
+            if not has_day(benchmark):
+                raise HistoryError(f"Upstox has not given the closing prices of {day:%d %b} yet.")
+    missing = sum(not has_day(token) for token in tokens)
+    logger.info("manual_desk.recent_prices", day=day.isoformat(), fetched=len(found), missing=missing)
+    if missing > MAX_UNREAD_SHARE * len(tokens):
+        raise HistoryError(f"The prices of {day:%d %b} are missing for {missing} of {len(tokens)} shares.")
+    return found
