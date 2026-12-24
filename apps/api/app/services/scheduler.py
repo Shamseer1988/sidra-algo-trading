@@ -1186,6 +1186,20 @@ def _make_dataset_resume_job():
     return _job
 
 
+def _make_manual_desk_collect_job(settings: Settings):
+    """Read NSE's public reports for the Manual Desk. Inert while the desk is off; reaches no broker."""
+
+    async def _job() -> None:
+        from app.services.manual_desk import collect
+
+        try:
+            await collect.run(settings)
+        except Exception as exc:  # noqa: BLE001 - the next read catches up on what this one missed
+            logger.exception("scheduler.manual_desk_collect_failed", error=str(exc))
+
+    return _job
+
+
 def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
     """Create and configure the APScheduler instance.
 
@@ -1439,6 +1453,19 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
         misfire_grace_time=1800,
         max_instances=1,
     )
+
+    # The Manual Desk's market facts: before the open, and twice in the evening
+    # because NSE publishes the day's FII/DII and deals at no fixed time.
+    for hour, minute in ((8, 10), (18, 10), (21, 0)):
+        scheduler.add_job(
+            _make_manual_desk_collect_job(settings),
+            trigger=CronTrigger(day_of_week="mon-fri", hour=hour, minute=minute, timezone="Asia/Kolkata"),
+            id=f"manual_desk_collect_{hour:02d}{minute:02d}",
+            name=f"Manual Desk: read NSE reports ({hour:02d}:{minute:02d} IST weekdays)",
+            replace_existing=True,
+            misfire_grace_time=1800,
+            max_instances=1,
+        )
 
     global _active_scheduler
     _active_scheduler = scheduler

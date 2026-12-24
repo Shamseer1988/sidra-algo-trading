@@ -1,4 +1,4 @@
-import { ChartPie, FlaskConical, House, Settings2, ShieldCheck, TrendingUp, Waves, type LucideIcon } from "lucide-react";
+import { ChartPie, FlaskConical, Hand, House, Settings2, ShieldCheck, TrendingUp, Waves, type LucideIcon } from "lucide-react";
 
 /**
  * The screens, and where each one sits.
@@ -20,6 +20,7 @@ export type WorkspaceId =
   | "risk"
   | "research"
   | "swing"
+  | "manual"
   | "settings"
   | "diagnostics"
   | "system"
@@ -30,7 +31,7 @@ export type WorkspaceTab = { id: string; label: string };
 /** Every workspace, for telling a real address from an old or mistyped one. */
 const WORKSPACES: readonly WorkspaceId[] = [
   "dashboard", "intraday", "portfolio", "strategies", "scanner", "orders", "history", "reports",
-  "risk", "research", "swing", "settings", "diagnostics", "system", "audit",
+  "risk", "research", "swing", "manual", "settings", "diagnostics", "system", "audit",
 ];
 
 export const isWorkspace = (raw: string): raw is WorkspaceId => (WORKSPACES as readonly string[]).includes(raw);
@@ -81,6 +82,11 @@ export const workspaceTabs: Partial<Record<WorkspaceId, WorkspaceTab[]>> = {
     { id: "live", label: "Live (real money)" },
     { id: "sleeves", label: "Sleeve planner" },
     { id: "backtest", label: "Backtest" },
+    { id: "settings", label: "Settings" },
+  ],
+  manual: [
+    { id: "today", label: "Today" },
+    { id: "data", label: "Data" },
     { id: "settings", label: "Settings" },
   ],
   settings: [
@@ -142,7 +148,7 @@ export function defaultTab(workspace: WorkspaceId): string | null {
 
 // --- The menu -----------------------------------------------------------------
 
-export type AreaId = "home" | "intraday" | "swing" | "portfolio" | "research" | "settings" | "admin";
+export type AreaId = "home" | "intraday" | "swing" | "portfolio" | "manual" | "research" | "settings" | "admin";
 /** One screen as the menu names it. */
 export type AreaView = { label: string; workspace: WorkspaceId; tab: string | null };
 /** A tab of an area. With more than one view it shows a second, smaller strip. */
@@ -215,6 +221,12 @@ export const areas: Area[] = [
     ],
   },
   {
+    id: "manual",
+    label: "Manual",
+    icon: Hand,
+    tabs: (workspaceTabs.manual ?? []).map((tab) => one(tab.id, tab.label, "manual", tab.id)),
+  },
+  {
     id: "research",
     label: "Research",
     icon: FlaskConical,
@@ -234,9 +246,9 @@ export const areas: Area[] = [
   },
 ];
 
-/** The four areas in daily use: the top of the sidebar, and the phone's footer. */
-export const mainAreas = areas.slice(0, 4);
-export const otherAreas = areas.slice(4);
+/** The five areas in daily use: the top of the sidebar, and the phone's footer. */
+export const mainAreas = areas.slice(0, 5);
+export const otherAreas = areas.slice(5);
 
 export type Place = { area: Area; tab: AreaTab; view: AreaView };
 
