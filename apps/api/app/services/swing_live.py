@@ -70,7 +70,7 @@ from app.services.broker_adapter import (
     STOP_LIMIT,
     TERMINAL_STATUSES,
 )
-from app.services.desks import SWING_DESK
+from app.services.desks import MODE_OFF, MODE_PAPER, SWING_DESK, desk_mode
 from app.services.swing_backtest import CostModel, SwingRules, SwingTrade, choose_plans
 from app.services.swing_strategies import SwingSetup
 
@@ -168,6 +168,17 @@ async def _put(session: AsyncSession, key: str, value: dict) -> None:
 
 async def live_settings(session: AsyncSession) -> SwingLiveSettings:
     return SwingLiveSettings.model_validate({**DEFAULT_SWING_LIVE, **(await _get(session, SETTINGS_KEY) or {})})
+
+
+async def desk_block(session: AsyncSession) -> str | None:
+    """Why the swing desk may not buy with real money, from Settings > Desks & Trading, or None."""
+    controls = await _get(session, "trading_controls") or {}
+    mode = desk_mode(controls, SWING_DESK)
+    if mode == MODE_OFF:
+        return "The swing desk is off in Settings > Desks & Trading."
+    if mode == MODE_PAPER:
+        return "The swing desk is Paper only in Settings > Desks & Trading."
+    return None
 
 
 async def current_plan(session: AsyncSession) -> dict | None:
@@ -482,6 +493,9 @@ async def plan_line_check(session: AsyncSession, order) -> tuple[bool, str]:  # 
         return False, "The approved swing plan is for another session."
     if not (await live_settings(session)).enabled:
         return False, "The swing live desk is switched off in Settings."
+    blocked = await desk_block(session)
+    if blocked:
+        return False, blocked
     for line in plan["lines"]:
         if (
             line["status"] == L_SENDING
@@ -513,6 +527,9 @@ async def approve(session: AsyncSession, plan_id: str, user_id, today: date, now
         raise ValueError("Too late: a swing plan must be approved before 9:25 AM.")
     if not (await live_settings(session)).enabled:
         raise ValueError("The swing live desk is switched off in Settings.")
+    blocked = await desk_block(session)
+    if blocked:
+        raise ValueError(blocked)
     plan["status"] = APPROVED
     plan["approved_at"] = datetime.now(UTC).isoformat()
     plan["approved_by"] = str(user_id) if user_id else None
@@ -596,7 +613,7 @@ async def run_evening(
         old["status"] = CLOSED
         await save_plan(session, old, "closed")
 
-    if next_session is None or not cfg.enabled or not strategies:
+    if next_session is None or not cfg.enabled or not strategies or await desk_block(session):
         return None
     plan: dict[str, Any] = {
         "id": uuid4().hex,
@@ -1177,7 +1194,8 @@ async def tick(settings, calendar, now: datetime | None = None) -> str:  # noqa:
                 except Exception:  # noqa: BLE001
                     broker_qty = {}
             await run.protect(book_value, subs, prices, cfg, broker_qty)
-            if todays_plan and not halted and cfg.enabled and now.time() < ENTRY_UNTIL:
+            may_buy = cfg.enabled and not await desk_block(session)
+            if todays_plan and not halted and may_buy and now.time() < ENTRY_UNTIL:
                 paper = await swing_rules(session)
                 live = tuple(k for k, v in (await swing_modes(session)).items() if v == "LIVE")
                 await run.entries(todays_plan, book_value, prices, cfg, cfg.rules(paper, live))

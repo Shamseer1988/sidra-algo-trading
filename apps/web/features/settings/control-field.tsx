@@ -9,6 +9,7 @@ import { formatIstTimestamp } from "../../lib/formatting";
 
 /** Readable names for choices whose stored values are codes. The value saved is unchanged. */
 const CHOICE_LABELS: Record<string, Record<string, string>> = {
+  intraday_upstox_account: { SAME: "SAME (the market data account)", "1": "Upstox Account 1", "2": "Upstox Account 2" },
   swing_upstox_account: { SAME: "SAME (the intraday account)", "1": "Upstox Account 1", "2": "Upstox Account 2" },
   portfolio_live_broker: { SAME: "SAME (as intraday)" },
 };

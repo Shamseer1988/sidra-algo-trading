@@ -15,6 +15,7 @@ from app.api.routes import (
     broker_books,
     charges,
     connections,
+    desks,
     diagnostics,
     events,
     health,
@@ -170,6 +171,7 @@ app.include_router(auth.router, prefix="/api/v1")
 app.include_router(system.router, prefix="/api/v1")
 app.include_router(scanner.router, prefix="/api/v1")
 app.include_router(settings_routes.router, prefix="/api/v1")
+app.include_router(desks.router, prefix="/api/v1")
 app.include_router(broker.router, prefix="/api/v1")
 app.include_router(safety.router, prefix="/api/v1")
 app.include_router(telegram.router, prefix="/api/v1")

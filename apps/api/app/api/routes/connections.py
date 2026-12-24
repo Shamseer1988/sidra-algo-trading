@@ -206,16 +206,17 @@ async def _account_roles(active: str) -> dict[str, list[str]]:
     from app.services.desks import SWING_DESK
     from app.services.live_execution_gateway import selected_live_broker, upstox_account_for
 
-    roles: dict[str, list[str]] = {active: ["Market data"]}
+    roles: dict[str, list[str]] = {}
     try:
         async with SessionLocal() as session:
             if (await selected_live_broker(session) or "").upper() == "UPSTOX":
-                roles[active].insert(0, "Intraday")
+                roles.setdefault(await upstox_account_for(session), []).append("Intraday")
             if (await selected_live_broker(session, SWING_DESK) or "").upper() == "UPSTOX":
                 job = "Swing & portfolio" if await _portfolio_sends_orders(session) else "Swing"
                 roles.setdefault(await upstox_account_for(session, SWING_DESK), []).append(job)
     except Exception:  # noqa: BLE001
         logger.warning("connections.roles_unreadable")
+    roles.setdefault(active, []).append("Market data")
     return roles
 
 
@@ -292,6 +293,10 @@ async def _roles(upstox_label: str) -> list[BrokerRole]:
         portfolio = (await selected_live_broker(session, SWING_DESK) or "NONE").upper()
         portfolio_routed = await _portfolio_sends_orders(session)
         try:
+            intraday_label = upstox_accounts.LABELS[await upstox_account_for(session)]
+        except Exception:  # noqa: BLE001 - a screen must still render
+            intraday_label = "account unreadable"
+        try:
             swing_label = upstox_accounts.LABELS[await upstox_account_for(session, SWING_DESK)]
         except Exception:  # noqa: BLE001 - a screen must still render
             swing_label = "account unreadable"
@@ -305,9 +310,9 @@ async def _roles(upstox_label: str) -> list[BrokerRole]:
         ),
         BrokerRole(
             job="Intraday live orders",
-            broker=label(live),
+            broker=label(live, intraday_label),
             note=(
-                "The Live broker setting. Upstox is proven live; Fyers and Firstock adapters "
+                "Settings > Desks & Trading. Upstox is proven live; Fyers and Firstock adapters "
                 "are built but have not yet placed a real order."
             ),
         ),
@@ -315,8 +320,7 @@ async def _roles(upstox_label: str) -> list[BrokerRole]:
             job="Swing & portfolio desk live orders" if portfolio_routed else "Swing desk live orders",
             broker=label(portfolio, swing_label),
             note=(
-                "Settings > Desks & Trading: Swing & portfolio desk broker (SAME follows Live broker) and "
-                "Swing Upstox account."
+                "Settings > Desks & Trading, Swing desk."
                 + ("" if portfolio_routed else " The monthly portfolio is in manual mode and sends nothing here.")
             ),
         ),
@@ -370,7 +374,7 @@ async def save_upstox(
 async def switch_upstox_account(
     request: AccountSwitch, settings: AppSettings, user: User = Depends(require_roles(UserRole.ADMIN))
 ) -> ConnectionsView:
-    """Make the other Upstox account the one that logs in and trades.
+    """Take the market data from the other Upstox account. Each desk keeps the account its orders go to.
 
     Refused inside the trading window, while live submission is armed, and while
     any live trade or order is open (``upstox_accounts.switch_refusal``). The new

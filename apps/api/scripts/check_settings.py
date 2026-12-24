@@ -204,21 +204,30 @@ async def main() -> int:
         # anything below is in play at all. Changed in Settings > Trading desks
         # and in Strategies > Strategy control center.
         heading("0. Trading desks and strategy modes")
-        print(f"  intraday desk              : {'ON' if controls.intraday_desk_enabled else 'OFF'}")
-        print(f"  swing desk (paper only)    : {'ON' if controls.swing_desk_enabled else 'OFF'}")
+        from app.services.desks import INTRADAY_DESK, SWING_DESK, desk_mode
+
+        print(f"  intraday desk              : {desk_mode(controls, INTRADAY_DESK)}")
+        print(f"  swing desk                 : {desk_mode(controls, SWING_DESK)}")
         # Which Upstox account logs in and trades (Settings > Connections).
         from app.services import upstox_accounts
 
         try:
             account_state = await upstox_accounts.load_state()
         except upstox_accounts.UpstoxAccountError as exc:
-            print(f"  upstox account (active)    : UNREADABLE -- {exc}")
+            print(f"  upstox account (market data): UNREADABLE -- {exc}")
         else:
             since = account_state.switched_at
             when = (
                 f"  since {since.astimezone(MARKET_TIMEZONE):%d %b %Y %I:%M %p} IST" if since else "  (never switched)"
             )
-            print(f"  upstox account (active)    : {upstox_accounts.LABELS[account_state.active]}{when}")
+            print(f"  market data from           : Upstox {upstox_accounts.LABELS[account_state.active]}{when}")
+            routes = upstox_accounts.pinned_routes(controls.model_dump(), account_state.active)
+            for desk, broker, account in (
+                ("intraday", routes["live_broker"], routes["intraday_upstox_account"]),
+                ("swing", routes["portfolio_live_broker"], routes["swing_upstox_account"]),
+            ):
+                where = f"{broker} {upstox_accounts.LABELS[account]}" if broker == "UPSTOX" else broker
+                print(f"  {desk + ' real orders go to':27}: {where}")
         for item in stored:
             configuration = StrategyConfiguration.model_validate(item)
             mode = "OFF" if not configuration.enabled else ("LIVE" if configuration.live_orders else "PAPER")

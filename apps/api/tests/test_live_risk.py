@@ -965,3 +965,13 @@ async def test_an_intraday_order_is_refused_while_the_intraday_desk_is_off(monke
     decision = await authorize(monkeypatch, controls=limits(intraday_desk_enabled=False))
     assert decision.authorized is False
     assert "Intraday trading is switched off" in check(decision, "desk").detail
+
+
+async def test_an_intraday_order_is_refused_while_the_desk_is_paper_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Paper only stops real money whatever the strategy, the approval or the scanner said."""
+    decision = await authorize(monkeypatch, controls=limits(intraday_desk_trades="PAPER"))
+    assert decision.authorized is False
+    assert "Paper only" in check(decision, "desk").detail
+    for trades in ("LIVE", "BOTH"):
+        allowed = await authorize(monkeypatch, controls=limits(intraday_desk_trades=trades))
+        assert not [item for item in allowed.checks if item.key == "desk"]

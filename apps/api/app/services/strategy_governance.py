@@ -27,6 +27,7 @@ from app.db.models import ApplicationSetting, PortfolioBook, PortfolioRun, Swing
 from app.services import portfolio_desk, portfolio_runner, research_studies, swing_paper, trade_history
 from app.services.charges import intraday_charges, swing_charges
 from app.services.cost_gate import capital_scaling_matrix
+from app.services.desks import INTRADAY_DESK, desk_allows_live
 
 FORWARD_VALIDATION_TRADES = 100
 HISTORY_EPOCH = date(2025, 1, 1)
@@ -261,7 +262,9 @@ async def build_strategy_governance(session: AsyncSession, settings: Settings) -
                 "family": family,
                 "desk": "intraday",
                 "runtime_mode": runtime_mode,
-                "live_status": "LIVE DISABLED" if (live_locked_off or not item.live_orders) else "LIVE ENABLED",
+                "live_status": "LIVE DISABLED"
+                if (live_locked_off or not item.live_orders or not desk_allows_live(controls, INTRADAY_DESK))
+                else "LIVE ENABLED",
                 "governance_status": gov_status,
                 "validation_required": val_req,
                 "audit_classification": audit_cls,

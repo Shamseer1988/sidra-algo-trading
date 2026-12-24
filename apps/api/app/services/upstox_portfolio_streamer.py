@@ -34,7 +34,6 @@ from app.core.config import Settings
 from app.db.models import AuditLog
 from app.db.session import SessionLocal
 from app.services.trading_calendar import MARKET_TIMEZONE
-from app.services.upstox_oauth import UpstoxOAuthError, load_access_token
 
 PORTFOLIO_STATE_KEY = "portfolio_stream:state"
 PORTFOLIO_HEARTBEAT_KEY = "portfolio_stream:heartbeat"
@@ -52,6 +51,8 @@ RECENT_MAX_ITEMS = 200
 STATE_DAYS = 7
 HEARTBEAT_INTERVAL_SECONDS = 30
 HEARTBEAT_TTL_SECONDS = 120
+# How often an open stream checks that it is still on the intraday desk's account.
+ACCOUNT_CHECK_SECONDS = 60
 
 TERMINAL_ORDER_STATUSES = frozenset({"COMPLETE", "REJECTED", "CANCELLED"})
 
@@ -523,9 +524,16 @@ class UpstoxPortfolioStreamerService:
         await self._set_state(redis, "CONNECTING", "Opening Upstox Portfolio Streamer")
         try:
             streamer.connect()
+            checked = loop.time()
             while not session_stop.is_set() and not self._stop.is_set():
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(session_stop.wait(), timeout=2.0)
+                if loop.time() - checked >= ACCOUNT_CHECK_SECONDS:
+                    checked = loop.time()
+                    with contextlib.suppress(Exception):
+                        current = await self._token()
+                        if current and current != token:
+                            break  # a new login, or the desk moved to the other account
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -540,6 +548,13 @@ class UpstoxPortfolioStreamerService:
                     await t
         return was_connected
 
+    async def _token(self) -> str | None:
+        """Today's token of the account the intraday desk's orders go to."""
+        from app.services.live_execution_gateway import upstox_token_for
+
+        async with SessionLocal() as session:
+            return await upstox_token_for(self._settings, session)
+
     async def _supervise(self) -> None:
         redis = Redis.from_url(str(self._settings.redis_url), decode_responses=True)
         ingestor = PortfolioStreamIngestor(redis)
@@ -547,9 +562,9 @@ class UpstoxPortfolioStreamerService:
         try:
             while not self._stop.is_set():
                 try:
-                    token = await load_access_token(self._settings)
-                except (UpstoxOAuthError, Exception):
-                    token = self._settings.upstox_access_token
+                    token = await self._token()
+                except Exception:  # noqa: BLE001 - never another account's token: wait for this one
+                    token = None
                 if not token:
                     await self._set_state(redis, "WAITING_TOKEN", "No active Upstox access token stored")
                     with contextlib.suppress(TimeoutError):
