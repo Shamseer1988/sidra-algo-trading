@@ -32,6 +32,7 @@ from app.services.manual_desk import (
     config,
     facts,
     history,
+    links,
     notify,
     nse,
     paper,
@@ -40,6 +41,7 @@ from app.services.manual_desk import (
     scorecard,
     tickets,
     tracking,
+    universe,
 )
 from app.services.manual_desk.analysis import DAILY, MORNING, WEEKLY, Checked
 from app.services.market_calculations import MARKET_TIMEZONE
@@ -51,6 +53,8 @@ QUEUED, DONE, FAILED = "QUEUED", "DONE", "FAILED"
 GIVE_UP_AFTER = timedelta(minutes=40)
 MORNING_GIVE_UP_AFTER = timedelta(minutes=8)  # so that there is time for another try before the open
 PROVIDER = "CLAUDE_CODE"
+PROCESSING_KEY = f"{RESULTS_KEY}:processing"  # an answer stays here until it is stored
+CANDLES_SHOWN = 5
 OFFLINE = "The AI worker is not connected, so there are no picks. The market facts are still shown."
 NO_TOKEN = "The AI worker has no Claude login, so there are no picks. The market facts are still shown."
 FAILURES = {
@@ -119,12 +123,16 @@ async def _facts(
         for idea in await _open_ideas(session)
     ]
     plan = await _latest_plan(session)
+    watching = await _watch(session, plan)
     if kind != MORNING:
-        sheet = await facts.build(session, settings, desk, recent)
-        previous = [
-            {"symbol": row.symbol, "wait_for": row.detail.get("wait_for")} for row in await _watch(session, plan)
-        ]
-        return {**sheet, "open_ideas": ideas, "previous_watch": previous}
+        sheet = await facts.build(session, settings, desk, recent, keep=[row.symbol for row in watching])
+        previous = [{"symbol": row.symbol, "wait_for": row.detail.get("wait_for")} for row in watching]
+        return {
+            **sheet,
+            "open_ideas": ideas,
+            "previous_watch": previous,
+            "portfolio": await _portfolio(session, desk),
+        }
     ordered = [
         {
             "symbol": order.symbol,
@@ -138,15 +146,101 @@ async def _facts(
     today = datetime.now(MARKET_TIMEZONE).date()
     since = plan.session_date if plan else today - timedelta(days=1)
     news = [{k: v for k, v in row.items() if k != "token"} for row in await facts.news_since(session, since)]
+    holdings = [
+        {
+            "symbol": position.symbol,
+            "bought": float(position.entry_price),
+            "stop": position.stop_price and float(position.stop_price),
+            "target": position.target_price and float(position.target_price),
+        }
+        for position in await paper.open_positions(session)
+    ]
+    watch = [
+        {
+            "symbol": row.symbol,
+            "entry": row.entry_price and float(row.entry_price),
+            "stop": row.stop_price and float(row.stop_price),
+            "target": row.target_price and float(row.target_price),
+            "wait_for": row.detail.get("wait_for"),
+        }
+        for row in watching
+    ]
     return {
         "day": today.isoformat(),
         "last_plan": plan and {"day": plan.session_date.isoformat(), "market": (plan.result or {}).get("market")},
         "open_ideas": ideas,
         "ordered": ordered,
+        "holdings": holdings,
+        "watch": watch,
+        "prices": await _prices(session, settings, today, [*ideas, *ordered, *holdings, *watch]),
         "news": news[:80],
         "market": {"flows": await facts.flows(session)},
         "warnings": [],
     }
+
+
+async def _portfolio(session: AsyncSession, desk: config.ManualDeskSettings) -> dict:
+    """What is already held, so that a full sector is not suggested again. Read only."""
+    positions = await paper.open_positions(session)
+    invested: dict[str, float] = {}
+    for position in positions:
+        invested[position.sector] = invested.get(position.sector, 0) + float(position.entry_price) * (
+            position.open_quantity
+        )
+    return {
+        "held": sorted({position.symbol for position in positions}),
+        "positions": len(positions),
+        "max_positions": desk.max_positions,
+        "sector_percent": {name: round(value / desk.capital * 100, 1) for name, value in sorted(invested.items())},
+        "max_sector_percent": desk.max_sector_percent,
+    }
+
+
+async def _prices(session: AsyncSession, settings: Settings, today: date, rows: list[dict]) -> dict:
+    """For the morning check: each share's last sessions, its levels and its distance from the plan."""
+    symbols = {row["symbol"] for row in rows}
+    if not symbols:
+        return {}
+    named = {share.symbol: share for share in await universe.shares(session, settings, await config.load(session))}
+    tokens = {symbol: named[symbol].instrument_token for symbol in symbols if symbol in named}
+    held = await paper.open_positions(session)
+    tokens |= {row.symbol: row.instrument_token for row in held if row.symbol in symbols}
+    since = today - facts.LOOKBACK
+    calendar = await runtime_calendar(settings)
+    previous = rules.previous_session(calendar, today)
+    recent: dict = {}
+    if previous:  # yesterday's candle is stored only in the morning, and maybe not yet
+        recent, _ = await history.unstored(settings, list(tokens.values()), previous, _now())
+    candles = await facts.adjusted(session, list(tokens.values()), since, recent)
+    found = {}
+    for symbol, token in sorted(tokens.items()):
+        bars = candles.get(token) or []
+        if len(bars) < paper.MIN_BARS:
+            continue
+        sheet = facts.measure(bars)
+        plan = next((row for row in rows if row["symbol"] == symbol and row.get("entry")), None) or next(
+            row for row in rows if row["symbol"] == symbol
+        )
+        away = {
+            f"atr_to_{name}": round((sheet["close"] - plan[name]) / sheet["atr"], 2)
+            for name in ("entry", "stop", "target")
+            if plan.get(name) and sheet["atr"]
+        }
+        found[symbol] = {
+            "close": sheet["close"],
+            "close_day": bars[-1].session_date.isoformat(),
+            "atr": sheet["atr"],
+            "last_candles": [
+                {
+                    "day": bar.session_date.isoformat(),
+                    **{k: float(getattr(bar, k)) for k in ("open", "high", "low", "close")},
+                }
+                for bar in bars[-CANDLES_SHOWN:]
+            ],
+            "levels": sheet["levels"],
+            **away,
+        }
+    return found
 
 
 async def _add(session: AsyncSession, kind: str, day: date, **values: Any) -> ManualBrief:
@@ -229,14 +323,20 @@ async def _start(settings: Settings, kind: str) -> UUID | None:
             detail = OFFLINE if state == "OFFLINE" else NO_TOKEN
             brief = await _add(session, kind, day, status=FAILED, failure_detail=detail, facts=sheet)
             return brief.id
-        brief = await _add(session, kind, day, status=QUEUED, model=desk.ai_model, facts=sheet)
+        asked = analysis.prompt(kind, sheet, desk)
+        audit = {
+            "system": analysis.SYSTEM,
+            "prompt": asked,
+            "prompt_sha256": hashlib.sha256(f"{analysis.SYSTEM}\n{asked}".encode()).hexdigest(),
+        }
+        brief = await _add(session, kind, day, status=QUEUED, model=desk.ai_model, facts=sheet, result={"audit": audit})
         job = {
             "brief_id": str(brief.id),
             "queued_at": datetime.now(UTC).isoformat(),
             "model": desk.ai_model,
             "web_search": desk.ai_web_search,
             "system": analysis.SYSTEM,
-            "prompt": analysis.prompt(kind, sheet, desk),
+            "prompt": asked,
             "schema": analysis.schema(kind),
         }
         try:
@@ -269,25 +369,34 @@ async def settle(settings: Settings) -> int:
     """Take every answer the worker has returned, and give up on a brief it never answered."""
     redis = request_redis(settings.redis_url)
     taken = 0
-    while raw := await redis.lpop(RESULTS_KEY):
+    # What a crash left half done goes back first. A brief already stored is skipped by its status.
+    while await redis.lmove(PROCESSING_KEY, RESULTS_KEY, "RIGHT", "LEFT"):
+        pass
+    while raw := await redis.lmove(RESULTS_KEY, PROCESSING_KEY, "LEFT", "RIGHT"):
         taken += 1
         try:
             message = json.loads(raw)
             brief_id = UUID(str(message["brief_id"]))
         except (ValueError, KeyError, TypeError):
             logger.warning("manual_desk.unreadable_result")
+            await redis.lrem(PROCESSING_KEY, 1, raw)
             continue
         async with SessionLocal() as session:
             brief = await session.get(ManualBrief, brief_id, with_for_update=True)
             if brief is None or brief.status != QUEUED:
+                await redis.lrem(PROCESSING_KEY, 1, raw)
                 continue
             try:
                 await _accept(session, settings, brief, message)
             except Exception as exc:  # noqa: BLE001 - one bad answer must not stop the next
                 logger.exception("manual_desk.answer_failed")
                 await session.rollback()
-                await _fail(session, await session.get(ManualBrief, brief_id), _bad_answer(exc))
+                failed = await session.get(ManualBrief, brief_id)
+                failed.result = _with_answer(failed, message)
+                await _fail(session, failed, _bad_answer(exc))
+                await redis.lrem(PROCESSING_KEY, 1, raw)
                 continue
+            await redis.lrem(PROCESSING_KEY, 1, raw)
             try:
                 text = await _message(session, brief)
             except Exception:  # noqa: BLE001 - the plan is saved; only the message is lost
@@ -316,6 +425,12 @@ async def _message(session: AsyncSession, brief: ManualBrief) -> str | None:
     return notify.plan_text(brief, ideas.all())
 
 
+def _with_answer(brief: ManualBrief, message: dict) -> dict:
+    """The brief's audit record with what the AI actually said added to it."""
+    audit = (brief.result or {}).get("audit") or {}
+    return {"audit": {**audit, "raw_output": message.get("output")}}
+
+
 def _bad_answer(exc: Exception) -> str:
     if isinstance(exc, ValidationError):
         where = ", ".join(".".join(str(part) for part in error["loc"]) for error in exc.errors()[:3])
@@ -334,26 +449,32 @@ async def _morning(
     verdicts = {row.symbol: row for row in answer.ideas}
     ideas = await _open_ideas(session)
     orders = await _waiting(session)
-    tokens = {row.symbol: row.instrument_token for row in (*ideas, *orders)}
+    positions = await paper.open_positions(session)
+    watching = await _watch(session, await _latest_plan(session))
+    tokens = {row.symbol: row.instrument_token for row in (*watching, *positions, *ideas, *orders)}
+    prices = brief.facts.get("prices", {})
     said = []
     for symbol, token in sorted(tokens.items()):
         row = verdicts.get(symbol)
         if row is None:
             said.append({"symbol": symbol, "verdict": NOT_CHECKED, "why": ""})
             continue
-        said.append({"symbol": symbol, "verdict": row.verdict, "why": row.why})
+        noted = {
+            "day": brief.session_date.isoformat(),
+            "verdict": row.verdict,
+            "why": row.why,
+            "sources": analysis.safe_sources(row.sources),
+        }
+        if row.verdict == "ENTRY_ADJUSTMENT":
+            # Only a level code measured; the order is never changed by it.
+            level = prices.get(symbol, {}).get("levels", {}).get(row.entry_level)
+            noted["suggested_entry"] = None if level is None else {"level": row.entry_level, "price": level}
+        said.append({"symbol": symbol, "verdict": row.verdict, "why": row.why, **_suggestion(noted)})
         mine = [idea for idea in ideas if idea.instrument_token == token]
-        for idea in mine:
-            idea.detail = {
-                **idea.detail,
-                "morning": {
-                    "day": brief.session_date.isoformat(),
-                    "verdict": row.verdict,
-                    "why": row.why,
-                    "sources": analysis.safe_sources(row.sources),
-                },
-            }
-        if row.verdict != "DROP":
+        for record in (*mine, *(r for r in (*watching, *positions) if r.instrument_token == token)):
+            earlier = record.detail.get("morning_history", [])
+            record.detail = {**record.detail, "morning": noted, "morning_history": [*earlier, noted][-30:]}
+        if row.verdict not in rules.CANCELLING:
             continue
         ordered = [order for order in orders if order.instrument_token == token]
         idea_ids = sorted({str(idea.id) for idea in mine} | {str(o.idea_id) for o in ordered if o.idea_id})
@@ -381,6 +502,10 @@ async def _morning(
     return said
 
 
+def _suggestion(noted: dict) -> dict:
+    return {"suggested_entry": noted["suggested_entry"]} if noted.get("suggested_entry") else {}
+
+
 async def _still_allowed(session: AsyncSession, settings: Settings, day: date, ideas: list[Checked]) -> None:
     """Results dates and the ASM/GSM list as they are now, not only as they were when the AI was asked."""
     due = await records.results_dates(session, day + timedelta(days=1))
@@ -389,7 +514,7 @@ async def _still_allowed(session: AsyncSession, settings: Settings, day: date, i
     watched = set(listed.detail.get("shares", {})) if listed else set()
     for found in ideas:
         if found.share["token"] in watched:
-            found.refused.append("The share is under ASM or GSM.")
+            found.refused.append("The share is under ASM, GSM or ESM.")
         results = due.next(found.share["token"], found.share["symbol"])
         if results and results <= until:
             found.refused.append(f"Results are due on {results:%d %b}.")
@@ -400,6 +525,7 @@ async def _accept(session: AsyncSession, settings: Settings, brief: ManualBrief,
         detail = FAILURES.get(message.get("error")) or f"The AI run failed: {str(message.get('detail'))[:300]}"
         await _fail(session, brief, detail)
         return
+    audit = _with_answer(brief, message)["audit"]
     answer = analysis.ANSWERS[brief.kind].model_validate(message.get("output"))
     result: dict[str, Any] = {
         "market": {
@@ -407,21 +533,26 @@ async def _accept(session: AsyncSession, settings: Settings, brief: ManualBrief,
             "sources": analysis.safe_sources(answer.market.sources),
         },
         "usage": message.get("usage"),
+        "audit": audit,
     }
     if brief.kind == MORNING:
         calendar = await runtime_calendar(settings)
         deadline = datetime.combine(brief.session_date, rules.MORNING_DEADLINE, tzinfo=MARKET_TIMEZONE)
         if calendar.session_for(brief.session_date) is not None and _now() >= deadline:
+            brief.result = {"audit": audit}
             await _fail(session, brief, TOO_LATE)
             return
         result["verdicts"] = await _morning(session, calendar, brief, answer)
     else:
         # A source may have failed while the AI was working.
         if stale := await collect.stale(session, settings, datetime.now(UTC)):
+            brief.result = {"audit": audit}
             await _fail(session, brief, f"{NOT_PUBLISHED} {' '.join(stale)}")
             return
         desk = await config.load(session)
-        ideas, watch = analysis.check(answer, brief.kind, brief.facts, desk)
+        ignored: list[dict] = []
+        ideas, watch = analysis.check(answer, brief.kind, brief.facts, desk, ignored)
+        result["ignored"] = ignored
         await _still_allowed(session, settings, brief.session_date, ideas)
         for found in ideas:
             session.add(_idea(brief, found, "BUY", desk))
@@ -432,10 +563,22 @@ async def _accept(session: AsyncSession, settings: Settings, brief: ManualBrief,
         result["why_so_few"] = answer.why_so_few
         result["weak"] = [row.model_dump() for row in answer.weak if row.symbol in offered]
         result["removed"] = [row.model_dump() for row in answer.removed if row.symbol in known]
+    result["links"] = await _check_links(answer)
     brief.result = result
     brief.status, brief.finished_at = DONE, datetime.now(UTC)
     await session.commit()
     logger.info("manual_desk.brief_done", kind=brief.kind, day=brief.session_date.isoformat())
+
+
+async def _check_links(answer: analysis.DailyAnswer | analysis.MorningAnswer) -> dict[str, str]:
+    """A state for every page the answer cites. A fault here must not cost the plan."""
+    cited = [answer.market, *answer.ideas]
+    urls = [source["url"] for row in cited for source in analysis.safe_sources(row.sources)]
+    try:
+        return await links.check(urls)
+    except Exception:  # noqa: BLE001 - the states are a help to the reader, nothing rests on them
+        logger.exception("manual_desk.link_check_failed")
+        return {}
 
 
 def _idea(brief: ManualBrief, found: Checked, list_name: str, desk: config.ManualDeskSettings) -> ManualIdea:
@@ -443,6 +586,8 @@ def _idea(brief: ManualBrief, found: Checked, list_name: str, desk: config.Manua
     detail: dict[str, Any] = {
         "why": pick.why,
         "wait_for": pick.wait_for,
+        "setup_type": pick.setup_type,
+        **{k: found.share.get(k) for k in ("name", "rs_1m", "rs_3m", "rs_52w_high", "weekly_trend", "results_on")},
         "levels": [pick.entry_level[:8], pick.stop_level[:8], pick.target_level[:8]],
         "close": found.share["close"],
         "atr": found.share["atr"],
@@ -569,8 +714,10 @@ def _brief_view(brief: ManualBrief | None) -> dict | None:
         "failure": brief.failure_detail,
         "started_at": brief.started_at,
         "finished_at": brief.finished_at,
-        "facts": {k: sheet.get(k) for k in ("looked_at", "usable", "left_out", "market", "sectors", "warnings")},
-        "result": brief.result,
+        "facts": {
+            k: sheet.get(k) for k in ("looked_at", "usable", "left_out", "market", "sectors", "warnings", "freshness")
+        },
+        "result": {k: v for k, v in (brief.result or {}).items() if k != "audit"} or None,
     }
 
 

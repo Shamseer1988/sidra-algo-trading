@@ -481,7 +481,7 @@ async def _decide(
     if order.instrument_token in gate.drops:
         reasons.append("The morning check said DROP and it has not been resolved.")
     if order.instrument_token in gate.watched:
-        reasons.append("It is on NSE's ASM or GSM list.")
+        reasons.append("It is on NSE's ASM, GSM or ESM list.")
     due = gate.results.next(order.instrument_token, order.symbol)
     if due and due <= gate.results_until:
         reasons.append(f"Results on {due:%d %b}.")

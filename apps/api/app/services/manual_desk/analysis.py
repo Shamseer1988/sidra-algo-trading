@@ -10,6 +10,7 @@ with the reason kept beside it.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import ROUND_DOWN, Decimal
@@ -21,14 +22,17 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.services.manual_desk import rules
 from app.services.manual_desk.config import ManualDeskSettings
 from app.services.manual_desk.facts import LEVEL_LEGEND, as_decimal
-from app.services.manual_desk.rules import MAX_ENTRY_ATR, MAX_STOP_ATR, MIN_REWARD, MIN_STOP_ATR
+from app.services.manual_desk.rules import MIN_REWARD
+from app.services.manual_desk.universe import UNKNOWN_SECTOR
 from app.services.market_calculations import MARKET_TIMEZONE
 
 # Change it whenever the wording changes: results are only comparable within one version.
-PROMPT_VERSION = "2026-12-26.1"
+PROMPT_VERSION = "2026-12-27.1"
 DAILY, WEEKLY, MORNING = "DAILY", "WEEKLY", "MORNING"
 MAX_WATCH = 20
 PLEDGE_NOTE = 20  # % of the promoters' shares
+MAX_IDEAS_PER_SECTOR = 2  # buy ideas from one sector in one plan
+Setup = Literal["PULLBACK_20EMA", "BREAKOUT_20D", "BREAKOUT_52W", "BREAKOUT_RETEST", "TIGHT_BASE_VCP"]
 
 
 class _Answer(BaseModel):
@@ -49,6 +53,7 @@ class View(_Answer):
 
 class Pick(_Answer):
     symbol: str
+    setup_type: Setup
     entry_level: str
     stop_level: str
     target_level: str
@@ -79,7 +84,9 @@ class DailyAnswer(_Answer):
 
 
 class Verdict(Named):
-    verdict: Literal["KEEP", "CAUTION", "DROP"]
+    verdict: Literal["STILL_VALID", "ENTRY_ADJUSTMENT", "WAIT", "CANCELLED"]
+    # Read only with ENTRY_ADJUSTMENT: another level id of that share. Never a price.
+    entry_level: str = Field(default="", max_length=8)
     sources: list[Source] = Field(max_length=6)
 
 
@@ -114,8 +121,16 @@ it pledged, P/E, market value. Prefer sound companies and name a weak figure as 
 for banks and lenders. For a share without it, do not guess.
 4. Give at most {ideas} buy ideas. {ideas_note}
 5. Give a watch list of at most {watch} shares that are close but not ready, with what you are waiting for.
-6. previous_watch is the last watch list. Keep, promote or put in "removed" each share on it, with the reason.
-7. In "weak", name shares to stay away from and why.
+6. previous_watch is the last watch list. Keep, promote or put in "removed" each share on it, with the reason. \
+Its shares are among those below; one in not_offered cannot be bought, for the reason given, so put it in "removed".
+7. In "weak", name shares to stay away from and why. weak_shares are the weakest downtrends.
+
+portfolio is what the owner already holds. Do not suggest a share he holds, and avoid a sector at its limit. Give \
+at most {per_sector} buy ideas from one sector.
+rs_1m, rs_3m and rs_slope compare a share with NIFTY; rank_change_5d is how far a sector has climbed in a week; \
+contraction below 1 means the days are getting quieter.
+setup_type names the pattern. "setups" on a share lists those code found today; prefer them, and choose the \
+closest one for a share you are only watching.
 
 For each idea and watch share choose LEVEL IDS from that share's own "levels":
 - entry_level: C0 buys at the next open; a level above the close buys when price rises to it; a level below \
@@ -128,9 +143,15 @@ In "ideas", wait_for says what must happen before buying. Always fill why_so_few
 
 _MORNING = """It is before the market opens. Look (by web search, if you have it) at what happened overnight: \
 US markets, Asia this morning, GIFT Nifty, crude, USD/INR and Indian news. Then read the new filings below.
-For every share in open_ideas and in ordered (the owner has approved a paper order for it) say KEEP, CAUTION \
-or DROP and why. DROP only for news that breaks the reason \
-for buying, not for ordinary movement. Do not add new shares."""
+"prices" has each share's last close, its last five sessions and how many ATR the close is from the entry, stop \
+and target. For every share in open_ideas, ordered (the owner approved a paper order), holdings and watch, give \
+one verdict and why:
+- STILL_VALID: nothing has changed.
+- ENTRY_ADJUSTMENT: the idea holds but another entry is better; name it in entry_level with a level id from that \
+share's "levels".
+- WAIT: do nothing until something you name is clear.
+- CANCELLED: news breaks the reason for buying or holding, not ordinary movement.
+Your verdicts are advice. Do not add new shares and never state a price of your own."""
 
 
 def prompt(kind: str, facts: dict, desk: ManualDeskSettings) -> str:
@@ -142,13 +163,14 @@ def prompt(kind: str, facts: dict, desk: ManualDeskSettings) -> str:
             count=len(facts["shares"]),
             ideas=ideas,
             watch=MAX_WATCH,
+            per_sector=MAX_IDEAS_PER_SECTOR,
             ideas_note=(
                 "This is the weekend review: give no buy ideas, build the watch list for the coming week."
                 if kind == WEEKLY
                 else "Each must stand on its own."
             ),
         )
-    shown = {**facts, "level_meaning": LEVEL_LEGEND} if kind != MORNING else facts
+    shown = {**facts, "level_meaning": LEVEL_LEGEND}
     if "shares" in shown:
         shown["shares"] = [{k: v for k, v in share.items() if k != "token"} for share in shown["shares"]]
     return f"{task}\n\nFACTS (JSON):\n{json.dumps(shown, ensure_ascii=False, separators=(',', ':'))}"
@@ -195,6 +217,13 @@ def reward(plan: Plan, quantity: int) -> Decimal:
 
 def check_pick(answer: Pick, share: dict, desk: ManualDeskSettings, results_as_of: str | None = None) -> Checked:
     """Turn level ids into prices and refuse what breaks a rule."""
+    found = _checked(answer, share, desk, results_as_of)
+    if "setups" in share and answer.setup_type not in share["setups"]:
+        found.notes.append(f"Code does not see a {answer.setup_type} setup on this chart today.")
+    return found
+
+
+def _checked(answer: Pick, share: dict, desk: ManualDeskSettings, results_as_of: str | None) -> Checked:
     levels = share["levels"]
     missing = [name for name in (answer.entry_level, answer.stop_level, answer.target_level) if name not in levels]
     if missing:
@@ -206,22 +235,15 @@ def check_pick(answer: Pick, share: dict, desk: ManualDeskSettings, results_as_o
     kind = "MARKET" if entry == close else "TRIGGER" if entry > close else "LIMIT"
     plan = Plan(kind, entry, stop, target)
     found = Checked(share, answer, plan)
-    if not stop < entry < target:
-        found.refused.append("The stop must be below the entry and the target above it.")
-        return found
-    distance = (entry - stop) / atr
-    if not MIN_STOP_ATR <= distance.quantize(Decimal("0.01")) <= MAX_STOP_ATR:
-        found.refused.append(f"The stop is {distance:.1f} ATR from the entry; it must be 1 to 3.")
-    if abs(entry - close) > MAX_ENTRY_ATR * atr:
-        found.refused.append("The entry is more than 2 ATR from the last close.")
-    size = quantity(desk, entry, stop, share["turnover_crore"])
-    if size < 1:
+    size = quantity(desk, entry, stop, share["turnover_crore"]) if stop < entry else 0
+    if stop < entry < target and size < 1:
         found.refused.append("One share is already more than the limits allow.")
         return found
+    found.refused += rules.eligibility(entry, close, atr, stop, target, max(size, 1))
+    if not stop < entry < target:
+        return found
     pays = reward(plan, size)
-    if pays < MIN_REWARD:
-        found.refused.append(f"The target pays {pays:.1f} times the risk after charges; it must pay 1.5.")
-    elif pays < 2:
+    if MIN_REWARD <= pays < 2:
         found.notes.append(f"The target pays {pays:.2f} times the risk, less than the usual 2.")
     found.plan = Plan(kind, entry, stop, target, size, pays)
     pledged = (share.get("fundamentals") or {}).get("pledged_percent", 0)
@@ -237,24 +259,43 @@ def check_pick(answer: Pick, share: dict, desk: ManualDeskSettings, results_as_o
     return found
 
 
-def check(answer: DailyAnswer, kind: str, facts: dict, desk: ManualDeskSettings) -> tuple[list[Checked], list[Checked]]:
-    """The buy ideas and the watch list, each with its prices or the reasons it was refused."""
+def check(
+    answer: DailyAnswer, kind: str, facts: dict, desk: ManualDeskSettings, ignored: list[dict] | None = None
+) -> tuple[list[Checked], list[Checked]]:
+    """The buy ideas and the watch list, each with its prices or the reasons it was refused.
+
+    ``ignored`` receives what there is nothing to show for: a share not offered, or named twice.
+    """
     offered = {share["symbol"]: share for share in facts["shares"]}
     still_open = {row["symbol"] for row in facts.get("open_ideas", [])}
     limit = 0 if kind == WEEKLY else desk.max_ideas
     seen: set[str] = set()
+    sectors: Counter[str] = Counter()
     results: tuple[list[Checked], list[Checked]] = ([], [])
     for group, picks, most in ((results[0], answer.ideas, limit), (results[1], answer.watch, MAX_WATCH)):
         for pick in picks:
             share = offered.get(pick.symbol)
             if share is None or pick.symbol in seen:
-                continue  # a share it was not offered, or named twice: nothing to show for it
+                if ignored is not None:
+                    ignored.append(
+                        {
+                            "symbol": pick.symbol[:40],
+                            "list": "ideas" if group is results[0] else "watch",
+                            "why": "Not offered." if share is None else "Named twice.",
+                        }
+                    )
+                continue
             seen.add(pick.symbol)
             found = check_pick(pick, share, desk, facts.get("results_as_of"))
             if group is results[0] and pick.symbol in still_open:
                 found.refused.append("An earlier idea in this share is still open.")
             if sum(not row.refused for row in group) >= most:
                 found.refused.append(f"More than the {most} allowed.")
+            if group is results[0] and not found.refused and share["sector"] != UNKNOWN_SECTOR:
+                if sectors[share["sector"]] >= MAX_IDEAS_PER_SECTOR:
+                    found.refused.append(f"More than {MAX_IDEAS_PER_SECTOR} ideas from {share['sector']}.")
+                else:
+                    sectors[share["sector"]] += 1
             group.append(found)
     return results
 

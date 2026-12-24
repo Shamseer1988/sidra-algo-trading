@@ -1557,7 +1557,8 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
 
     # The Manual Desk's market facts: before the open, and twice in the evening
     # because NSE publishes the day's FII/DII and deals at no fixed time.
-    for hour, minute in ((8, 10), (18, 10), (21, 0)):
+    # 18:25 catches FII/DII published after the first evening read, before the 18:30 analysis.
+    for hour, minute in ((8, 10), (18, 10), (18, 25), (21, 0)):
         scheduler.add_job(
             _make_manual_desk_collect_job(settings, tell=hour != 21),
             trigger=CronTrigger(day_of_week="mon-fri", hour=hour, minute=minute, timezone="Asia/Kolkata"),

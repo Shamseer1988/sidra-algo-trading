@@ -82,7 +82,7 @@ def test_measure_gives_known_numbers_for_a_known_series():
     assert (row["close"], row["atr"], levels["C0"], levels["H52"], levels["L20"]) == (300, 10, 300, 305, 285.5)
     assert (levels["D2"], levels["U4"], levels["S50"]) == (280, 340, 287.75)
     assert row["volume_ratio"] == 1 and row["from_52w_high"] == pytest.approx(-1.64)
-    assert set(levels) == set(facts.LEVEL_LEGEND)
+    assert set(levels) == set(facts.LEVEL_LEGEND) - {"R1", "S1", "BR"}  # those need a swing or a breakout
 
 
 def _row(symbol: str, **changes) -> dict:
@@ -97,9 +97,10 @@ def test_every_angle_gets_a_turn_and_nothing_is_chosen_twice():
     chosen = facts.choose(rows, facts.sectors(rows), 8)
     names = [row["symbol"] for row in chosen]
     assert len(names) == len(set(names)) == 8
-    assert {"NEWS", "SURGE", "WEAK", "UP0"} <= set(names)
+    assert {"NEWS", "SURGE", "UP0"} <= set(names) and "WEAK" not in names
+    assert [row["symbol"] for row in facts.weak_pool(rows)] == ["WEAK"]
     assert "news" in next(row for row in chosen if row["symbol"] == "NEWS")["chosen_for"]
-    assert len(facts.choose(rows, [], 60)) == len(rows)
+    assert len(facts.choose(rows, [], 60)) == len(rows) - 1
 
 
 def test_the_market_state_is_a_rule():
@@ -114,7 +115,7 @@ def test_what_is_left_out_and_why():
     enough = facts.minimum_turnover(DESK)
     assert facts._unusable(row, set(), enough, TODAY) is None
     assert facts._unusable(None, set(), enough, TODAY) == "price history not ready"
-    assert facts._unusable(row, {TOKENS[0]}, enough, TODAY) == "under ASM or GSM"
+    assert facts._unusable(row, {TOKENS[0]}, enough, TODAY) == "under ASM, GSM or ESM"
     assert facts._unusable({**row, "turnover_crore": 1.0}, set(), enough, TODAY) == "too little trading"
     soon = (TODAY + timedelta(days=3)).isoformat()
     assert facts._unusable({**row, "results_on": soon}, set(), enough, TODAY) == facts.RESULTS_DUE
@@ -132,6 +133,7 @@ def _share(symbol: str = "SHARE0", token: str = TOKENS[0], **changes) -> dict:
 def _pick(symbol: str = "SHARE0", entry: str = "C0", stop: str = "D2", target: str = "U6", **changes) -> dict:
     return {
         "symbol": symbol,
+        "setup_type": "BREAKOUT_20D",
         "entry_level": entry,
         "stop_level": stop,
         "target_level": target,
@@ -170,9 +172,9 @@ def test_a_good_idea_gets_its_prices_and_size_from_the_app():
     ("levels", "words"),
     [
         (("300.00", "D2", "U6"), "No such price level"),
-        (("C0", "U2", "U6"), "must be below the entry"),
-        (("C0", "L5", "U2"), "ATR from the entry"),  # 0.7 ATR
-        (("U3", "C0", "U8"), "more than 2 ATR"),
+        (("C0", "U2", "U6"), "day's move from the entry"),
+        (("C0", "L5", "U2"), "day's move from the entry"),  # 0.7 ATR
+        (("U3", "C0", "U8"), "more than 2 times"),
         (("C0", "D2", "U2"), "it must pay 1.5"),
     ],
 )
@@ -283,6 +285,11 @@ def test_an_idea_is_open_for_five_weekdays():
 @pytest.fixture
 async def desk(monkeypatch):
     settings = get_settings().model_copy(update={"upstox_nifty_benchmark_key": INDEX})
+
+    async def no_links(urls, transport=None):  # noqa: ANN001, ARG001 - no test opens a web page
+        return {}
+
+    monkeypatch.setattr(briefs.links, "check", no_links)
 
     async def clear() -> None:
         async with SessionLocal() as session:
@@ -515,9 +522,9 @@ async def test_the_morning_check_marks_open_ideas_only(desk, monkeypatch, open_d
     await briefs.start(desk, "DAILY")
     await _reply(desk, await _job(desk), ok=True, output=_answer(ideas=[_idea("SHARE0")]))
     job = await _morning_job(desk, monkeypatch)
-    verdicts = [{"symbol": name, "verdict": "DROP", "why": "News.", "sources": []} for name in ("SHARE0", "OTHER")]
+    verdicts = [{"symbol": name, "verdict": "CANCELLED", "why": "News.", "sources": []} for name in ("SHARE0", "OTHER")]
     view = await _reply(desk, job, ok=True, output={"market": _answer()["market"], "ideas": verdicts})
-    assert view["ideas"][0]["detail"]["morning"]["verdict"] == "DROP"
+    assert view["ideas"][0]["detail"]["morning"]["verdict"] == "CANCELLED"
     assert view["ideas"][0]["status"] == "PENDING" and view["plan"]["kind"] == "DAILY"
 
 
@@ -698,6 +705,7 @@ async def test_the_evening_reads_todays_prices_without_storing_them(desk, upstox
     server = upstox(Upstox(THURSDAY, broken_once=(TOKENS[1],)))
     before = await _stored_days()
     found = await REAL_RECENT_CANDLES(desk, THURSDAY, _at(THURSDAY, 18, 30))
+    assert found.pop(desk.upstox_india_vix_key)
     assert {token: [bar.session_date.day for bar in bars] for token, bars in found.items()} == {
         INDEX: [24],
         TOKENS[0]: [24],
@@ -929,10 +937,10 @@ async def test_a_drop_holds_the_order_and_is_cleared_only_by_a_person(desk, monk
     await _order("SHARE1", TOKENS[1])
     job = await _morning_job(desk, monkeypatch)
     assert '"ordered":[{"symbol":"SHARE' in job["prompt"]
-    verdicts = [{"symbol": "SHARE0", "verdict": "DROP", "why": "An order was cancelled.", "sources": []}]
+    verdicts = [{"symbol": "SHARE0", "verdict": "CANCELLED", "why": "An order was cancelled.", "sources": []}]
     view = await _reply(desk, job, ok=True, output={"market": _answer()["market"], "ideas": verdicts})
     said = {row["symbol"]: row["verdict"] for row in view["morning"]["result"]["verdicts"]}
-    assert said == {"SHARE0": "DROP", "SHARE1": "NOT_CHECKED"}
+    assert said == {"SHARE0": "CANCELLED", "SHARE1": "NOT_CHECKED"}
     async with SessionLocal() as session:
         rows = {row.symbol: row.status for row in (await session.scalars(select(ManualOrder))).all()}
     assert rows == {"SHARE0": "HELD", "SHARE1": "PENDING"}

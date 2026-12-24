@@ -299,15 +299,15 @@ async def fetch_meetings(client: httpx.AsyncClient, today: date) -> Meetings:
     return Meetings(list(dict.fromkeys(found.rows + again.rows)), again.problem)
 
 
-def parse_surveillance(asm: Any, gsm: Any, today: date) -> Item:
-    """Every share under ASM or GSM, whole market, as one record for the day."""
+def parse_surveillance(asm: Any, gsm: Any, today: date, esm: Any = ()) -> Item:
+    """Every share under ASM, GSM or ESM, whole market, as one record for the day."""
     if not isinstance(asm, dict) or not {"longterm", "shortterm"} <= set(asm):
         raise NseFormatError("expected long-term and short-term ASM lists")
     listed: dict[str, dict[str, str]] = {}
     for body in (asm["longterm"], asm["shortterm"]):
         for row in _records(body.get("data") if isinstance(body, dict) else None, "isin", "symbol", "survDesc"):
             listed[f"NSE_EQ|{row['isin']}"] = {"symbol": str(row["symbol"]), "measure": str(row["survDesc"])[:200]}
-    for row in _records(gsm, "isin", "symbol", "survDesc"):
+    for row in [*_records(gsm, "isin", "symbol", "survDesc"), *_records(list(esm), "isin", "symbol", "survDesc")]:
         listed[f"NSE_EQ|{row['isin']}"] = {"symbol": str(row["symbol"]), "measure": str(row["survDesc"])[:200]}
     if not listed:
         raise NseFormatError("both surveillance lists are empty")
@@ -317,7 +317,7 @@ def parse_surveillance(asm: Any, gsm: Any, today: date) -> Item:
         kind=SURVEILLANCE,
         external_id=f"{today.isoformat()}:{hashlib.sha256(content.encode()).hexdigest()[:12]}",
         day=today,
-        headline=f"{len(listed)} shares under ASM or GSM",
+        headline=f"{len(listed)} shares under ASM, GSM or ESM",
         detail={"shares": listed},
     )
 
@@ -362,4 +362,8 @@ async def fetch_deals(client: httpx.AsyncClient, universe: list[Share]) -> list[
 
 
 async def fetch_surveillance(client: httpx.AsyncClient, today: date) -> list[Item]:
-    return [parse_surveillance(await _json(client, "/api/reportASM"), await _json(client, "/api/reportGSM"), today)]
+    asm, gsm = await _json(client, "/api/reportASM"), await _json(client, "/api/reportGSM")
+    esm = await _json(client, "/api/reportESM")
+    if not isinstance(esm, list) or not esm:
+        raise NseFormatError("expected the ESM list")
+    return [parse_surveillance(asm, gsm, today, esm)]

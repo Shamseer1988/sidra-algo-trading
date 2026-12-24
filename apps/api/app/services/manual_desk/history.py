@@ -307,6 +307,8 @@ async def recent_candles(settings: Settings, day: date, now: datetime) -> dict[s
     if missing:
         raise HistoryError(f"Upstox has not given the closing prices of {day:%d %b} yet.")
     found, missing = await unstored(settings, tokens, day, now)
+    vix, _ = await unstored(settings, [settings.upstox_india_vix_key], day, now)  # shown when there, never required
+    found |= vix
     logger.info("manual_desk.recent_prices", day=day.isoformat(), fetched=len(found), missing=len(missing))
     if len(missing) > MAX_UNREAD_SHARE * len(tokens):
         raise HistoryError(f"The prices of {day:%d %b} are missing for {len(missing)} of {len(tokens)} shares.")
