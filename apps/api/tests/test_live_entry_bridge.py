@@ -887,8 +887,8 @@ def low_break_signal() -> PaperSignal:
 
 def test_a_broken_low_is_sold_with_a_limit_even_when_the_setting_is_market() -> None:
     order = module._order_request(low_break_signal(), controls(order_type="MARKET", cap_percent=0), Decimal("0.05"))
-    # A tenth of the Rs 17.90 stop below the low, and never more than Rs 750 at risk.
-    assert (order.side, order.order_type, order.price) == ("SELL", "LIMIT", Decimal("493.30"))
+    # A tenth of the Rs 17.90 stop below the low (493.31, on the tick grid), and never more than Rs 750 at risk.
+    assert (order.side, order.order_type, order.price) == ("SELL", "LIMIT", Decimal("493.35"))
     assert order.quantity * (Decimal("513.00") - order.price) <= Decimal("750")
 
 

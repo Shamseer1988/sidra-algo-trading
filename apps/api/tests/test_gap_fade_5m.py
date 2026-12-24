@@ -212,7 +212,7 @@ async def test_only_the_strongest_volumes_may_trade_whatever_order_they_break_in
 
 @asynccontextmanager
 async def open_gate(redis, session_date):
-    yield SimpleNamespace(block_reason=None)
+    yield SimpleNamespace(held=True, block_reason=None)
 
 
 async def test_a_share_with_no_standing_is_not_selected():
