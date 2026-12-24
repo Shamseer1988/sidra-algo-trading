@@ -1200,6 +1200,46 @@ def _make_manual_desk_collect_job(settings: Settings):
     return _job
 
 
+def _make_manual_desk_analysis_job(settings: Settings, kind: str):
+    """Send one Manual Desk analysis to the AI worker. Inert while the desk is off; reaches no broker."""
+
+    async def _job() -> None:
+        from app.services.manual_desk import briefs
+
+        try:
+            await briefs.run_scheduled(settings, kind)
+        except Exception as exc:  # noqa: BLE001 - a later run of the same evening tries again
+            logger.exception("scheduler.manual_desk_analysis_failed", kind=kind, error=str(exc))
+
+    return _job
+
+
+def _make_manual_desk_settle_job(settings: Settings):
+    """Store the AI's answers as they come back."""
+
+    async def _job() -> None:
+        from app.services.manual_desk import briefs
+
+        try:
+            await briefs.settle(settings)
+        except Exception as exc:  # noqa: BLE001 - it runs again in a minute
+            logger.warning("scheduler.manual_desk_settle_failed", error=type(exc).__name__)
+
+    return _job
+
+
+def _make_manual_desk_missing_job(settings: Settings):
+    async def _job() -> None:
+        from app.services.manual_desk import briefs
+
+        try:
+            await briefs.tell_if_missing(settings)
+        except Exception as exc:  # noqa: BLE001 - the screen says the same
+            logger.warning("scheduler.manual_desk_message_failed", error=type(exc).__name__)
+
+    return _job
+
+
 def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
     """Create and configure the APScheduler instance.
 
@@ -1466,6 +1506,43 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
             misfire_grace_time=1800,
             max_instances=1,
         )
+
+    # The daily run has three more tries, for late prices or a used-up Claude limit;
+    # each does nothing once the day's analysis is done.
+    for kind, days, hour, minute in (
+        ("MORNING", "mon-fri", 8, 40),
+        ("DAILY", "mon-fri", 18, 30),
+        ("DAILY", "mon-fri", 19, 0),
+        ("DAILY", "mon-fri", 19, 30),
+        ("DAILY", "mon-fri", 20, 0),
+        ("WEEKLY", "sat", 10, 0),
+    ):
+        scheduler.add_job(
+            _make_manual_desk_analysis_job(settings, kind),
+            trigger=CronTrigger(day_of_week=days, hour=hour, minute=minute, timezone="Asia/Kolkata"),
+            id=f"manual_desk_{kind.lower()}_{hour:02d}{minute:02d}",
+            name=f"Manual Desk: {kind.lower()} analysis ({hour:02d}:{minute:02d} IST)",
+            replace_existing=True,
+            misfire_grace_time=1200,
+            max_instances=1,
+        )
+    scheduler.add_job(
+        _make_manual_desk_missing_job(settings),
+        trigger=CronTrigger(day_of_week="mon-fri", hour=20, minute=50, timezone="Asia/Kolkata"),
+        id="manual_desk_missing",
+        name="Manual Desk: say so when there are no picks (20:50 IST weekdays)",
+        replace_existing=True,
+        misfire_grace_time=3600,
+        max_instances=1,
+    )
+    scheduler.add_job(
+        _make_manual_desk_settle_job(settings),
+        trigger=CronTrigger(second=20, timezone="Asia/Kolkata"),
+        id="manual_desk_settle",
+        name="Manual Desk: store AI answers (every minute)",
+        replace_existing=True,
+        max_instances=1,
+    )
 
     global _active_scheduler
     _active_scheduler = scheduler

@@ -1,50 +1,28 @@
 "use client";
 
 import { ExternalLink, RefreshCw, Save } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, type ManualData, type ManualDeskSettings, type ManualMarket, type ManualNewsItem } from "../../components/api";
 import { Paged } from "../../components/paged";
 import { formatPrice } from "../../lib/formatting";
 import { usePolling } from "../../lib/use-polling";
 import { SaveHint } from "../portfolio/save-hint";
+import { AnalysisPanels, IdeasTab, WatchlistTab } from "./analysis";
+import { day, Empty, moment, Panel, type Props, rupees, said } from "./shared";
 
 /**
  * The Manual Desk (docs/plans/manual-desk-plan-2026-12-24.md). Paper only.
  *
- * Phase 1: the market facts read from NSE, the price history behind them, and
- * the desk's own settings. The ideas and the paper orders come after.
+ * The market facts read from NSE, the price history behind them and the desk's
+ * own settings. The AI's analysis is in analysis.tsx; paper orders come after.
  */
-type Props = { isAdmin: boolean; onMessage: (message: string) => void };
-
-const rupees = (value: number) => `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
-const day = (value: string | null | undefined) =>
-  value ? new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${value}T00:00:00Z`)) : "—";
-const moment = (value: string) =>
-  new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" }).format(new Date(value));
-const said = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
-
 export function ManualWorkspace({ tab, ...props }: Props & { tab: string }) {
+  if (tab === "ideas") return <IdeasTab {...props} />;
+  if (tab === "watchlist") return <WatchlistTab {...props} />;
   if (tab === "settings") return <SettingsTab {...props} />;
   return tab === "data" ? <DataTab {...props} /> : <TodayTab {...props} />;
 }
-
-function Panel({ title, note, action, testId, children }: { title: string; note?: ReactNode; action?: ReactNode; testId?: string; children: ReactNode }) {
-  return (
-    <section className="panel p-5" data-testid={testId}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="font-semibold text-white">{title}</h2>
-          {note ? <p className="mt-1 text-xs text-slate-400">{note}</p> : null}
-        </div>
-        {action}
-      </div>
-      <div className="mt-4">{children}</div>
-    </section>
-  );
-}
-
-const Empty = ({ children }: { children: ReactNode }) => <p className="text-sm text-slate-400">{children}</p>;
 
 // --- Today -------------------------------------------------------------------------------
 
@@ -82,11 +60,12 @@ function TodayTab({ isAdmin, onMessage }: Props) {
   if (!market) return failed ? <Empty>The market facts could not be loaded. They are asked for again every minute.</Empty> : <div className="skeleton h-40" aria-busy="true" />;
   return (
     <div className="space-y-5" data-testid="manual-today">
+      <AnalysisPanels isAdmin={isAdmin} onMessage={onMessage} />
       <Panel
         title="Market facts"
         note={
           market.enabled
-            ? "Read from NSE at 8:10 AM, 6:10 PM and 9:00 PM on weekdays. AI ideas are not built yet: this screen shows facts, not advice."
+            ? "Read from NSE at 8:10 AM, 6:10 PM and 9:00 PM on weekdays."
             : "The desk is off, so nothing is read on schedule. Switch it on in Settings, or read once now."
         }
         action={
@@ -369,7 +348,7 @@ function SettingsTab({ isAdmin, onMessage }: Props) {
       <Panel title="Manual Desk" note="Paper only. This desk has no way to send an order to a broker, and its settings touch no other desk.">
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={draft.enabled} disabled={!isAdmin} onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} />
-          Desk on: read the market facts on schedule
+          Desk on: read the market facts and run the AI analysis on schedule
         </label>
       </Panel>
       <Panel title="Capital" note="Every limit below is a percentage of this, so changing it changes them all. It applies to new trades only.">
@@ -385,10 +364,10 @@ function SettingsTab({ isAdmin, onMessage }: Props) {
           ))}
         </div>
       </Panel>
-      <Panel title="Allocation" note="Used when the ideas and paper orders are added.">
+      <Panel title="Allocation" note="The quantity of every new idea follows these. The limits on sectors, open risk and invested money start with paper orders.">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{[...ALLOCATION, ...OTHER].map(field)}</div>
       </Panel>
-      <Panel title="Choosing shares" note="The AI part is not built yet. These choices are saved for it.">
+      <Panel title="Choosing shares" note="Used from the next analysis on.">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <label className="block text-sm">
             Shares to look at

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import structlog
@@ -45,6 +45,9 @@ HISTORY_DAYS = 730
 # A day or two without a trade is a quiet share; more is missing data.
 MAX_MISSING = 5
 STALE_AFTER = timedelta(hours=2)
+# Upstox's daily candle for today is final by then; the swing worker waits for the same hour.
+TODAY_FINAL_AFTER = time(18, 0)
+TOP_UP_DAYS = 12
 
 
 class HistoryError(RuntimeError):
@@ -245,3 +248,38 @@ async def fetch(settings: Settings) -> None:
     except Exception as exc:  # noqa: BLE001 - recorded for the screen, never raised into the API
         logger.exception("manual_desk.history_failed")
         await _finish("failed", f"{type(exc).__name__}: {exc}")
+
+
+async def top_up(settings: Settings, now: datetime | None = None) -> int:
+    """Store today's daily candle in the evening, for the index and every share still without it.
+
+    The app's own watchlist job stores it only the next morning. Asks for nothing
+    more once the index shows the exchange was closed, and never raises for a
+    share that failed: that share is left out of the day's analysis as out of date.
+    """
+    now = (now or datetime.now(MARKET_TIMEZONE)).astimezone(MARKET_TIMEZONE)
+    today, benchmark = now.date(), settings.upstox_nifty_benchmark_key
+    if now.time() < TODAY_FINAL_AFTER or today.weekday() >= 5:
+        return 0
+    since = today - timedelta(days=TOP_UP_DAYS)
+    stored = (await backfill_daily_range([benchmark], since, today, access_token=None)).total_stored
+    async with SessionLocal() as session:
+        shares = await universe.shares(session, settings, await config.load(session))
+        tokens = [share.instrument_token for share in shares]
+        have = set(
+            (
+                await session.scalars(
+                    select(MarketCandle.instrument_token).where(
+                        MarketCandle.timeframe_seconds == DAILY_TIMEFRAME_SECONDS,
+                        MarketCandle.session_date == today,
+                        MarketCandle.instrument_token.in_([*tokens, benchmark]),
+                    )
+                )
+            ).all()
+        )
+    wanted = [token for token in tokens if token not in have]
+    if benchmark not in have or not wanted:
+        return stored
+    report = await backfill_daily_range(wanted, since, today, access_token=None)
+    logger.info("manual_desk.topped_up", shares=len(wanted), failed=len(report.failures))
+    return stored + report.total_stored
