@@ -295,9 +295,9 @@ async def choices(session: AsyncSession, settings: Settings) -> dict[str, Any]:
     upstox_token = False
     upstox_detail = "No stored access token. Authorise Upstox in the Upstox console."
     try:
-        from app.services.upstox_oauth import load_access_token
+        from app.services.live_execution_gateway import upstox_token_for
 
-        upstox_token = bool(await load_access_token(settings))
+        upstox_token = bool(await upstox_token_for(settings, session))
     except Exception as exc:  # noqa: BLE001
         upstox_detail = f"Upstox credentials unavailable: {exc}"
     if upstox_token:

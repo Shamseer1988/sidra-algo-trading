@@ -79,13 +79,10 @@ async def _report_client(settings: Settings, broker: str) -> Any:  # noqa: ANN40
         return _cached_client.client
 
     if broker == BROKER_UPSTOX:
-        from app.services.upstox_oauth import load_access_token
-        from app.services.upstox_orders import UpstoxReportClient, UpstoxSession
+        from app.services.live_execution_gateway import upstox_report_client
 
-        token = await load_access_token(settings)
-        if not token:
-            raise BrokerNotSelectedError("Upstox has no stored access token")
-        client: Any = UpstoxReportClient(settings, UpstoxSession(access_token=token))
+        async with SessionLocal() as session:
+            client: Any = await upstox_report_client(settings, session)
     elif broker in {BROKER_FIRSTOCK, BROKER_FYERS}:
         # The gateway's own read-only constructors, so the shadow reads the same
         # screen credentials the live path would trade on.

@@ -11,7 +11,7 @@
  * exactly as it always has.
  */
 
-import type { TradingControls } from "../components/api";
+import type { DeskMode, DeskSettings, TradingControls } from "../components/api";
 
 export type Desk = "intraday" | "swing";
 /**
@@ -19,16 +19,63 @@ export type Desk = "intraday" | "swing";
  * portfolio > Live). It changes what "both desks off" means: the monthly plan
  * still runs.
  */
-export type DeskState = { intraday: boolean; swing: boolean; portfolio: boolean };
+export type DeskState = {
+  intraday: boolean;
+  swing: boolean;
+  portfolio: boolean;
+  /** Whether a desk that is on may send real orders. */
+  intradayLive: boolean;
+  swingLive: boolean;
+};
+
+export const DESK_MODES: { mode: DeskMode; label: string }[] = [
+  { mode: "OFF", label: "Off" },
+  { mode: "PAPER", label: "Paper only" },
+  { mode: "LIVE", label: "Live only" },
+  { mode: "BOTH", label: "Paper + live" },
+];
+
+export const allowsLive = (mode: DeskMode) => mode === "LIVE" || mode === "BOTH";
+
+/** "UPSTOX:2" as a person reads it. */
+export function routeName(route: string): string {
+  const [broker, account] = route.split(":");
+  if (broker === "NONE") return "Nowhere";
+  if (broker === "UPSTOX") return `Upstox Account ${account ?? "1"}`;
+  return broker === "FIRSTOCK" ? "Firstock" : "Fyers";
+}
+
+/** What a desk does with these settings, in one or two plain sentences. */
+export function deskOutcome(desk: Desk, settings: DeskSettings, swingLiveOn: boolean): string {
+  const { mode, live_strategies: live, paper_strategies: paper } = settings;
+  if (mode === "OFF") return "Opens nothing new. Positions already open keep their stops and exits.";
+  if (mode === "PAPER") {
+    const all = [...live, ...paper];
+    const moved = live.length ? ` ${live.join(", ")} ${live.length === 1 ? "is" : "are"} set to Live and will run on paper.` : "";
+    return `${all.length ? `On paper: ${all.join(", ")}.` : "No strategy is on."} No real order is sent.${desk === "intraday" ? moved : ""}`;
+  }
+  const onPaper = mode === "BOTH" ? (paper.length ? ` On paper: ${paper.join(", ")}.` : "") : " Paper strategies pause.";
+  if (!live.length) return `No strategy is set to Live, so no real order is sent.${onPaper}`;
+  if (settings.broker === "NONE") return `Real orders go nowhere, so none is sent.${onPaper}`;
+  if (desk === "swing" && !swingLiveOn) return `The live switch on Swing › Live is off, so no real order is sent.${onPaper}`;
+  const where = routeName(`${settings.broker}:${settings.account}`);
+  return `Real orders on ${where}: ${live.join(", ")}.${onPaper}`;
+}
 
 export function deskState(
-  controls: Pick<TradingControls, "intraday_desk_enabled" | "swing_desk_enabled"> | null | undefined,
+  controls:
+    | Pick<TradingControls, "intraday_desk_enabled" | "swing_desk_enabled" | "intraday_desk_trades" | "swing_desk_trades">
+    | null
+    | undefined,
   portfolioEnabled = false,
 ): DeskState {
   return {
     intraday: controls?.intraday_desk_enabled ?? true,
     swing: controls?.swing_desk_enabled ?? false,
     portfolio: portfolioEnabled,
+    intradayLive: (controls?.intraday_desk_trades ?? "BOTH") !== "PAPER",
+    // A server that predates the setting had a paper-only swing desk.
+    swingLive: (controls?.swing_desk_trades ?? "PAPER") !== "PAPER",
   };
 }
 
@@ -68,7 +115,24 @@ export function deskNotice(state: DeskState): DeskNotice | null {
       title: "Intraday trading is off",
       body:
         "No new intraday trades. Intraday positions already open keep their stops and are still closed by the " +
-        "square-off time. Swing trading is on, on paper only." +
+        `square-off time. Swing trading is on${state.swingLive ? "" : ", on paper only"}.` +
+        (state.portfolio ? PORTFOLIO_ON : ""),
+    };
+  }
+  if (!state.intradayLive && !(state.swing && state.swingLive)) {
+    return {
+      tone: "info",
+      title: "Paper trading only",
+      body: `The intraday ${state.swing ? "and swing desks send" : "desk sends"} no real order.` + (state.portfolio ? PORTFOLIO_ON : ""),
+    };
+  }
+  if (state.swing && state.swingLive) {
+    return {
+      tone: "info",
+      title: "Swing trading is on",
+      body:
+        "Real swing buys wait for your approval on Swing › Live." +
+        (state.intradayLive ? "" : " Intraday trading is on paper only.") +
         (state.portfolio ? PORTFOLIO_ON : ""),
     };
   }
@@ -83,16 +147,4 @@ export function deskNotice(state: DeskState): DeskNotice | null {
     };
   }
   return null;
-}
-
-/** Plain words for the confirmation step, so a switch never changes on one tap. */
-export function switchConsequence(desk: Desk, turningOn: boolean): string {
-  if (desk === "intraday") {
-    return turningOn
-      ? "From the next candle the scanner looks for intraday trades again, within your trading window and limits."
-      : "From the next candle no new intraday trade is opened. Positions already open are not abandoned: their stops, targets and the square-off keep working until they close.";
-  }
-  return turningOn
-    ? "Each evening after the close the swing desk plans trades for the next session and simulates them with the paper capital set in Swing › Settings. No swing order is sent to the broker."
-    : "No new swing plans. Paper positions already open are still managed until they close; plans not yet bought are cancelled.";
 }

@@ -27,6 +27,8 @@ class SwingLiveView(BaseModel):
     book: dict[str, Any] | None
     plan: dict[str, Any] | None
     today: date
+    # Why Settings > Desks & Trading stops real buys, or None.
+    desk_block: str | None = None
 
 
 class PlanDecision(BaseModel):
@@ -44,6 +46,7 @@ async def _view(session) -> SwingLiveView:  # noqa: ANN001
         book=await swing_live.book(session),
         plan=await swing_live.current_plan(session),
         today=current_session_date(),
+        desk_block=await swing_live.desk_block(session),
     )
 
 

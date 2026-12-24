@@ -59,7 +59,7 @@ def world(monkeypatch: pytest.MonkeyPatch):
 async def test_a_missing_swing_token_is_renewed_at_startup(world) -> None:
     await module.check_and_renew_on_startup(SimpleNamespace())
     assert world.active_calls == 1
-    assert world.renewed == [("2", "Server Startup, swing desk Account 2")]
+    assert world.renewed == [("2", "Server Startup, live orders Account 2")]
 
 
 async def test_a_valid_swing_token_is_left_alone(world) -> None:
@@ -87,7 +87,7 @@ async def test_the_swing_account_is_tried_even_if_the_active_login_raises(world,
     monkeypatch.setattr(module, "_renew_active_on_startup", broken)
     with pytest.raises(RuntimeError):
         await module.check_and_renew_on_startup(SimpleNamespace())
-    assert world.renewed == [("2", "Server Startup, swing desk Account 2")]
+    assert world.renewed == [("2", "Server Startup, live orders Account 2")]
 
 
 async def test_a_failure_on_the_swing_account_never_raises(world, monkeypatch) -> None:

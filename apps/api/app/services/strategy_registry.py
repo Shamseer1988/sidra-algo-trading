@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import ApplicationSetting
+from app.services.desks import INTRADAY_DESK, MODE_LIVE, MODE_PAPER, desk_mode
 from app.services.exit_rules import ExitRules
 from app.services.extra_strategies import (
     CPR_BREAKOUT_VERSION,
@@ -371,7 +372,21 @@ class StrategyRegistry:
         strategies = [
             StrategyConfiguration.model_validate(item) for item in (setting.value if setting else DEFAULT_STRATEGIES)
         ]
-        return [item for item in strategies if item.enabled and item.strategy_type in cls._definitions]
+        running = [item for item in strategies if item.enabled and item.strategy_type in cls._definitions]
+        mode = await cls._desk_mode(session)
+        if mode == MODE_PAPER:
+            # The desk is Paper only: a strategy set to Live runs exactly as a
+            # paper one does, so nothing it finds is offered to the broker.
+            return [item.model_copy(update={"live_orders": False}) for item in running]
+        if mode == MODE_LIVE:
+            return [item for item in running if item.live_orders]
+        return running
+
+    @staticmethod
+    async def _desk_mode(session: AsyncSession) -> str:
+        row = await session.get(ApplicationSetting, "trading_controls")
+        value = getattr(row, "value", None)
+        return desk_mode(value if isinstance(value, dict) else {}, INTRADAY_DESK)
 
     @classmethod
     async def withdrawn_from_live(cls, session: AsyncSession, configuration_id: str | None) -> str | None:
@@ -409,6 +424,9 @@ class StrategyRegistry:
         strategies = [
             StrategyConfiguration.model_validate(item) for item in (setting.value if setting else DEFAULT_STRATEGIES)
         ]
+        if await cls._desk_mode(session) == MODE_PAPER:
+            # Nothing is live while the desk is Paper only, so every type keeps its own paper book.
+            return tuple(sorted({item.strategy_type for item in strategies}))
         paper = {item.strategy_type for item in strategies if not item.live_orders}
         # A type that also has a live configuration is never excluded: its
         # fills may be real trades, and a ceiling must not stop seeing those.

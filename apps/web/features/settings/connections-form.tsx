@@ -302,7 +302,7 @@ function UpstoxCard({
       setSwitchReason("");
       setConfirmSwitch(false);
       setCheck(null);
-      onMessage(`${other.label} is now active. Log in to Upstox with it, then check the connection.`);
+      onMessage(`${other.label} now carries the market data. Log in to Upstox with it, then check the connection.`);
     } catch (error) {
       onMessage(error instanceof Error ? error.message : "Could not switch accounts");
     } finally {
@@ -372,8 +372,8 @@ function UpstoxCard({
             onClick={() => choose(item.account)}
           >
             {item.label}
-            {item.active && <span className="status-pill status-good ml-2">Active</span>}
-            {(item.roles ?? []).map((role) => (
+            {item.active && <span className="status-pill status-good ml-2">Market data</span>}
+            {(item.roles ?? []).filter((role) => role !== "Market data").map((role) => (
               <span key={role} className="status-pill status-watch ml-2" data-testid={`upstox-role-${item.account}`}>
                 {role}
               </span>
@@ -381,8 +381,8 @@ function UpstoxCard({
           </button>
         ))}
         <span className="ml-auto text-xs text-slate-400">
-          The active account is the intraday desk&apos;s and carries market data. The other logs in and trades only when the swing desk is
-          set to it (Settings &gt; Desks &amp; Trading &gt; Swing Upstox account).
+          Which account each desk&apos;s real orders go to is set in Settings &gt; Desks &amp; Trading. An account logs in each morning only
+          when it carries market data or a desk needs it for real orders.
         </span>
       </div>
 
@@ -399,7 +399,7 @@ function UpstoxCard({
       <ol className="mt-4 list-decimal space-y-1 pl-5 text-xs leading-5 text-slate-400">
         <li>In Upstox Developer Apps (logged in as this account&apos;s owner), create an app. Copy its API key and secret, and set its redirect URL to the one below.</li>
         <li>For the 8:30 AM auto-login, add this account&apos;s mobile number, PIN and TOTP secret, and turn Morning auto-login on.</li>
-        <li>Save. Make the account active, then press <strong>Log in to Upstox</strong> once, and <strong>Check connection</strong>.</li>
+        <li>Save. Open this account here, then press <strong>Log in to Upstox</strong> once, and <strong>Check connection</strong>.</li>
         {selected === "2" && <li>Account 2 never uses the server file&apos;s values (except the redirect URL): a field left empty here is empty.</li>}
       </ol>
       <BrokerGuide broker="upstox" redirect={upstox.fields.find((field) => field.name === "redirect_uri")?.shown} />
@@ -451,7 +451,7 @@ function UpstoxCard({
             <button
               className="secondary-button"
               disabled={busy || !inUse}
-              title={inUse ? undefined : "Not in use: make it active, or set the swing desk to it, first"}
+              title={inUse ? undefined : "Not in use: choose it for market data or a desk in Desks & Trading first"}
               onClick={() => void runCheck()}
             >
               <ShieldCheck className="h-4 w-4" />
@@ -460,7 +460,7 @@ function UpstoxCard({
             <button
               className="secondary-button"
               disabled={busy || !upstox.login_ready || !inUse}
-              title={inUse ? undefined : "Not in use: make it active, or set the swing desk to it, first"}
+              title={inUse ? undefined : "Not in use: choose it for market data or a desk in Desks & Trading first"}
               onClick={() => void login()}
             >
               <LogIn className="h-4 w-4" />
@@ -496,13 +496,12 @@ function UpstoxCard({
         <div className="mt-5 rounded-md border border-amber-500/30 bg-amber-950/15 p-4 text-sm" data-testid="upstox-switch">
           <p className="flex items-center gap-2 font-semibold text-amber-100">
             <ArrowLeftRight className="h-4 w-4" />
-            Active account: {accounts.accounts.find((item) => item.active)?.label}
+            Market data comes from: {accounts.accounts.find((item) => item.active)?.label}
           </p>
           <p className="mt-1 text-xs leading-5 text-slate-300">
-            Switching moves intraday live orders, market data and the 8:30 AM login to {other.label}. A swing desk set to
-            &quot;SAME&quot; moves with it; one set to an account by name stays where it is, and a switch onto the swing desk&apos;s own
-            account is refused. It is allowed only outside 8:15 AM - 3:40 PM IST
-            on a trading day, with live submission disarmed and no live trade or order open. {other.label} has no token until it logs in.
+            Switching moves the market data to {other.label}. Each desk keeps the account its orders go to. It is allowed only outside
+            8:15 AM - 3:40 PM IST on a trading day, with live submission disarmed and no live trade or order open. Log in to{" "}
+            {other.label} before the next session.
           </p>
           {accounts.switch_blocked ? (
             <p className="mt-2 text-xs text-amber-200" data-testid="upstox-switch-blocked">Not now: {accounts.switch_blocked}</p>
@@ -515,7 +514,7 @@ function UpstoxCard({
               {confirmSwitch ? (
                 <div className="flex gap-2">
                   <button className="primary-button" disabled={busy} data-testid="upstox-switch-confirm" onClick={() => void switchAccount()}>
-                    Yes, make {other.label} active
+                    Yes, use {other.label}
                   </button>
                   <button className="secondary-button" disabled={busy} onClick={() => setConfirmSwitch(false)}>
                     Cancel
@@ -523,7 +522,7 @@ function UpstoxCard({
                 </div>
               ) : (
                 <button className="secondary-button" disabled={busy || switchReason.trim().length < 3} onClick={() => setConfirmSwitch(true)}>
-                  Make {other.label} active
+                  Use {other.label} for market data
                 </button>
               )}
             </div>
@@ -532,7 +531,7 @@ function UpstoxCard({
             <ul className="mt-3 space-y-1 text-xs text-slate-400" data-testid="upstox-switch-history">
               {accounts.switches.slice(0, 5).map((entry) => (
                 <li key={entry.at}>
-                  {formatIstTimestamp(entry.at)}: Account {entry.account} made active{entry.reason ? ` (${entry.reason})` : ""}
+                  {formatIstTimestamp(entry.at)}: Account {entry.account} chosen{entry.reason ? ` (${entry.reason})` : ""}
                 </li>
               ))}
             </ul>
