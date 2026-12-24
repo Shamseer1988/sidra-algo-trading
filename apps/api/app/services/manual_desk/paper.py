@@ -3,6 +3,12 @@
 PAPER ONLY. An order here is a row in ``manual_orders``; nothing reads it but
 this file and the screen. An entry exists only because a person approved it.
 
+Sessions are played one at a time across every share. In each, holdings are sold
+first and then waiting orders are bought, oldest first, against the money as it
+stood before that session: nothing sold in a session pays for a purchase in it.
+A waiting order is bought only if everything known before the open still allows
+it; otherwise it is HELD, which is final.
+
 An order is judged only on sessions that opened after it was placed, and a
 changed stop or target only on sessions that opened after the change, so nothing
 can be decided with prices already seen. Each session of a holding, in order:
@@ -17,27 +23,27 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import Settings
-from app.db.models import ApplicationSetting, CorporateEvent, ManualFill, ManualIdea, ManualOrder, ManualPosition
+from app.core.config import Settings, get_settings
+from app.db.models import ApplicationSetting, ManualBrief, ManualFill, ManualIdea, ManualOrder, ManualPosition
 from app.db.session import SessionLocal
-from app.services.manual_desk import config, facts, history, notify, tracking, universe
+from app.services.manual_desk import config, facts, history, notify, records, rules, tracking, universe
 from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle
 from app.services.swing_backtest import CostModel
 from app.services.swing_data import adjustments, confirmed_adjustments_many, load_daily_many
+from app.services.trading_calendar import TradingCalendar, runtime_calendar
 
 logger = structlog.get_logger("manual_desk.paper")
 
-DESK_LOCK = 0x51D7A002  # pg advisory lock: one change to the paper book at a time
 STATE_KEY = "manual_desk_paper"
-PENDING, FILLED, CANCELLED, EXPIRED = "PENDING", "FILLED", "CANCELLED", "EXPIRED"
+PENDING, FILLED, CANCELLED, EXPIRED, HELD = "PENDING", "FILLED", "CANCELLED", "EXPIRED", "HELD"
 OPEN, CLOSED = "OPEN", "CLOSED"
 PAPER, OWN = "PAPER", "OWN"
 ENTRY, BOOK, EXIT, STOP, TARGET = "ENTRY", "BOOK", "EXIT", "STOP", "TARGET"
@@ -48,8 +54,49 @@ ADVISED = {BOOK: "consider booking half.", EXIT: "consider selling."}
 COSTS = CostModel()
 
 
-async def lock(session: AsyncSession) -> None:
-    await session.execute(select(func.pg_advisory_xact_lock(DESK_LOCK)))
+STANCE_AGE = timedelta(days=7)  # an older reading of the market is no reading
+MIN_BARS = 63  # what facts.measure needs
+lock = records.lock
+
+
+def order_price(order: ManualOrder) -> Decimal | None:
+    return order.trigger_price or order.limit_price
+
+
+async def stance(session: AsyncSession, today: date, before: datetime | None = None) -> tuple[str, str | None]:
+    """The measured market state of the last analysis. Without a recent one the weakest is assumed."""
+    query = select(ManualBrief).where(
+        ManualBrief.kind.in_(("DAILY", "WEEKLY")), ManualBrief.session_date >= today - STANCE_AGE
+    )
+    if before:
+        query = query.where(ManualBrief.started_at < before)
+    for brief in (await session.scalars(query.order_by(ManualBrief.started_at.desc()).limit(10))).all():
+        found = ((brief.facts or {}).get("market") or {}).get("stance")
+        if found in ("STRONG", "RANGE", "WEAK"):
+            return found, None
+    return "WEAK", "No analysis in the last 7 days, so the limit for a weak market is used."
+
+
+def invested_limit(desk: config.ManualDeskSettings, market: str) -> Decimal:
+    percent = {
+        "STRONG": desk.invested_strong_percent,
+        "RANGE": desk.invested_range_percent,
+        "WEAK": desk.invested_weak_percent,
+    }[market]
+    return Decimal(str(desk.capital)) * Decimal(str(percent)) / 100
+
+
+async def superseded(session: AsyncSession, idea: ManualIdea, before: datetime | None = None) -> bool:
+    """A later analysis gave a new idea for the same share."""
+    query = select(ManualIdea.id).where(
+        ManualIdea.instrument_token == idea.instrument_token,
+        ManualIdea.list_name == "BUY",
+        ManualIdea.status != tracking.REFUSED,
+        ManualIdea.created_at > idea.created_at,  # ideas of one analysis share their moment
+    )
+    if before:
+        query = query.where(ManualIdea.created_at < before)
+    return await session.scalar(query.limit(1)) is not None
 
 
 async def pending_orders(session: AsyncSession) -> list[ManualOrder]:
@@ -171,21 +218,10 @@ class _Share:
     session: AsyncSession
     bars: list[CompletedCandle]
     splits: dict[date, Decimal]
+    confirmed: list
     orders: list[ManualOrder]
     positions: list[ManualPosition]
     events: list[str] = field(default_factory=list)
-
-    async def play(self) -> None:
-        for bar in self.bars:
-            for position in list(self.positions):
-                if position.status == OPEN and bar.session_date > date.fromisoformat(position.detail["through"]):
-                    await self._hold(position, bar)
-            for order in self.orders:
-                if order.side == "BUY" and order.status == PENDING and bar.opened_at > order.submitted_at:
-                    await self._buy(order, bar)
-        for order in self.orders:
-            if order.status == PENDING and order.position_id in {p.id for p in self.positions if p.status == CLOSED}:
-                order.status, order.reason = CANCELLED, "The holding was already closed."
 
     async def _close(self, position: ManualPosition, bar: CompletedCandle, purpose: str, price: Decimal) -> None:
         reason = "Stop reached." if purpose == STOP else "Target reached."
@@ -201,23 +237,8 @@ class _Share:
             f"Sold {sale['quantity']} {position.symbol} at {sale['price']:,.2f}, {day:%d %b} ({why}): {result}"
         )
 
-    async def _buy(self, order: ManualOrder, bar: CompletedCandle) -> None:
+    async def _buy(self, order: ManualOrder, bar: CompletedCandle, price: Decimal) -> None:
         day = bar.session_date
-        if order.expires_on and day > order.expires_on:
-            _end(order)
-            return
-        placed = order.submitted_at.astimezone(MARKET_TIMEZONE).date()
-        if any(placed < ex_date <= day for ex_date in self.splits):
-            order.status, order.reason = CANCELLED, "A split or bonus changed the share's price. Place it again."
-            return
-        price = tracking._fill(order.order_type, order.trigger_price or order.limit_price, bar)
-        if price is None:
-            if day == order.expires_on:
-                _end(order)
-            return
-        if price <= order.stop_price or (order.target_price and price >= order.target_price):
-            order.status, order.reason = CANCELLED, "It opened past the stop or the target, so it was not bought."
-            return
         share = universe.describe(order.instrument_token, order.symbol)
         charges = COSTS.buy(price * order.quantity)
         idea = order.idea_id and await self.session.get(ManualIdea, order.idea_id)
@@ -320,25 +341,225 @@ def advise(position: ManualPosition, bars: Sequence[CompletedCandle], results: d
     return {"action": "HOLD", "why": "Nothing asks for a change."}
 
 
-async def results_ahead(session: AsyncSession, tokens: Sequence[str], since: date) -> dict[str, date]:
-    """The next results date the app knows for each share."""
-    rows = await session.execute(
-        select(CorporateEvent.instrument_token, func.min(CorporateEvent.ex_date))
-        .where(
-            CorporateEvent.event_type == "RESULTS",
-            CorporateEvent.instrument_token.in_(tokens),
-            CorporateEvent.ex_date >= since,
-        )
-        .group_by(CorporateEvent.instrument_token)
-    )
-    return dict(rows.all())
-
-
 # --- the run -----------------------------------------------------------------------------
 
 
+def _hold_order(order: ManualOrder, reason: str) -> None:
+    order.status, order.reason = (CANCELLED, order.reason) if order.reason == YOU_CANCELLED else (HELD, reason[:200])
+
+
+@dataclass
+class _Gate:
+    """What was known before one session opened."""
+
+    day: date
+    opens: datetime
+    stale: list[str]
+    checked: set[str] | None  # the symbols the morning check answered for; None when it was not completed
+    drops: dict[str, dict]
+    watched: set[str]
+    results: records.ResultsDates
+    results_until: date
+    previous: date | None
+
+
+async def _gate(session: AsyncSession, calendar: TradingCalendar, day: date) -> _Gate:
+    opening = calendar.session_for(day)
+    opens = datetime.combine(day, opening.regular_open if opening else time(9, 15), tzinfo=MARKET_TIMEZONE)
+    morning = await session.scalar(
+        select(ManualBrief)
+        .where(
+            ManualBrief.kind == "MORNING",
+            ManualBrief.session_date == day,
+            ManualBrief.status == "DONE",
+            ManualBrief.finished_at < opens,
+        )
+        .order_by(ManualBrief.finished_at.desc())
+        .limit(1)
+    )
+    checked = None
+    if morning is not None:
+        verdicts = (morning.result or {}).get("verdicts", [])
+        checked = {row["symbol"] for row in verdicts if row["verdict"] != "NOT_CHECKED"}
+    listed = await records.surveillance(session, opens)
+    return _Gate(
+        day=day,
+        opens=opens,
+        stale=rules.stale_sources(await records.latest_reads(session, opens), calendar, opens),
+        checked=checked,
+        drops=await records.unresolved_drops(session, opens),
+        watched=set(listed.detail.get("shares", {})) if listed else set(),
+        results=await records.results_dates(session, day, opens),
+        results_until=rules.results_block_until(calendar, day - timedelta(days=1)),
+        previous=rules.previous_session(calendar, day),
+    )
+
+
+async def _snapshot(session: AsyncSession, day: date) -> tuple[list[rules.Line], float]:
+    """The money in use and the month's result as the last session before ``day`` left them.
+
+    Worked back from each holding's sales, so it is the same whether the sales of
+    ``day`` have been played yet or not.
+    """
+    rows = await session.scalars(
+        select(ManualPosition).where(
+            ManualPosition.source == PAPER,
+            (ManualPosition.status == OPEN) | (ManualPosition.exit_date >= day.replace(day=1)),
+        )
+    )
+    lines: list[rules.Line] = []
+    month = 0.0
+    first, this = day.replace(day=1).isoformat(), day.isoformat()
+    for row in rows.all():
+        sales = row.detail.get("sales", [])
+        month += sum(sale["net"] for sale in sales if first <= sale["day"] < this)
+        quantity = row.open_quantity + sum(sale["quantity"] for sale in sales if sale["day"] >= this)
+        if quantity and row.entry_date <= day:
+            risk = max(Decimal("0"), row.entry_price - (row.stop_price or Decimal("0")))
+            lines.append((row.instrument_token, row.sector, row.entry_price * quantity, risk * quantity))
+    return lines, month
+
+
+def _line(order: ManualOrder, price: Decimal) -> rules.Line:
+    sector = universe.describe(order.instrument_token, order.symbol).sector
+    return (order.instrument_token, sector, price * order.quantity, (price - order.stop_price) * order.quantity)
+
+
+async def _decide(
+    session: AsyncSession,
+    desk: config.ManualDeskSettings,
+    share: _Share,
+    order: ManualOrder,
+    bar: CompletedCandle,
+    gate: _Gate,
+    lines: list[rules.Line],
+    month: float,
+    limit: Decimal,
+) -> Decimal | None:
+    """The price one waiting order is bought at in this session, or None; an order that may not be is marked.
+
+    Only the opening price and the price it would be bought at are judged. The
+    day's high and low say whether its price was reached and nothing else.
+    """
+    day = gate.day
+    placed = order.submitted_at.astimezone(MARKET_TIMEZONE).date()
+    if any(placed < ex_date <= day for ex_date in share.splits):
+        order.status, order.reason = CANCELLED, "A split or bonus changed the share's price. Place it again."
+        return None
+    known = facts.adjust_all([row for row in share.bars if row.session_date <= day], share.confirmed)
+    before = known[:-1]
+    if len(before) <= MIN_BARS:
+        _hold_order(order, "There is too little price history to judge it.")
+        return None
+    if before[-1].session_date < gate.previous:
+        _hold_order(order, "The price of the session before is missing.")
+        return None
+    measured = facts.measure(before[-260:])
+    close, atr = before[-1].close, Decimal(str(measured["atr"]))
+    approved = order_price(order) or close
+    if found := rules.opening_gate(bar.open, close, atr, order.stop_price):
+        action, reason = found
+        if action == rules.CANCEL:
+            order.status, order.reason = CANCELLED, reason
+        else:
+            _hold_order(order, reason)
+        return None
+    price = tracking._fill(order.order_type, approved, bar)
+    if price is None:
+        if day == order.expires_on:
+            _end(order)
+        return None
+    if order.target_price and price >= order.target_price:
+        order.status, order.reason = CANCELLED, "It opened past the stop or the target, so it was not bought."
+        return None
+
+    reasons = list(gate.stale)
+    if gate.checked is None:
+        reasons.append("The morning check was not completed before the open.")
+    elif order.symbol not in gate.checked:
+        reasons.append("The morning check did not cover it.")
+    if order.instrument_token in gate.drops:
+        reasons.append("The morning check said DROP and it has not been resolved.")
+    if order.instrument_token in gate.watched:
+        reasons.append("It is on NSE's ASM or GSM list.")
+    due = gate.results.next(order.instrument_token, order.symbol)
+    if due and due <= gate.results_until:
+        reasons.append(f"Results on {due:%d %b}.")
+    idea = order.idea_id and await session.get(ManualIdea, order.idea_id)
+    if idea and await superseded(session, idea, gate.opens):
+        reasons.append("A newer idea replaces the one it was placed from.")
+    if reason := rules.slipped(approved, price, atr):
+        reasons.append(reason)
+    reasons += rules.quality(price, atr, order.stop_price, order.target_price, order.quantity)
+    sector = universe.describe(order.instrument_token, order.symbol).sector
+    reasons += rules.limit_checks(
+        desk,
+        lines,
+        month,
+        limit,
+        order.instrument_token,
+        order.symbol,
+        sector,
+        price,
+        order.stop_price,
+        order.quantity,
+        measured["turnover_crore"],
+    )[1]
+    if reasons:
+        _hold_order(order, " ".join(reasons))
+        return None
+    return price
+
+
+async def _entries(
+    session: AsyncSession,
+    desk: config.ManualDeskSettings,
+    calendar: TradingCalendar,
+    shares: Mapping[str, _Share],
+    waiting: Sequence[ManualOrder],
+    day: date,
+    last: bool,
+) -> bool:
+    """Buy what may be bought in one session. False when a price is still to come, so nothing was decided."""
+    gate = await _gate(session, calendar, day)
+    due = []
+    for order in waiting:
+        if order.status != PENDING or order.submitted_at >= gate.opens:
+            continue
+        if order.expires_on and day > order.expires_on:
+            _end(order)
+            continue
+        due.append(order)
+    if not due:
+        return True
+    bars = {token: bar for token, share in shares.items() for bar in share.bars if bar.session_date == day}
+    if last and any(order.instrument_token not in bars for order in due):
+        return False
+    lines, month = await _snapshot(session, day)
+    limit = invested_limit(desk, (await stance(session, day, gate.opens))[0])
+    reserved: list[rules.Line] = []  # older orders that go on waiting keep their room
+    for order in sorted(due, key=lambda row: (row.submitted_at, str(row.id))):
+        bar = bars.get(order.instrument_token)
+        if bar is None:
+            _hold_order(order, "No price came for that day.")
+            continue
+        if await session.scalar(select(ManualFill.id).where(ManualFill.order_id == order.id).limit(1)):
+            continue
+        share = shares[order.instrument_token]
+        price = await _decide(session, desk, share, order, bar, gate, lines + reserved, month, limit)
+        if price is not None:
+            await share._buy(order, bar, price)
+            lines.append(_line(order, price))
+        elif order.status == PENDING:
+            reserved.append(_line(order, order_price(order) or bar.open))
+    return True
+
+
 async def play(
-    session: AsyncSession, day: date, recent: Mapping[str, list[CompletedCandle]] | None = None
+    session: AsyncSession,
+    day: date,
+    recent: Mapping[str, list[CompletedCandle]] | None = None,
+    calendar: TradingCalendar | None = None,
 ) -> list[str]:
     """Play every session up to ``day`` on every open order and holding. The caller commits.
 
@@ -350,40 +571,79 @@ async def play(
     events: list[str] = []
     if not tokens:
         return events
+    if calendar is None:
+        calendar = await runtime_calendar(get_settings())
     raw = await load_daily_many(session, tokens, from_date=day - LOOKBACK)
     confirmed = await confirmed_adjustments_many(session, tokens)
-    results = await results_ahead(session, tokens, day)
-    most_days = (await config.load(session)).max_holding_days
+    results = await records.results_dates(session, day)
+    desk = await config.load(session)
+    state = await session.get(ApplicationSetting, STATE_KEY)
+    done = state and state.value.get("entries_through")
+    entered = date.fromisoformat(done) if done else date.min
+
+    shares: dict[str, _Share] = {}
     for token in tokens:
         bars = history.with_recent(raw[token], (recent or {}).get(token, ()))
         bars = [bar for bar in bars if bar.session_date <= day]
-        share = _Share(
+        shares[token] = _Share(
             session,
             bars,
             {event.ex_date: event.price_factor for event in adjustments(bars, confirmed[token])},
+            confirmed[token],
             [order for order in orders if order.instrument_token == token],
             [position for position in positions if position.instrument_token == token],
+            events,
         )
-        await share.play()
+    waiting = [order for order in orders if order.side == "BUY"]
+    first = min((order.submitted_at.astimezone(MARKET_TIMEZONE).date() for order in waiting), default=day)
+    first = min([first, *(date.fromisoformat(row.detail["through"]) for row in positions)])
+    sessions = sorted({bar.session_date for share in shares.values() for bar in share.bars})
+    allocate = True
+    for current in (row for row in sessions if row >= first):
+        for share in shares.values():
+            bar = next((row for row in share.bars if row.session_date == current), None)
+            if bar is None:
+                continue
+            for position in list(share.positions):
+                if position.status == OPEN and current > date.fromisoformat(position.detail["through"]):
+                    await share._hold(position, bar)
+        if allocate and current > entered:
+            if await _entries(session, desk, calendar, shares, waiting, current, current == day):
+                entered = current
+            else:
+                allocate = False  # a later session must not be bought before this one is
+
+    for token, share in shares.items():
+        closed = {position.id for position in share.positions if position.status == CLOSED}
         for order in share.orders:
+            if order.status == PENDING and order.position_id in closed:
+                order.status, order.reason = CANCELLED, "The holding was already closed."
             # No candle came for its last day (a halted share): it ends all the same.
             if order.status == PENDING and order.expires_on and order.expires_on < day:
                 _end(order)
-            if order.side == "BUY" and order.status in (EXPIRED, CANCELLED) and order.reason != YOU_CANCELLED:
-                share.events.append(f"{order.symbol} was not bought. {order.reason}")
-        restated = facts.adjust_all(bars, confirmed[token])
+            if order.side == "BUY" and order.reason != YOU_CANCELLED:
+                if order.status in (EXPIRED, CANCELLED):
+                    events.append(f"{order.symbol} was not bought. {order.reason}")
+                elif order.status == HELD:
+                    events.append(f"{order.symbol}: the order is held. {order.reason}")
+        restated = facts.adjust_all(share.bars, confirmed[token])
         for position in share.positions:
-            if position.status == OPEN and bars:
+            if position.status == OPEN and share.bars:
                 before = position.detail.get("advice") or {}
-                advice = advise(position, restated, results.get(token), most_days)
+                advice = advise(position, restated, results.next(token, position.symbol), desk.max_holding_days)
                 if advice["action"] != before.get("action") and advice["action"] in ADVISED:
-                    share.events.append(f"{position.symbol}: {ADVISED[advice['action']]} {advice['why']}")
+                    events.append(f"{position.symbol}: {ADVISED[advice['action']]} {advice['why']}")
                 position.detail = {
                     **position.detail,
-                    "last": {"day": bars[-1].session_date.isoformat(), "close": float(bars[-1].close)},
+                    "last": {"day": share.bars[-1].session_date.isoformat(), "close": float(share.bars[-1].close)},
                     "advice": advice,
                 }
-        events += share.events
+    if entered != date.min:
+        value = {**(state.value if state else {}), "entries_through": entered.isoformat()}
+        if state is None:
+            session.add(ApplicationSetting(key=STATE_KEY, value=value))
+        else:
+            state.value = value
     return events
 
 
@@ -405,10 +665,10 @@ async def settle(settings: Settings, now: datetime | None = None) -> date | None
         return day
     recent, missing = await history.unstored(settings, tokens, day, now)
     async with SessionLocal() as session:
-        events = await play(session, day, recent)
+        events = await play(session, day, recent, await runtime_calendar(settings))
         if not missing:
             row = await session.get(ApplicationSetting, STATE_KEY)
-            value = {"through": day.isoformat(), "at": datetime.now(UTC).isoformat()}
+            value = {**(row.value if row else {}), "through": day.isoformat(), "at": datetime.now(UTC).isoformat()}
             if row is None:
                 session.add(ApplicationSetting(key=STATE_KEY, value=value))
             else:

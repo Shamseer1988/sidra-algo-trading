@@ -18,7 +18,7 @@ const ADVICE = {
 };
 const STANCE = { STRONG: "strong", RANGE: "sideways", WEAK: "weak" };
 const PURPOSE = { ENTRY: "Buy", BOOK: "Book half", EXIT: "Sell", STOP: "Stop loss", TARGET: "Target" };
-const STATUS = { PENDING: "Waiting", FILLED: "Done", CANCELLED: "Cancelled", EXPIRED: "Ended" };
+const STATUS = { PENDING: "Waiting", FILLED: "Done", CANCELLED: "Cancelled", EXPIRED: "Ended", HELD: "Held" };
 const tone = (value: number) => (value >= 0 ? "text-emerald-300" : "text-rose-300");
 const signed = (value: number) => `${value > 0 ? "+" : value < 0 ? "−" : ""}${rupees(Math.abs(value))}`;
 const price = (value: number | null) => (value === null ? "—" : formatPrice(value));

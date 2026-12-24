@@ -33,7 +33,8 @@ HEADERS = {
 FILING, FII_DII, BULK, BLOCK, SURVEILLANCE = "FILING", "FII_DII", "BULK_DEAL", "BLOCK_DEAL", "SURVEILLANCE"
 RESULTS_DATE, SOURCE_READ = "RESULTS_DATE", "SOURCE_READ"
 # Written once and never changed or pruned: what was known on a day stays known.
-PRESERVED = (RESULTS_DATE, SOURCE_READ)
+DESK_DROP, DROP_CLEARED = "DESK_DROP", "DROP_CLEARED"  # the desk's own, not NSE's
+PRESERVED = (RESULTS_DATE, SOURCE_READ, DESK_DROP, DROP_CLEARED)
 
 # Results dates are asked for this far ahead, and again in parts to see that nothing was left out.
 RESULTS_DAYS = 90

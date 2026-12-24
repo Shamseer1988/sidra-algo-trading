@@ -31,8 +31,10 @@ from app.db.session import SessionLocal
 from app.services import telegram, telegram_config
 from app.services.manual_desk import analysis, config, facts, fundamentals, notify, paper, scorecard, tracking, universe
 from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle
+from tests import manual_desk_ready as ready
 
 INDEX = "NSE_INDEX|Manual Score"
+
 TOKENS = [f"NSE_EQ|INE000MANSC{n}" for n in range(4)]
 SHARES = [universe.Share(token, f"SCORE{n}", f"Score {n}", "Realty") for n, token in enumerate(TOKENS)]
 SUN = date(2026, 12, 6)
@@ -312,9 +314,16 @@ async def test_paper_trades_are_told_once_each(desk):
             )
         )
         await session.commit()
+    friday = SUN - timedelta(days=2)
+    await store(*[bar(friday - timedelta(days=n), 100, 102, 98, 100, TOKENS[0]) for n in range(90)])
+
+    ready_for: set[date] = set()
 
     async def play(day: date, *bars: CompletedCandle) -> list[str]:
         await store(*bars)
+        if day not in ready_for:
+            ready_for.add(day)
+            await ready.session_ready(day, ["SCORE0"])
         async with SessionLocal() as session:
             events = await paper.play(session, day)
             await session.commit()

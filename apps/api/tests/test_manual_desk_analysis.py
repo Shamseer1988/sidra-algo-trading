@@ -14,7 +14,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from urllib.parse import unquote
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -26,10 +26,22 @@ from app import manual_ai_worker as worker
 from app.api.routes import manual_desk as routes
 from app.core.config import get_settings
 from app.core.request_redis import close_request_redis, request_redis
-from app.db.models import ApplicationSetting, ManualBrief, ManualIdea, ManualNews, MarketCandle
+from app.db.models import ApplicationSetting, ManualBrief, ManualIdea, ManualNews, ManualOrder, MarketCandle
 from app.db.session import SessionLocal
 from app.services import telegram, telegram_config
-from app.services.manual_desk import analysis, briefs, collect, config, facts, history, nse, tracking, universe
+from app.services.manual_desk import (
+    analysis,
+    briefs,
+    collect,
+    config,
+    facts,
+    history,
+    nse,
+    records,
+    tickets,
+    tracking,
+    universe,
+)
 from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle
 from app.services.trading_calendar import TradingCalendar
 
@@ -274,6 +286,7 @@ async def desk(monkeypatch):
             await session.execute(delete(ManualIdea))
             await session.execute(delete(ManualBrief))
             await session.execute(delete(ManualNews))
+            await session.execute(delete(ManualOrder).where(ManualOrder.instrument_token.in_(TOKENS)))
             await session.execute(delete(ApplicationSetting).where(ApplicationSetting.key == config.SETTINGS_KEY))
             await session.execute(delete(MarketCandle).where(MarketCandle.instrument_token.in_([INDEX, *TOKENS])))
             await session.commit()
@@ -492,12 +505,11 @@ async def test_an_unanswered_brief_is_given_up(desk):
         assert (await session.scalar(select(ManualBrief))).status == "FAILED"
 
 
-async def test_the_morning_check_marks_open_ideas_only(desk):
+async def test_the_morning_check_marks_open_ideas_only(desk, monkeypatch, open_day):
     await _ready(desk)
     await briefs.start(desk, "DAILY")
     await _reply(desk, await _job(desk), ok=True, output=_answer(ideas=[_idea("SHARE0")]))
-    await briefs.start(desk, "MORNING")
-    job = await _job(desk)
+    job = await _morning_job(desk, monkeypatch)
     verdicts = [{"symbol": name, "verdict": "DROP", "why": "News.", "sources": []} for name in ("SHARE0", "OTHER")]
     view = await _reply(desk, job, ok=True, output={"market": _answer()["market"], "ideas": verdicts})
     assert view["ideas"][0]["detail"]["morning"]["verdict"] == "DROP"
@@ -856,3 +868,99 @@ async def test_results_dates_keep_a_share_from_being_offered_or_published(desk):
     assert [row["symbol"] for row in view["ideas"]] == ["SHARE2"]
     assert "No results date listed by NSE as of" in " ".join(view["ideas"][0]["detail"]["notes"])
     assert [(row["symbol"], row["status"]) for row in view["history"]] == [("SHARE1", "REFUSED")]
+
+
+# --- the morning check ----------------------------------------------------------------------
+
+
+async def _morning_job(desk, monkeypatch, hour: int = 8) -> dict:  # noqa: ANN001
+    await briefs.start(desk, "MORNING")
+    job = await _job(desk)
+    clock = datetime.combine(TODAY, time(hour, 45), tzinfo=MARKET_TIMEZONE)
+    monkeypatch.setattr(briefs, "_now", lambda: clock)
+    async with SessionLocal() as session:
+        (await session.scalar(select(ManualBrief).where(ManualBrief.status == "QUEUED"))).session_date = TODAY
+        await session.commit()
+    return job
+
+
+async def _order(symbol: str, token: str) -> None:
+    async with SessionLocal() as session:
+        session.add(
+            ManualOrder(
+                instrument_token=token,
+                symbol=symbol,
+                side="BUY",
+                purpose="ENTRY",
+                order_type="MARKET",
+                quantity=10,
+                limit_price=Decimal(300),
+                stop_price=Decimal(280),
+                target_price=Decimal(360),
+                submitted_at=datetime.now(MARKET_TIMEZONE),
+                expires_on=TODAY + timedelta(days=7),
+            )
+        )
+        await session.commit()
+
+
+@pytest.fixture
+def open_day(monkeypatch):
+    """Today is a session whatever the real calendar says."""
+
+    async def calendar(settings, fallback=None):  # noqa: ANN001, ARG001
+        return SimpleNamespace(session_for=lambda day: SimpleNamespace(regular_open=time(9, 15)))
+
+    async def last_open(calendar, now):  # noqa: ANN001, ARG001
+        return None
+
+    monkeypatch.setattr(briefs, "runtime_calendar", calendar)
+    monkeypatch.setattr(briefs.tickets, "last_open", last_open)
+
+
+async def test_a_drop_holds_the_order_and_is_cleared_only_by_a_person(desk, monkeypatch, open_day):
+    await _ready(desk)
+    await _order("SHARE0", TOKENS[0])
+    await _order("SHARE1", TOKENS[1])
+    job = await _morning_job(desk, monkeypatch)
+    assert '"ordered":[{"symbol":"SHARE' in job["prompt"]
+    verdicts = [{"symbol": "SHARE0", "verdict": "DROP", "why": "An order was cancelled.", "sources": []}]
+    view = await _reply(desk, job, ok=True, output={"market": _answer()["market"], "ideas": verdicts})
+    said = {row["symbol"]: row["verdict"] for row in view["morning"]["result"]["verdicts"]}
+    assert said == {"SHARE0": "DROP", "SHARE1": "NOT_CHECKED"}
+    async with SessionLocal() as session:
+        rows = {row.symbol: row.status for row in (await session.scalars(select(ManualOrder))).all()}
+    assert rows == {"SHARE0": "HELD", "SHARE1": "PENDING"}
+    [drop] = view["drops"]
+
+    async def resolve(**changes):  # noqa: ANN003, ANN202
+        body = {"brief_id": drop["brief_id"], "reason": "The cancelled order is under one percent of sales."}
+        async with SessionLocal() as session:
+            try:
+                return await routes.resolve_drop(
+                    UUID(drop["id"]), tickets.Resolution(**{**body, **changes}), session, ADMIN
+                )
+            except HTTPException as exc:
+                return exc.detail
+
+    assert "newer morning check" in await resolve(brief_id=uuid4())
+    assert "not the one" in await resolve(idea_id=uuid4())
+    with pytest.raises(ValidationError):
+        tickets.Resolution(brief_id=uuid4(), reason="x" * 40, symbol="SHARE0")
+    assert "No order was placed" in (await resolve())["detail"]
+    assert "already resolved" in await resolve()
+    async with SessionLocal() as session:
+        assert await records.unresolved_drops(session) == {}
+        assert (await session.scalars(select(ManualOrder).where(ManualOrder.status == "PENDING"))).one()
+        [row] = await records.drops(session)
+        assert row["resolution"]["reason"].startswith("The cancelled order")
+        await session.execute(delete(ManualOrder))
+        await session.commit()
+
+
+async def test_a_morning_answer_after_the_open_does_not_count(desk, monkeypatch, open_day):
+    await _ready(desk)
+    job = await _morning_job(desk, monkeypatch, hour=9)
+    monkeypatch.setattr(briefs, "_now", lambda: datetime.combine(TODAY, time(9, 15), tzinfo=MARKET_TIMEZONE))
+    view = await _reply(desk, job, ok=True, output={"market": _answer()["market"], "ideas": []})
+    assert view["morning"]["status"] == "FAILED" and view["morning"]["failure"] == briefs.TOO_LATE

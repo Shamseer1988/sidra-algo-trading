@@ -19,6 +19,7 @@ from app.services.manual_desk import (
     fundamentals,
     history,
     paper,
+    records,
     scorecard,
     tickets,
     universe,
@@ -179,6 +180,29 @@ async def analyse_now(
     await session.commit()
     background.add_task(briefs.start, settings, request.kind)
     return {"detail": "Reading the market. The AI usually answers within 5 to 15 minutes."}
+
+
+# --- morning DROPs ---------------------------------------------------------------------------
+
+
+@router.get("/drops")
+async def drop_history(session: DbSession, _: CurrentUser) -> list[dict]:
+    """Every morning DROP with the reason given when it was set aside, newest first."""
+    rows = await records.drops(session)
+    return [{name: value for name, value in row.items() if name != "token"} for row in rows[:200]]
+
+
+@router.post("/drops/{drop_id}/resolution", status_code=status.HTTP_201_CREATED)
+async def resolve_drop(
+    drop_id: UUID,
+    request: tickets.Resolution,
+    session: DbSession,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """Set a morning DROP aside, with a reason. It places no order."""
+    work = tickets.resolve_drop(session, drop_id, request, user.id)
+    facts = {"drop_id": str(drop_id), **request.model_dump(mode="json")}
+    return {"detail": await _done(session, user, "drop_resolved", work, **facts)}
 
 
 # --- paper orders and holdings ---------------------------------------------------------------

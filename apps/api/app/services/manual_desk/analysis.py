@@ -18,18 +18,16 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.services.manual_desk import rules
 from app.services.manual_desk.config import ManualDeskSettings
 from app.services.manual_desk.facts import LEVEL_LEGEND, as_decimal
+from app.services.manual_desk.rules import MAX_ENTRY_ATR, MAX_STOP_ATR, MIN_REWARD, MIN_STOP_ATR
 from app.services.market_calculations import MARKET_TIMEZONE
-from app.services.swing_backtest import CostModel
 
 # Change it whenever the wording changes: results are only comparable within one version.
 PROMPT_VERSION = "2026-12-26.1"
 DAILY, WEEKLY, MORNING = "DAILY", "WEEKLY", "MORNING"
 MAX_WATCH = 20
-MIN_STOP_ATR, MAX_STOP_ATR = Decimal("1"), Decimal("3")
-MAX_ENTRY_ATR = Decimal("2")
-MIN_REWARD = Decimal("1.5")
 PLEDGE_NOTE = 20  # % of the promoters' shares
 
 
@@ -130,7 +128,8 @@ In "ideas", wait_for says what must happen before buying. Always fill why_so_few
 
 _MORNING = """It is before the market opens. Look (by web search, if you have it) at what happened overnight: \
 US markets, Asia this morning, GIFT Nifty, crude, USD/INR and Indian news. Then read the new filings below.
-For every share in open_ideas say KEEP, CAUTION or DROP and why. DROP only for news that breaks the reason \
+For every share in open_ideas and in ordered (the owner has approved a paper order for it) say KEEP, CAUTION \
+or DROP and why. DROP only for news that breaks the reason \
 for buying, not for ordinary movement. Do not add new shares."""
 
 
@@ -190,10 +189,8 @@ def quantity(desk: ManualDeskSettings, entry: Decimal, stop: Decimal, turnover_c
     return int(min(risk, size, trading).to_integral_value(ROUND_DOWN))
 
 
-def reward(plan: Plan, quantity: int, costs: CostModel | None = None) -> Decimal:
-    costs = costs or CostModel()
-    charges = costs.buy(plan.entry * quantity) + costs.sell(plan.target * quantity)
-    return ((plan.target - plan.entry) * quantity - charges) / ((plan.entry - plan.stop) * quantity)
+def reward(plan: Plan, quantity: int) -> Decimal:
+    return rules.reward(plan.entry, plan.stop, plan.target, quantity)
 
 
 def check_pick(answer: Pick, share: dict, desk: ManualDeskSettings, results_as_of: str | None = None) -> Checked:
