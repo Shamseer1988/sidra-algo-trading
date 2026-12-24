@@ -290,7 +290,7 @@ async def desk(monkeypatch):
             await session.execute(delete(ManualBrief))
             await session.execute(delete(ManualNews))
             await session.execute(delete(ManualOrder).where(ManualOrder.instrument_token.in_(TOKENS)))
-            await session.execute(delete(ApplicationSetting).where(ApplicationSetting.key == config.SETTINGS_KEY))
+            await session.execute(delete(ApplicationSetting).where(ApplicationSetting.key.in_((config.SETTINGS_KEY, collect.TOLD_KEY))))
             await session.execute(delete(MarketCandle).where(MarketCandle.instrument_token.in_([INDEX, *TOKENS])))
             await session.commit()
         await request_redis(settings.redis_url).delete(worker.JOBS_KEY, worker.RESULTS_KEY, worker.HEARTBEAT_KEY)
