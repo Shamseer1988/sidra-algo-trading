@@ -484,9 +484,14 @@ def _closed_by(book: list, numbers: list[str], position, exit_side: str) -> int:
 
 async def _held_now(adapter: BrokerAdapter, position) -> Decimal | None:  # noqa: ANN001
     """This same position, read again: its share and its product. None if unreadable."""
+    try:
+        records = await adapter.normalised_positions()
+    except Exception as exc:  # noqa: BLE001 - one share's re-read must not end the sweep for the others
+        logger.warning("live_exit_manager.position_reread_failed symbol=%s error=%s", position.symbol, exc)
+        return None
     total = Decimal("0")
-    for record in await adapter.normalised_positions():
-        if record.product != position.product or not record.identifies(position.instrument_token, position.symbol):
+    for record in records:
+        if not record.same_holding(position):
             continue
         if record.net_quantity is None:
             return None
@@ -524,11 +529,7 @@ async def _left_to_close(
         except Exception as exc:  # noqa: BLE001
             logger.warning("live_exit_manager.settle_book_unreadable symbol=%s error=%s", position.symbol, exc)
             after = None
-        try:
-            held = await _held_now(adapter, position)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("live_exit_manager.settle_position_unreadable symbol=%s error=%s", position.symbol, exc)
-            continue
+        held = await _held_now(adapter, position)
         if held is None:
             continue
         if held == 0:
@@ -905,7 +906,7 @@ async def _hold_or_protect(
                 symbol,
                 False,
                 "holding",
-                f"The position changed from {net} to {fresh} during the sweep; the next one looks again.",
+                f"The position read {net}, then {'nothing' if fresh is None else fresh}; the next sweep looks again.",
                 quantity=quantity,
             )
     if covered >= quantity:

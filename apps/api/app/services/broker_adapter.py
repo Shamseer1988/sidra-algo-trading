@@ -275,6 +275,10 @@ class BrokerPositionRecord:
             return True
         return bool(symbol and self.symbol and self.symbol == symbol)
 
+    def same_holding(self, other: "BrokerPositionRecord") -> bool:
+        """Whether ``other`` is this position read at another moment: same share, same product."""
+        return self.product == other.product and self.identifies(other.instrument_token, other.symbol)
+
 
 @dataclass(frozen=True)
 class MarginQuote:
