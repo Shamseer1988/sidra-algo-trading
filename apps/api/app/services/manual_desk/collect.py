@@ -202,9 +202,7 @@ async def _save_meetings(
     present = {(row.symbol, row.day) for row in found.rows}
     moved = {row.symbol for row in found.rows if row.moved}
     previous = {
-        (row["symbol"], row["day"])
-        for row in held
-        if row["status"] in ("ACTIVE", "REINSTATED") and row["day"] <= until
+        (row["symbol"], row["day"]) for row in held if row["status"] in ("ACTIVE", "REINSTATED") and row["day"] <= until
     }
     problem = found.problem
     vanished = previous - present
@@ -299,9 +297,7 @@ async def _save(
                 ],
             )
         cutoff = datetime.now(MARKET_TIMEZONE).date() - timedelta(days=KEEP_DAYS)
-        await session.execute(
-            delete(ManualNews).where(ManualNews.day < cutoff, ManualNews.kind.not_in(nse.PRESERVED))
-        )
+        await session.execute(delete(ManualNews).where(ManualNews.day < cutoff, ManualNews.kind.not_in(nse.PRESERVED)))
         row = await session.get(ApplicationSetting, SOURCES_KEY)
         if row is None:
             session.add(ApplicationSetting(key=SOURCES_KEY, value=dict(state)))

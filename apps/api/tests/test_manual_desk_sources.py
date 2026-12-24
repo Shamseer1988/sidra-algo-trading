@@ -137,7 +137,12 @@ async def test_ninety_days_are_asked_whole_and_in_parts():
 @pytest.mark.parametrize(
     ("server", "words"),
     [
-        (Nse([_board(), _board(DUE + timedelta(days=40), "B")], [_event(), _event(DUE + timedelta(days=40), "B")], 1), "parts"),
+        (
+            Nse(
+                [_board(), _board(DUE + timedelta(days=40), "B")], [_event(), _event(DUE + timedelta(days=40), "B")], 1
+            ),
+            "parts",
+        ),
         (Nse([_board()], [_event(symbol="ELSE")]), "do not agree"),
     ],
 )
