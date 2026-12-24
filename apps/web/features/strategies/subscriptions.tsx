@@ -244,8 +244,8 @@ export function SubscriptionsPanel({ isAdmin, onMessage }: { isAdmin: boolean; o
               </p>
               {Boolean(view.live_ranked_to) && (
                 <p className="mt-1 text-xs text-amber-400" data-testid="live-ranking-note">
-                  &quot;Rank the watchlist daily&quot; is on, so live strategies scan only the {view.live_ranked_to} best-ranked of these each day. Turn it off in Settings,
-                  Desks &amp; Trading, to scan them all.
+                  &quot;Rank the watchlist daily&quot; is on, so live strategies scan only the {view.live_ranked_to} best-ranked of these each day. Turn it off in
+                  Intraday, Settings, Signals &amp; universe, to scan them all.
                 </p>
               )}
             </div>
