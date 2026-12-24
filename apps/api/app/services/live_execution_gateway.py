@@ -37,6 +37,7 @@ from app.services.broker_adapter import (
     FyersAdapter,
     UpstoxAdapter,
 )
+from app.services.desk_accounts import desk_needs_broker
 from app.services.desks import INTRADAY_DESK, SWING_DESK, normalise_desk
 
 
@@ -68,38 +69,71 @@ async def selected_live_broker(session: AsyncSession, desk: str = INTRADAY_DESK)
 
 
 async def upstox_account_for(session: AsyncSession, desk: str = INTRADAY_DESK) -> str:
-    """Which Upstox account this desk's orders go to: "1" or "2".
+    """Which Upstox account this desk's orders go to: "1" or "2" (Settings > Desks & Trading).
 
-    The intraday desk always uses the active account (Settings > Connections),
-    as it always has. The swing desk uses ``swing_upstox_account``: SAME (the
-    default) follows the active account, "1" or "2" names one outright. Raises
-    when the active account cannot be read, rather than guess one.
+    ``intraday_upstox_account`` SAME is the active (market data) account;
+    ``swing_upstox_account`` SAME is the intraday desk's. Raises when the active
+    account cannot be read, rather than guess one.
     """
     from app.api.routes.settings import DEFAULT_TRADING_CONTROLS, TRADING_KEY, TradingControls
     from app.services import upstox_accounts
 
     active = await upstox_accounts.active_account()
-    if normalise_desk(desk) != SWING_DESK:
-        return active
     setting = await session.get(ApplicationSetting, TRADING_KEY)
     controls = TradingControls.model_validate(setting.value if setting else DEFAULT_TRADING_CONTROLS)
-    return upstox_accounts.resolve_swing_account(controls.swing_upstox_account, active)
+    intraday = upstox_accounts.resolve_account(controls.intraday_upstox_account, active)
+    if normalise_desk(desk) != SWING_DESK:
+        return intraday
+    return upstox_accounts.resolve_account(controls.swing_upstox_account, intraday)
+
+
+async def _live_routes(session: AsyncSession) -> list[tuple[str, str, str | None]]:
+    """(desk, broker, Upstox account) for each separate book a desk needs today, intraday's first."""
+    out: list[tuple[str, str, str | None]] = []
+    for desk in (INTRADAY_DESK, SWING_DESK):
+        broker = (await selected_live_broker(session, desk) or "").strip().upper()
+        if broker not in SUPPORTED_BROKERS or not await desk_needs_broker(session, desk):
+            continue
+        account = await upstox_account_for(session, desk) if broker == BROKER_UPSTOX else None
+        if (broker, account) not in [(b, a) for _, b, a in out]:
+            out.append((desk, broker, account))
+    return out
 
 
 async def upstox_accounts_in_use(session: AsyncSession) -> list[str]:
-    """Every Upstox account a desk sends orders to, the active one first.
+    """Every Upstox account that must be logged in today, the active one first.
 
-    The active account is always listed: it also carries the market-data feed,
-    which every desk depends on whether or not it trades on Upstox.
+    The active account is always listed: it carries the market data, which paper
+    trading needs too. The other is listed only while a desk on it needs its
+    broker (``desk_accounts.desk_needs_broker``).
     """
     from app.services import upstox_accounts
 
     accounts = [await upstox_accounts.active_account()]
-    if (await selected_live_broker(session, SWING_DESK) or "").strip().upper() == BROKER_UPSTOX:
-        swing = await upstox_account_for(session, SWING_DESK)
-        if swing not in accounts:
-            accounts.append(swing)
+    for _, _, account in await _live_routes(session):
+        if account is not None and account not in accounts:
+            accounts.append(account)
     return accounts
+
+
+async def upstox_report_client(settings: Settings, session: AsyncSession, desk: str = INTRADAY_DESK):  # noqa: ANN201
+    """A read-only Upstox client on this desk's own account. Raises when that account is not logged in."""
+    return await _upstox_client(settings, submitting=False, account=await _named_account(session, desk))
+
+
+async def upstox_token_for(settings: Settings, session: AsyncSession, desk: str = INTRADAY_DESK) -> str | None:
+    """Today's token of the account this desk trades on, or None."""
+    from app.services.upstox_oauth import load_access_token
+
+    return await load_access_token(settings, await _named_account(session, desk))
+
+
+async def _named_account(session: AsyncSession, desk: str) -> str | None:
+    """The desk's account, or None when it is the active one: that client is built with no account named."""
+    from app.services import upstox_accounts
+
+    account = await upstox_account_for(session, desk)
+    return None if account == await upstox_accounts.active_account() else account
 
 
 async def brokers_in_use(session: AsyncSession) -> list[str]:
@@ -187,17 +221,8 @@ async def _adapter(
 ) -> BrokerAdapter:
     name = _require_supported(broker if broker is not None else await selected_live_broker(session, desk))
     if name == BROKER_UPSTOX:
-        # The desk's own account: the swing desk may trade on the account that is
-        # not active. The intraday desk resolves to the active account, so its
-        # client is built exactly as before (no account named).
-        named = None
-        if normalise_desk(desk) == SWING_DESK:
-            from app.services import upstox_accounts
-
-            account = await upstox_account_for(session, desk)
-            # On the active account the client is built exactly as the intraday
-            # desk's is; only the other account is named.
-            named = None if account == await upstox_accounts.active_account() else account
+        # The desk's own account, which need not be the one the market data comes from.
+        named = await _named_account(session, desk)
         return UpstoxAdapter(await _upstox_client(settings, submitting=submitting, account=named))
     if name == BROKER_FIRSTOCK:
         return FirstockAdapter(await _firstock_client(settings, submitting=submitting), session)
@@ -243,28 +268,33 @@ async def live_report_adapter(
 
 
 async def live_report_adapters(settings: Settings, session: AsyncSession) -> list[BrokerAdapter]:
-    """One read-only adapter per broker a desk sends orders to, intraday's first.
+    """One read-only adapter per book a desk needs today, intraday's first.
 
-    For reconciliation: with the desks on two brokers, checking only one would
-    leave the other account's orders and positions unchecked. Raises
-    ``BrokerNotSelectedError`` when no desk has a broker, as the single-broker
-    call does, and lets a login failure on any of them propagate: a broker that
+    For reconciliation: with the desks on two brokers or two Upstox accounts,
+    checking only one would leave the other's orders and positions unchecked.
+    A desk that can send nothing and holds nothing is left out, so its account
+    need not log in. Raises ``BrokerNotSelectedError`` when no desk has a
+    broker, and lets a login failure on any of them propagate: a book that
     cannot be read is a reason not to trade, not one to skip.
     """
-    brokers = await brokers_in_use(session)
-    if not brokers:
-        _require_supported(await selected_live_broker(session))
-    adapters = [await _adapter(settings, session, broker, submitting=False) for broker in brokers]
-    # Two Upstox accounts are two books: the swing desk's account, when it is not
-    # the active one, is read too, or its orders and positions go unchecked.
-    accounts = await upstox_accounts_in_use(session)
-    if len(accounts) > 1:
-        # Each Upstox account is its own book: tag which desk's orders it holds, so
-        # reconciliation checks Account 1 and Account 2 only against their own submissions.
-        for adapter in adapters:
-            if adapter.name == BROKER_UPSTOX and getattr(adapter, "desk", None) is None:
-                adapter.desk = INTRADAY_DESK
-        swing = await _adapter(settings, session, BROKER_UPSTOX, submitting=False, desk=SWING_DESK)
-        swing.desk = SWING_DESK
-        adapters.append(swing)
+    routes = await _live_routes(session)
+    if not routes:
+        # Nothing live on either desk. The check still runs, on the first
+        # broker chosen; for Upstox that is the account the market data uses,
+        # the one that logs in whatever the desks do.
+        brokers = await brokers_in_use(session)
+        if not brokers:
+            _require_supported(await selected_live_broker(session))
+        if brokers[0] == BROKER_UPSTOX:
+            return [UpstoxAdapter(await _upstox_client(settings, submitting=False))]
+        return [await _adapter(settings, session, brokers[0], submitting=False)]
+    adapters = []
+    two_accounts = sum(broker == BROKER_UPSTOX for _, broker, _ in routes) > 1
+    for desk, broker, _ in routes:
+        adapter = await _adapter(settings, session, broker, submitting=False, desk=desk)
+        if two_accounts and broker == BROKER_UPSTOX:
+            # Each Upstox account is its own book: tag which desk's orders it holds, so
+            # reconciliation checks each only against its own submissions.
+            adapter.desk = desk
+        adapters.append(adapter)
     return adapters

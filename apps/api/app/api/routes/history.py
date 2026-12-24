@@ -828,10 +828,10 @@ async def fetch_broker_figures(
     if session_date > _today():
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "That session has not happened yet.")
 
-    from app.services.upstox_oauth import load_access_token
+    from app.services.live_execution_gateway import upstox_token_for
     from app.services.upstox_orders import UpstoxError, UpstoxReportClient, UpstoxSession
 
-    token = await load_access_token(settings)
+    token = await upstox_token_for(settings, session)
     if not token:
         raise HTTPException(
             status.HTTP_409_CONFLICT,

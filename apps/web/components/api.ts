@@ -441,7 +441,34 @@ export type SwingSummary = {
   closed_trades: number;
   open_positions: SwingPosition[];
   planned: SwingPosition[];
-};export type TradingControls = { intraday_desk_enabled?: boolean; swing_desk_enabled?: boolean; account_capital: number; risk_per_trade_percent: number; maximum_daily_risk_percent: number; maximum_open_positions: number; maximum_open_exposure_percent: number; maximum_daily_trades: number; daily_loss_limit?: number; minimum_score: number; minimum_rr: number; volume_multiplier: number; retest_tolerance_percent: number; minimum_ema_spread_percent: number; stop_atr_multiple: number; min_stop_distance_percent: number; max_cost_to_risk_percent?: number; max_entry_spread_bps?: number; min_orderbook_depth_multiple?: number; trade_start_time: string; trade_cutoff_time: string; intraday_leverage_enabled?: boolean; intraday_leverage_multiplier?: number; execution_approval_mode?: ExecutionApprovalMode; live_broker?: LiveBroker; portfolio_live_broker?: "SAME" | LiveBroker; live_entry_order_type?: "MARKET" | "LIMIT"; entry_slippage_cap_percent?: number; entry_slippage_cap_r?: number; universe_max_share_price?: number; universe_min_share_price?: number; session_square_off_time?: string };
+};
+export type DeskMode = "OFF" | "PAPER" | "LIVE" | "BOTH";
+/** One desk on Settings > Desks & Trading, with its route already worked out. */
+export type DeskSettings = {
+  mode: DeskMode;
+  broker: "NONE" | "UPSTOX" | "FIRSTOCK" | "FYERS";
+  account: "1" | "2";
+  live_strategies: string[];
+  paper_strategies: string[];
+  needs_login: boolean;
+};
+export type DesksView = {
+  market_data_account: "1" | "2";
+  accounts: { account: "1" | "2"; label: string; logged_in_until: string | null; auto_login_ready: boolean }[];
+  change_blocked: string | null;
+  intraday: DeskSettings;
+  swing: DeskSettings;
+  approval_mode: ExecutionApprovalMode;
+  swing_live_on: boolean;
+};
+export type DeskChange = {
+  mode?: DeskMode;
+  broker?: DeskSettings["broker"];
+  account?: "1" | "2";
+  approval_mode?: ExecutionApprovalMode;
+  confirm_live?: boolean;
+};
+export type TradingControls = { intraday_desk_enabled?: boolean; swing_desk_enabled?: boolean; intraday_desk_trades?: Exclude<DeskMode, "OFF">; swing_desk_trades?: Exclude<DeskMode, "OFF">; account_capital: number; risk_per_trade_percent: number; maximum_daily_risk_percent: number; maximum_open_positions: number; maximum_open_exposure_percent: number; maximum_daily_trades: number; daily_loss_limit?: number; minimum_score: number; minimum_rr: number; volume_multiplier: number; retest_tolerance_percent: number; minimum_ema_spread_percent: number; stop_atr_multiple: number; min_stop_distance_percent: number; max_cost_to_risk_percent?: number; max_entry_spread_bps?: number; min_orderbook_depth_multiple?: number; trade_start_time: string; trade_cutoff_time: string; intraday_leverage_enabled?: boolean; intraday_leverage_multiplier?: number; execution_approval_mode?: ExecutionApprovalMode; live_broker?: LiveBroker; portfolio_live_broker?: "SAME" | LiveBroker; live_entry_order_type?: "MARKET" | "LIMIT"; entry_slippage_cap_percent?: number; entry_slippage_cap_r?: number; universe_max_share_price?: number; universe_min_share_price?: number; session_square_off_time?: string };
 export type ExitRules = {
   stop_rule: "WIDEST_OF_STRUCTURE_ATR_PERCENT";
   stop_atr_multiple: number | null;
@@ -531,6 +558,8 @@ export type SwingLiveBook = {
   closed: SwingLivePosition[]; halted: string | null; reconciled_on: string | null; warnings: string[];
 };
 export type SwingLiveView = {
+  /** Why Settings > Desks & Trading stops real buys, or null. */
+  desk_block?: string | null;
   settings: SwingLiveSettings; defaults: SwingLiveSettings; live_strategies: string[];
   book: SwingLiveBook | null; plan: SwingLivePlan | null; today: string;
 };
@@ -1138,6 +1167,9 @@ export const api = {
   connections: () => request<ConnectionsView>("/connections"),
   saveUpstoxConnection: (values: Record<string, string | boolean>, clear: string[], reason: string | null, account: "1" | "2" = "1") =>
     request<ConnectionsView>(`/connections/upstox?account=${account}`, { method: "PUT", body: JSON.stringify({ values, clear, reason }) }),
+  desks: () => request<DesksView>("/settings/desks"),
+  saveDesk: (desk: "intraday" | "swing", change: DeskChange) =>
+    request<DesksView>(`/settings/desks/${desk}`, { method: "PUT", body: JSON.stringify(change) }),
   switchUpstoxAccount: (account: "1" | "2", reason: string) =>
     request<ConnectionsView>("/connections/upstox/active", { method: "POST", body: JSON.stringify({ account, reason }) }),
   saveTelegramConnection: (body: { bot_token: string; chat_id: string; reason: string | null }) =>

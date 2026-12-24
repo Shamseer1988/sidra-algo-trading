@@ -136,6 +136,36 @@ def exit_product(desk: str | None, recorded_product: str | None) -> ExitProduct:
 DESK_SWITCHES = {INTRADAY_DESK: ("intraday_desk_enabled", True), SWING_DESK: ("swing_desk_enabled", False)}
 
 
+# What a desk that is on may do (Settings > Desks & Trading). BOTH is what every
+# deployment did before this existed: each strategy follows its own mode. PAPER
+# never sends a live order, whatever a strategy is set to; LIVE opens no paper
+# trade of a paper-only strategy.
+MODE_OFF, MODE_PAPER, MODE_LIVE, MODE_BOTH = "OFF", "PAPER", "LIVE", "BOTH"
+DESK_TRADES = (MODE_PAPER, MODE_LIVE, MODE_BOTH)
+DESK_TRADES_KEYS = {INTRADAY_DESK: "intraday_desk_trades", SWING_DESK: "swing_desk_trades"}
+
+
+def desk_mode(controls, desk: str | None) -> str:  # noqa: ANN001 - a dict or a TradingControls
+    """OFF, PAPER, LIVE or BOTH. A stored value this code does not know is PAPER: never a real order."""
+    desk = normalise_desk(desk)
+    if not desk_enabled(controls, desk):
+        return MODE_OFF
+    key = DESK_TRADES_KEYS[desk]
+    value = controls.get(key, MODE_BOTH) if isinstance(controls, dict) else getattr(controls, key, MODE_BOTH)
+    value = str(value).strip().upper()
+    return value if value in DESK_TRADES else MODE_PAPER
+
+
+def desk_allows_live(controls, desk: str | None) -> bool:  # noqa: ANN001
+    """Whether this desk may open a new position with real money. Exits and stops never ask."""
+    return desk_mode(controls, desk) in (MODE_LIVE, MODE_BOTH)
+
+
+def desk_allows_paper(controls, desk: str | None) -> bool:  # noqa: ANN001
+    """Whether this desk may open new trades of its paper-only strategies."""
+    return desk_mode(controls, desk) in (MODE_PAPER, MODE_BOTH)
+
+
 def desk_enabled(controls, desk: str | None) -> bool:  # noqa: ANN001 - a dict or a TradingControls
     """Whether this desk may open new trades.
 

@@ -14,8 +14,10 @@ The map is the fragile part, so most of what is tested here is what happens
 when it is wrong: a stale map must cost protection and must never cost a trade.
 """
 
+import csv
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -24,6 +26,7 @@ from sqlalchemy import delete
 from app.core.config import Settings
 from app.db.models import LiveOrderSubmission, PaperOrder, PaperSignal
 from app.db.session import SessionLocal
+from app.services import sectors
 from app.services.market_calculations import CompletedCandle
 from app.services.scanner_orchestration import PaperScannerOrchestrator
 from app.services.sectors import SECTORS, members, normalise, sector_of, unmapped
@@ -367,7 +370,7 @@ def test_the_adani_names_are_one_group_though_their_industries_differ():
 
 
 def test_the_psu_financiers_are_one_group():
-    assert members("PSU_FIN") == ["IREDA", "IRFC", "PFC", "RECLTD"]
+    assert members("PSU_FIN") == ["HUDCO", "IREDA", "IRFC", "PFC", "RECLTD"]
 
 
 def test_every_nifty_200_member_has_a_group():
@@ -376,6 +379,16 @@ def test_every_nifty_200_member_has_a_group():
     from app.services.swing_universe import nifty200
 
     assert unmapped([member.symbol for member in nifty200()]) == []
+
+
+def test_every_top_traded_share_has_a_group():
+    """The watchlist grew to these 500 on 16 December, and 306 of them had no
+    group until the 24th. A new list must bring its groups with it."""
+    listed = Path(sectors.__file__).resolve().parents[1] / "data" / "top_traded_500.csv"
+    with listed.open(encoding="utf-8-sig", newline="") as file:
+        symbols = [row["Symbol"] for row in csv.DictReader(file)]
+    assert len(symbols) == 500
+    assert unmapped(symbols) == []
 
 
 def test_private_and_psu_banks_stay_one_group():

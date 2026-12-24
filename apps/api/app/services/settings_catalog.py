@@ -159,12 +159,35 @@ TRADING_CONTROL_SPECS: tuple[SettingSpec, ...] = (
         group=DESKS,
         label="Swing trading",
         help=(
-            "Hold delivery positions for several days. Paper only for now: switched on, the swing desk "
-            "plans trades every evening after the close and simulates them with Rs 1,00,000 of paper "
-            "money, and no swing order reaches the broker. Switched off, it makes no new plans; paper "
+            "Hold delivery positions for several days. Switched on, the swing desk plans trades every "
+            "evening after the close. Switched off, it makes no new plans, on paper or with real money; "
             "positions already open are still managed until they close."
         ),
         unit=BOOLEAN,
+        effect=NEXT_SIGNAL,
+    ),
+    SettingSpec(
+        key="intraday_desk_trades",
+        group=DESKS,
+        label="Intraday desk may trade",
+        help=(
+            "What the intraday desk may do while it is on. PAPER sends no real order, whatever a strategy is "
+            "set to; LIVE runs only the strategies set to Live; BOTH leaves it to each strategy's own mode."
+        ),
+        unit=CHOICE,
+        choices=("PAPER", "LIVE", "BOTH"),
+        effect=NEXT_SIGNAL,
+    ),
+    SettingSpec(
+        key="swing_desk_trades",
+        group=DESKS,
+        label="Swing desk may trade",
+        help=(
+            "What the swing desk may do while it is on. PAPER buys nothing with real money, even with Swing > "
+            "Live on; LIVE plans no new paper trades; BOTH allows both."
+        ),
+        unit=CHOICE,
+        choices=("PAPER", "LIVE", "BOTH"),
         effect=NEXT_SIGNAL,
     ),
     # --- account and broker ------------------------------------------------
@@ -232,10 +255,10 @@ TRADING_CONTROL_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
         key="portfolio_live_broker",
         group=ACCOUNT,
-        label="Swing & portfolio desk broker",
+        label="Swing desk broker",
         help=(
-            "Where the swing desk's delivery orders go (today the monthly portfolio desk's; the swing "
-            "strategies are paper only). SAME follows the intraday Live broker. Changing either broker is "
+            "Where the swing desk's real orders go. SAME follows the intraday Live broker. The monthly "
+            "portfolio uses it only when its own settings send orders through a broker. Changing it is "
             "refused from 8:15 AM to 3:40 PM on a trading day, while live is armed, or while a live trade "
             "or order is open; moving to NONE is always allowed."
         ),
@@ -244,14 +267,25 @@ TRADING_CONTROL_SPECS: tuple[SettingSpec, ...] = (
         effect=IMMEDIATE,
     ),
     SettingSpec(
+        key="intraday_upstox_account",
+        group=ACCOUNT,
+        label="Intraday Upstox account",
+        help=(
+            "Which Upstox account the intraday desk's real orders go to, when its broker is Upstox. SAME "
+            "uses the account the market data comes from. Changing it follows the same rules as changing "
+            "a broker."
+        ),
+        unit=CHOICE,
+        choices=("SAME", "1", "2"),
+        effect=IMMEDIATE,
+    ),
+    SettingSpec(
         key="swing_upstox_account",
         group=ACCOUNT,
         label="Swing Upstox account",
         help=(
-            "Which Upstox account the swing desk trades on, when its broker is Upstox. SAME uses the "
-            "intraday desk's account (the active one in Connections). Account 1 or Account 2 keeps the "
-            "two desks on separate accounts; the intraday desk's own account cannot be named here. Both "
-            "accounts in use log in at 8:30 AM. Changing it follows the same rules as changing a broker."
+            "Which Upstox account the swing desk's real orders go to, when its broker is Upstox. SAME "
+            "uses the intraday desk's account. Changing it follows the same rules as changing a broker."
         ),
         unit=CHOICE,
         choices=("SAME", "1", "2"),

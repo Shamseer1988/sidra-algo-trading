@@ -318,10 +318,10 @@ def _make_job_func(settings: Settings, calendar: TradingCalendar):
 
 
 async def _renew_swing_account(settings: Settings, calendar: TradingCalendar) -> None:
-    """Log in the swing desk's own Upstox account, when it is not the active one. Never raises.
+    """Log in the other Upstox account, on a day a desk needs it for real orders. Never raises.
 
-    Runs after the active account's login and apart from it: whatever happens
-    here is this account's alone and cannot touch the intraday desk's login.
+    Runs after the market data account's login and apart from it: whatever
+    happens here is this account's alone.
     """
     from app.services import upstox_accounts
     from app.services.credential_store import account_settings
@@ -334,7 +334,7 @@ async def _renew_swing_account(settings: Settings, calendar: TradingCalendar) ->
             accounts = await upstox_accounts_in_use(session)
         for account in accounts[1:]:
             label = upstox_accounts.LABELS[account]
-            trigger = f"Scheduled (08:30 AM IST), swing desk {label}"
+            trigger = f"Scheduled (08:30 AM IST), live orders {label}"
             named = await account_settings(settings, account)
             if not named.upstox_auto_auth_is_configured:
                 logger.info("scheduler.auto_renewal_not_configured", account=account)
@@ -369,8 +369,8 @@ def _make_broker_figures_job(settings: Settings):
         from app.db.models import LiveOrderSubmission
         from app.db.session import SessionLocal
         from app.services import broker_day_figures, live_fills
+        from app.services.live_execution_gateway import upstox_token_for
         from app.services.trade_counter import LIVE_PLACED_STATUSES, session_bounds_utc
-        from app.services.upstox_oauth import load_access_token
         from app.services.upstox_orders import UpstoxError, UpstoxReportClient, UpstoxSession
 
         session_date = datetime.now(UTC).astimezone(MARKET_TIMEZONE).date()
@@ -389,7 +389,9 @@ def _make_broker_figures_job(settings: Settings):
             logger.info("scheduler.broker_figures_skipped", reason="no live orders today", date=str(session_date))
             return
 
-        token = await load_access_token(settings)
+        # The account the intraday desk's orders go to: the figures are that account's.
+        async with SessionLocal() as db:
+            token = await upstox_token_for(settings, db)
         if not token:
             logger.warning("scheduler.broker_figures_skipped", reason="no upstox access token")
             await _persist_audit("scheduler.broker_figures_skipped", {"reason": "no_access_token"})
@@ -568,7 +570,7 @@ def _make_settlement_catchup_job(settings: Settings):
     async def _job() -> None:
         from app.db.session import SessionLocal
         from app.services import broker_day_figures
-        from app.services.upstox_oauth import load_access_token
+        from app.services.live_execution_gateway import upstox_token_for
         from app.services.upstox_orders import UpstoxError, UpstoxReportClient, UpstoxSession
 
         today = datetime.now(UTC).astimezone(MARKET_TIMEZONE).date()
@@ -586,7 +588,9 @@ def _make_settlement_catchup_job(settings: Settings):
             logger.info("scheduler.settlement_catchup_skipped", reason="nothing outstanding")
             return
 
-        token = await load_access_token(settings)
+        # The account the intraday desk's orders go to: the figures are that account's.
+        async with SessionLocal() as db:
+            token = await upstox_token_for(settings, db)
         if not token:
             logger.warning("scheduler.settlement_catchup_skipped", reason="no upstox access token")
             return
@@ -1594,7 +1598,7 @@ async def _renew_swing_account_on_startup(settings: Settings) -> None:
             label = upstox_accounts.LABELS[account]
             calendar = await _effective_calendar(settings, TradingCalendar.from_settings(settings))
             await run_upstox_auto_renewal(
-                named, calendar, trigger=f"Server Startup, swing desk {label}", account=account
+                named, calendar, trigger=f"Server Startup, live orders {label}", account=account
             )
     except Exception:  # noqa: BLE001 - startup must not fail on the second account
         logger.exception("scheduler.startup_swing_renewal_failed")
