@@ -68,6 +68,7 @@ def test_production_security_headers_are_strict_without_hsts_in_local_developmen
 
     assert "frame-ancestors 'none'" in development["Content-Security-Policy"]
     assert development["X-Frame-Options"] == "DENY"
+    assert development["Cache-Control"] == production["Cache-Control"] == "no-store"
     assert "Strict-Transport-Security" not in development
     assert production["Strict-Transport-Security"].startswith("max-age=31536000")
 

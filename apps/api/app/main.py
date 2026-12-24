@@ -69,6 +69,9 @@ def security_header_values(app_env: str) -> dict[str, str]:
         "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         "Cross-Origin-Opener-Policy": "same-origin",
         "Cross-Origin-Resource-Policy": "same-site",
+        # Live, signed-in data. Without this Cloudflare kept answers on the public
+        # address and showed an 81-minute-old safety status (25 Dec 2026).
+        "Cache-Control": "no-store",
     }
     if app_env == "production":
         headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
