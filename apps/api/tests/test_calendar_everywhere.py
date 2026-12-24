@@ -126,3 +126,109 @@ async def test_the_swing_evening_finds_the_next_session_in_the_confirmed_year(co
         logger=structlog.get_logger("test"),
     )
     assert planned["next"] == date(2027, 1, 4)
+
+
+# --- candles of a confirmed year are kept -----------------------------------------------
+# The official-candle job, the backfills and stored-candle backtests once read the
+# built-in 2026 calendar, and from 4 January 2027 would have dropped every candle.
+
+FIRST_2027_SESSION = date(2027, 1, 4)
+MINUTE_2027 = "2027-01-04T10:00:00+05:30"
+
+
+class _Candles:
+    """An Upstox history client that answers every request with one minute of 4 January 2027."""
+
+    def __init__(self, **_: object) -> None:
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+    async def get(self, _url: str, **_kwargs: object):
+        payload = {"data": {"candles": [[MINUTE_2027, 100, 101, 99, 100, 500, 0]]}}
+        return SimpleNamespace(status_code=200, json=lambda: payload, headers={})
+
+
+async def test_official_candles_of_a_confirmed_year_are_stored(confirmed_2027, monkeypatch):
+    from app.services import official_candles
+
+    stored: list[dict] = []
+
+    async def upsert(rows):  # noqa: ANN001
+        stored.extend(rows)
+
+    monkeypatch.setattr(official_candles, "_upsert", upsert)
+    report = await official_candles.replace_with_official(
+        ["NSE_EQ|X"],
+        FIRST_2027_SESSION,
+        FIRST_2027_SESSION,
+        client=_Candles(),
+        pause_seconds=0,
+        today=date(2027, 1, 5),
+    )
+    assert report.candles == 1
+    assert [row["session_date"] for row in stored] == [FIRST_2027_SESSION]
+
+
+async def test_a_range_backfill_keeps_a_confirmed_year(confirmed_2027, monkeypatch):
+    from app.core.config import get_settings
+    from app.services import upstox_backfill
+
+    stored: list[dict] = []
+
+    async def store(rows):  # noqa: ANN001
+        stored.extend(rows)
+        return len(rows)
+
+    monkeypatch.setattr(upstox_backfill.httpx, "AsyncClient", _Candles)
+    monkeypatch.setattr(upstox_backfill, "_store_batch", store)
+    await upstox_backfill.backfill_intraday_range(
+        get_settings(),
+        from_date=FIRST_2027_SESSION,
+        to_date=FIRST_2027_SESSION,
+        access_token="test-token",
+        instruments=["NSE_EQ|X"],
+        pause_seconds=0,
+    )
+    assert [candle.session_date for candle in stored] == [FIRST_2027_SESSION]
+
+
+def _candle_2027():
+    from decimal import Decimal
+
+    from app.services.market_calculations import CompletedCandle
+
+    opened = datetime.fromisoformat(MINUTE_2027)
+    price = Decimal("100")
+    return CompletedCandle("NSE_EQ|X", 60, opened, opened.replace(minute=1), price, price, price, price, 500, 1)
+
+
+async def test_a_stored_candle_backtest_reads_a_confirmed_year(confirmed_2027):
+    from app.services import research_runs
+    from app.services.market_calculations import session_candles
+
+    assert session_candles([_candle_2027()]) == []
+    with await research_runs._calendar_for({"source": "database"}, SETTINGS):
+        assert len(session_candles([_candle_2027()])) == 1
+    assert session_candles([_candle_2027()]) == []
+
+
+async def test_the_live_candle_builder_completes_a_minute_of_a_confirmed_year(confirmed_2027):
+    from decimal import Decimal
+
+    from app.services.candle_aggregation import CandleAggregationService, MarketTick
+
+    done = []
+
+    async def on_completed(candle):  # noqa: ANN001
+        done.append(candle)
+
+    service = CandleAggregationService(60, on_completed, calendar=await runtime_calendar(SETTINGS))
+    opened = datetime.fromisoformat(MINUTE_2027)
+    await service.consume(MarketTick("NSE_EQ|X", Decimal("100"), 1000, opened.replace(second=5)))
+    await service.consume(MarketTick("NSE_EQ|X", Decimal("101"), 1100, opened.replace(minute=1, second=1)))
+    assert [candle.session_date for candle in done] == [FIRST_2027_SESSION]

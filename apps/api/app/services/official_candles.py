@@ -17,10 +17,11 @@ import httpx
 import structlog
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from app.core.config import get_settings
 from app.db.models import MarketCandle
 from app.db.session import SessionLocal
 from app.services.market_calculations import MARKET_TIMEZONE, is_regular_market_timestamp
-from app.services.trading_calendar import DEFAULT_TRADING_CALENDAR
+from app.services.trading_calendar import DEFAULT_TRADING_CALENDAR, TradingCalendar, runtime_calendar
 
 logger = structlog.get_logger("official_candles")
 
@@ -38,7 +39,9 @@ class OfficialReport:
     failed: list[str] = field(default_factory=list)
 
 
-def _rows(token: str, data: list, from_date: date, to_date: date) -> list[dict]:
+def _rows(
+    token: str, data: list, from_date: date, to_date: date, calendar: TradingCalendar | None = None
+) -> list[dict]:
     rows = []
     for item in data:
         if len(item) < 6:
@@ -50,7 +53,7 @@ def _rows(token: str, data: list, from_date: date, to_date: date) -> list[dict]:
         session = opened_at.astimezone(MARKET_TIMEZONE).date()
         if not from_date <= session <= to_date:
             continue
-        if not is_regular_market_timestamp(opened_at, DEFAULT_TRADING_CALENDAR):
+        if not is_regular_market_timestamp(opened_at, calendar):
             continue
         rows.append(
             {
@@ -121,9 +124,12 @@ async def replace_with_official(
     client: httpx.AsyncClient | None = None,
     pause_seconds: float = PAUSE_SECONDS,
     today: date | None = None,
+    calendar: TradingCalendar | None = None,
 ) -> OfficialReport:
     """Upsert official 1-minute candles for ``tokens`` over the range. Idempotent."""
     today = today or datetime.now(MARKET_TIMEZONE).date()
+    # The years confirmed on the Calendar screen, not only the built-in 2026.
+    calendar = calendar or await runtime_calendar(get_settings(), DEFAULT_TRADING_CALENDAR)
     report = OfficialReport()
     own_client = client is None
     http = client or httpx.AsyncClient(timeout=30.0, headers={"Accept": "application/json"})
@@ -136,7 +142,7 @@ async def replace_with_official(
                 if data is None:
                     failed = True
                 else:
-                    rows.extend(_rows(token, data, from_date, to_date))
+                    rows.extend(_rows(token, data, from_date, to_date, calendar))
                 if pause_seconds:
                     await asyncio.sleep(pause_seconds)
             if rows:

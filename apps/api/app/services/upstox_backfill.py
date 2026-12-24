@@ -24,7 +24,7 @@ from app.db.models import MarketCandle
 from app.db.session import SessionLocal
 from app.services.candle_aggregation import MarketCalculationPersistenceService, fold_to_timeframe
 from app.services.market_calculations import CompletedCandle, is_regular_market_timestamp
-from app.services.trading_calendar import DEFAULT_TRADING_CALENDAR, TradingCalendar
+from app.services.trading_calendar import DEFAULT_TRADING_CALENDAR, TradingCalendar, runtime_calendar
 from app.services.upstox_market_data import configured_subscriptions
 
 logger = structlog.get_logger("upstox.backfill")
@@ -111,7 +111,8 @@ async def backfill_today_candles(
     total_backfilled = 0
     now_local = datetime.now(MARKET_TIMEZONE)
     today_date = now_local.date()
-    session = (calendar or DEFAULT_TRADING_CALENDAR).session_for(today_date)
+    calendar = calendar or await runtime_calendar(settings, DEFAULT_TRADING_CALENDAR)
+    session = calendar.session_for(today_date)
     if session is None or now_local.time().replace(tzinfo=None) < session.regular_open:
         # Nothing has traded yet today. Asking for a thousand empty answers
         # only spends the quota the real startup needs.
@@ -160,7 +161,7 @@ async def backfill_today_candles(
                     # Filter for today's session within regular market hours
                     if opened_at.astimezone(MARKET_TIMEZONE).date() != today_date:
                         continue
-                    if not is_regular_market_timestamp(opened_at, calendar or DEFAULT_TRADING_CALENDAR):
+                    if not is_regular_market_timestamp(opened_at, calendar):
                         continue
 
                     minutes.append(
@@ -442,7 +443,7 @@ async def backfill_intraday_range(
         logger.warning("upstox.range_backfill_skipped_no_token")
         return RangeBackfillReport(from_date=from_date, to_date=to_date)
 
-    active_calendar = calendar or DEFAULT_TRADING_CALENDAR
+    active_calendar = calendar or await runtime_calendar(settings, DEFAULT_TRADING_CALENDAR)
     benchmark = benchmark_key or settings.upstox_nifty_benchmark_key
     targets = instruments or ([benchmark] + [k for k in configured_subscriptions(settings) if k != benchmark])
     # The source timeframe, not the scanner's. UPSTOX_RANGE_URL is fixed at
