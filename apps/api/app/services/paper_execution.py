@@ -143,7 +143,15 @@ def exit_side(signal_side: str) -> str:
 class PaperOrderManager:
     """Creates and fills simulation records; it does not know about brokers or credentials."""
 
-    async def queue_signal(self, signal: PaperSignal) -> None:
+    async def queue_signal(self, signal: PaperSignal, *, trigger_candle: CompletedCandle | None = None) -> None:
+        """Queue the paper entry: at market on the next candle, or as a stop that has just triggered.
+
+        ``trigger_candle`` is the candle whose own low broke the entry level. A
+        resting sell-stop filled inside that minute, so the entry is a STOP
+        order filled from it, at the level or at the open if it opened beyond.
+        The exits start on the next candle: which side of the break the
+        candle's other prices fell on is unknowable from one bar.
+        """
         async with SessionLocal() as session:
             existing = await session.scalar(
                 select(PaperOrder.id).where(PaperOrder.paper_signal_id == signal.id, PaperOrder.order_role == "ENTRY")
@@ -160,18 +168,44 @@ class PaperOrderManager:
                     session_date=signal.session_date,
                     strategy_version=signal.strategy_version,
                     side=entry_side(signal.side),
-                    order_type="MARKET",
+                    order_type="STOP" if trigger_candle is not None else "MARKET",
                     order_role="ENTRY",
                     quantity=signal.quantity,
+                    stop_price=signal.entry_price if trigger_candle is not None else None,
                     eligible_after=signal.candle_opened_at + timedelta(minutes=1),
                     simulation_snapshot={"source": "scanner_signal", "paper_only": True},
                 )
             )
             await session.commit()
+        if trigger_candle is not None:
+            await self._fill_triggered_entry(signal, trigger_candle)
         # After the paper order is durable, and outside its transaction: record
         # what the live path would have decided about this same signal. Reads
         # broker state, submits nothing, and cannot raise into paper execution.
         await run_live_shadow(get_settings(), signal, oms_order.id)
+
+    async def _fill_triggered_entry(self, signal: PaperSignal, candle: CompletedCandle) -> None:
+        """Fill a stop entry from the candle that broke its level. That order only."""
+        async with SessionLocal() as session:
+            controls = await self._controls(session)
+            order = await session.scalar(
+                select(PaperOrder)
+                .where(
+                    PaperOrder.paper_signal_id == signal.id,
+                    PaperOrder.order_role == "ENTRY",
+                    PaperOrder.status == "PENDING",
+                )
+                .with_for_update()
+            )
+            stored = await session.get(PaperSignal, signal.id)
+            if order is None or stored is None:
+                return
+            fillable, reference = self._fillable(order, candle, controls.stop_limit_band_percent)
+            if not fillable:
+                return
+            quantity = min(order.quantity, fill_capacity(candle.volume, controls.participation_percent))
+            await self._apply_fill(session, order, stored, candle, controls, reference, quantity)
+            await session.commit()
 
     async def _controls(self, session: AsyncSession) -> PaperExecutionControls:
         setting = await session.get(ApplicationSetting, PAPER_EXECUTION_KEY)

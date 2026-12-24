@@ -469,9 +469,13 @@ def run_completed_candle_backtest(
                         signalled.append(key)
                     sequence = sequence_for[key]
                     sequence_for[key] += 1
-                    entry_candle = session_rows[index + 1]
+                    # A stop entry fills inside the candle that broke its level;
+                    # every other entry fills at the next candle's open.
+                    entry_candle = candle if strategy.paper_only_entry else session_rows[index + 1]
                     entry_price = slipped_price(
-                        entry_candle.open, entry_side(decision.side), execution_controls.slippage_bps
+                        decision.entry_price if strategy.paper_only_entry else entry_candle.open,
+                        entry_side(decision.side),
+                        execution_controls.slippage_bps,
                     )
                     exit_price, exited_at, exit_reason = _exit_trade(
                         decision,
