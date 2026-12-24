@@ -93,7 +93,8 @@ def _applies_now() -> str:
 
 async def _view(session, settings) -> WatchlistView:  # noqa: ANN001
     saved = await watchlist_store.load(session)
-    row = await session.get(ApplicationSetting, watchlist_store.WATCHLIST_KEY)
+    # Read again: right after a save the row's ``updated_at`` is set by the database and not loaded yet.
+    row = await session.get(ApplicationSetting, watchlist_store.WATCHLIST_KEY, populate_existing=True)
     effective = watchlist_store.apply(settings, saved)
     keys = [k for k in watchlist_store.env_instruments(effective) if not watchlist_store.is_index(k)]
     names = await resolve_script_names(session, keys)
