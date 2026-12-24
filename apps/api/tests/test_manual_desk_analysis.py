@@ -8,6 +8,7 @@ hands Claude nothing but web search.
 
 from __future__ import annotations
 
+import inspect
 import json
 import subprocess
 from datetime import UTC, date, datetime, time, timedelta
@@ -28,7 +29,7 @@ from app.core.config import get_settings
 from app.core.request_redis import close_request_redis, request_redis
 from app.db.models import ApplicationSetting, ManualBrief, ManualIdea, ManualNews, ManualOrder, MarketCandle
 from app.db.session import SessionLocal
-from app.services import telegram, telegram_config
+from app.services import scheduler, telegram, telegram_config
 from app.services.manual_desk import (
     analysis,
     briefs,
@@ -44,10 +45,12 @@ from app.services.manual_desk import (
 )
 from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle
 from app.services.trading_calendar import TradingCalendar
+from tests import manual_desk_ready as ready
 
 DESK = config.ManualDeskSettings()
 TODAY = datetime.now(MARKET_TIMEZONE).date()
 INDEX = "NSE_INDEX|Manual Analysis"
+
 TOKENS = [f"NSE_EQ|INE000MANAN{n}" for n in range(3)]
 SHARES = [universe.Share(token, f"SHARE{n}", f"Share {n}", "Realty") for n, token in enumerate(TOKENS)]
 ADMIN = SimpleNamespace(id=None)
@@ -964,3 +967,60 @@ async def test_a_morning_answer_after_the_open_does_not_count(desk, monkeypatch,
     monkeypatch.setattr(briefs, "_now", lambda: datetime.combine(TODAY, time(9, 15), tzinfo=MARKET_TIMEZONE))
     view = await _reply(desk, job, ok=True, output={"market": _answer()["market"], "ideas": []})
     assert view["morning"]["status"] == "FAILED" and view["morning"]["failure"] == briefs.TOO_LATE
+
+
+async def test_a_morning_check_that_never_finished_is_said(desk, monkeypatch, open_day):
+    sent = []
+
+    async def send(settings, text):  # noqa: ANN001, ARG001
+        sent.append(text)
+        return True
+
+    monkeypatch.setattr(briefs.notify, "send", send)
+    async with SessionLocal() as session:
+        session.add(ApplicationSetting(key=config.SETTINGS_KEY, value={"enabled": True}))
+        await briefs._add(session, "MORNING", TODAY, status="FAILED", failure_detail=briefs.OFFLINE, facts={})
+    assert await briefs.tell_if_missing(desk, "MORNING") is True
+    assert "waiting orders are held" in sent[0] and briefs.OFFLINE in sent[0]
+    async with SessionLocal() as session:
+        await briefs._add(session, "MORNING", TODAY, status="DONE", facts={})
+    assert await briefs.tell_if_missing(desk, "MORNING") is False
+
+
+async def test_the_morning_check_is_given_up_after_eight_minutes(desk):
+    async with SessionLocal() as session:
+        for kind in ("MORNING", "DAILY"):
+            row = await briefs._add(session, kind, TODAY, status="QUEUED", facts={})
+            row.started_at = datetime.now(MARKET_TIMEZONE) - timedelta(minutes=9)
+        await session.commit()
+    await briefs.settle(desk)
+    async with SessionLocal() as session:
+        rows = {row.kind: row.status for row in (await session.scalars(select(ManualBrief))).all()}
+    assert rows == {"MORNING": "FAILED", "DAILY": "QUEUED"}
+
+
+async def test_a_failed_critical_read_is_said_once_a_day(desk, monkeypatch):
+    sent = []
+
+    async def send(settings, text):  # noqa: ANN001, ARG001
+        sent.append(text)
+        return True
+
+    monkeypatch.setattr(collect.notify, "send", send)
+    async with SessionLocal() as session:
+        session.add(ApplicationSetting(key=config.SETTINGS_KEY, value={"enabled": True}))
+        await session.commit()
+    await ready.reads(datetime.now(MARKET_TIMEZONE))
+    assert await collect.tell_failures(desk) is False
+    await ready.reads(datetime.now(MARKET_TIMEZONE), state="FAILED", only=("filings", "fii_dii"))
+    assert await collect.tell_failures(desk) is True
+    assert await collect.tell_failures(desk) is False
+    assert "Company filings" in sent[0] and "FII" not in sent[0]
+
+
+def test_the_morning_and_weekend_runs_have_retries_and_a_notice():
+    source = inspect.getsource(scheduler.init_upstox_scheduler)
+    for line in ('("MORNING", "mon-fri", 8, 50)', '("MORNING", "mon-fri", 9, 0)', '("WEEKLY", "sat", 12, 0)'):
+        assert line in source
+    assert '("MORNING", "mon-fri", 9, 7,' in source and '("WEEKLY", "sat", 12, 30,' in source
+    assert "closed_days_only=True" in source

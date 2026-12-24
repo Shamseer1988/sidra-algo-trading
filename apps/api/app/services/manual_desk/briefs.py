@@ -49,6 +49,7 @@ logger = structlog.get_logger("manual_desk.briefs")
 
 QUEUED, DONE, FAILED = "QUEUED", "DONE", "FAILED"
 GIVE_UP_AFTER = timedelta(minutes=40)
+MORNING_GIVE_UP_AFTER = timedelta(minutes=8)  # so that there is time for another try before the open
 PROVIDER = "CLAUDE_CODE"
 OFFLINE = "The AI worker is not connected, so there are no picks. The market facts are still shown."
 NO_TOKEN = "The AI worker has no Claude login, so there are no picks. The market facts are still shown."
@@ -295,13 +296,12 @@ async def settle(settings: Settings) -> int:
         if text:
             await notify.send(settings, text)
     async with SessionLocal() as session:
-        lost = await session.scalars(
-            select(ManualBrief).where(
-                ManualBrief.status == QUEUED, ManualBrief.started_at < datetime.now(UTC) - GIVE_UP_AFTER
-            )
-        )
-        for brief in lost.all():
-            await _fail(session, brief, "The AI did not answer in 40 minutes, so there are no picks.")
+        queued = await session.scalars(select(ManualBrief).where(ManualBrief.status == QUEUED))
+        for brief in queued.all():
+            patience = MORNING_GIVE_UP_AFTER if brief.kind == MORNING else GIVE_UP_AFTER
+            if brief.started_at < datetime.now(UTC) - patience:
+                minutes = int(patience.total_seconds() // 60)
+                await _fail(session, brief, f"The AI did not answer in {minutes} minutes.")
     return taken
 
 
@@ -508,18 +508,20 @@ async def run_scheduled(settings: Settings, kind: str) -> None:
     await start(settings, kind)
 
 
-async def tell_if_missing(settings: Settings) -> bool:
-    """After the evening's last try: say on Telegram that there are no picks, and why."""
-    today = datetime.now(MARKET_TIMEZONE).date()
-    if (await runtime_calendar(settings)).session_for(today) is None:
+async def tell_if_missing(settings: Settings, kind: str = DAILY) -> bool:
+    """After a run's last try: say on Telegram that it did not finish, and why."""
+    now = datetime.now(MARKET_TIMEZONE)
+    today = now.date()
+    if kind != WEEKLY and (await runtime_calendar(settings)).session_for(today) is None:
         return False
+    midnight = datetime.combine(today, datetime.min.time(), tzinfo=MARKET_TIMEZONE)
     async with SessionLocal() as session:
         if not (await config.load(session)).enabled:
             return False
         tried = (
             await session.scalars(
                 select(ManualBrief)
-                .where(ManualBrief.kind == DAILY, ManualBrief.session_date >= today)
+                .where(ManualBrief.kind == kind, ManualBrief.started_at >= midnight)
                 .order_by(ManualBrief.started_at.desc())
             )
         ).all()
@@ -527,7 +529,12 @@ async def tell_if_missing(settings: Settings) -> bool:
         return False
     # The reason can quote the AI worker, so it goes out as plain text, never as HTML.
     reason = tried[0].failure_detail if tried and tried[0].failure_detail else "The analysis did not run."
-    return await notify.send(settings, f"Manual Desk: no AI picks today.\n{reason}")
+    said = {
+        DAILY: "no AI picks today.",
+        MORNING: "the morning check did not finish. Nothing new can be approved today, and waiting orders are held.",
+        WEEKLY: "the weekend review did not finish.",
+    }[kind]
+    return await notify.send(settings, f"Manual Desk: {said}\n{reason}")
 
 
 # --- the screen --------------------------------------------------------------------------

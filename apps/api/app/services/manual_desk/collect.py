@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.db.models import ApplicationSetting, ManualNews
 from app.db.session import SessionLocal
-from app.services.manual_desk import config, nse, records, rules, universe
+from app.services.manual_desk import config, notify, nse, records, rules, universe
 from app.services.market_calculations import MARKET_TIMEZONE
 from app.services.trading_calendar import runtime_calendar
 
@@ -306,6 +306,34 @@ async def _save(
         await session.commit()
     logger.info("manual_desk.collected", ok=[name for name in results if state[name]["ok"]])
     return state
+
+
+TOLD_KEY = "manual_desk_told"
+
+
+async def tell_failures(settings: Settings) -> bool:
+    """One Telegram message a day for each critical source whose newest read failed."""
+    today = datetime.now(MARKET_TIMEZONE).date().isoformat()
+    async with SessionLocal() as session:
+        if not (await config.load(session)).enabled:
+            return False
+        reads = await records.latest_reads(session)
+        row = await session.get(ApplicationSetting, TOLD_KEY)
+        told = row.value.get("sources", []) if row is not None and row.value.get("day") == today else []
+        new = sorted(name for name in rules.CRITICAL if reads.get(name, {}).get("state") != "OK" and name not in told)
+        if not new:
+            return False
+        value = {"day": today, "sources": [*told, *new]}
+        if row is None:
+            session.add(ApplicationSetting(key=TOLD_KEY, value=value))
+        else:
+            row.value = value
+        await session.commit()
+    lines = [f"{SOURCES[name]}: {reads.get(name, {}).get('error') or 'the read was not complete.'}" for name in new]
+    return await notify.send(
+        settings,
+        "\n".join(["Manual Desk: NSE could not be read fully. Nothing new is approved or filled until it is.", *lines]),
+    )
 
 
 async def stale(session: AsyncSession, settings: Settings, now: datetime) -> list[str]:

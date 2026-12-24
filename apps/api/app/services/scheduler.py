@@ -1208,14 +1208,22 @@ def _make_dataset_resume_job():
     return _job
 
 
-def _make_manual_desk_collect_job(settings: Settings):
+def _make_manual_desk_collect_job(settings: Settings, *, tell: bool = False, closed_days_only: bool = False):
     """Read NSE's public reports for the Manual Desk. Inert while the desk is off; reaches no broker."""
 
     async def _job() -> None:
         from app.services.manual_desk import collect
 
         try:
+            if closed_days_only:
+                from app.services.trading_calendar import runtime_calendar
+
+                calendar = await runtime_calendar(settings)
+                if calendar.session_for(datetime.now(MARKET_TIMEZONE).date()) is not None:
+                    return
             await collect.run(settings)
+            if tell:
+                await collect.tell_failures(settings)
         except Exception as exc:  # noqa: BLE001 - the next read catches up on what this one missed
             logger.exception("scheduler.manual_desk_collect_failed", error=str(exc))
 
@@ -1264,12 +1272,12 @@ def _make_manual_desk_paper_job(settings: Settings):
     return _job
 
 
-def _make_manual_desk_missing_job(settings: Settings):
+def _make_manual_desk_missing_job(settings: Settings, kind: str = "DAILY"):
     async def _job() -> None:
         from app.services.manual_desk import briefs
 
         try:
-            await briefs.tell_if_missing(settings)
+            await briefs.tell_if_missing(settings, kind)
         except Exception as exc:  # noqa: BLE001 - the screen says the same
             logger.warning("scheduler.manual_desk_message_failed", error=type(exc).__name__)
 
@@ -1551,7 +1559,7 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
     # because NSE publishes the day's FII/DII and deals at no fixed time.
     for hour, minute in ((8, 10), (18, 10), (21, 0)):
         scheduler.add_job(
-            _make_manual_desk_collect_job(settings),
+            _make_manual_desk_collect_job(settings, tell=hour != 21),
             trigger=CronTrigger(day_of_week="mon-fri", hour=hour, minute=minute, timezone="Asia/Kolkata"),
             id=f"manual_desk_collect_{hour:02d}{minute:02d}",
             name=f"Manual Desk: read NSE reports ({hour:02d}:{minute:02d} IST weekdays)",
@@ -1560,15 +1568,30 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
             max_instances=1,
         )
 
-    # The daily run has three more tries, for late prices or a used-up Claude limit;
+    # On weekends and holidays too, so that an order approved then rests on a current read.
+    scheduler.add_job(
+        _make_manual_desk_collect_job(settings, closed_days_only=True),
+        trigger=CronTrigger(hour=9, minute=30, timezone="Asia/Kolkata"),
+        id="manual_desk_collect_closed_days",
+        name="Manual Desk: read NSE reports (09:30 IST, days without a session)",
+        replace_existing=True,
+        misfire_grace_time=3600,
+        max_instances=1,
+    )
+
+    # The morning check and the weekend review have two more tries. The daily run has three, for late prices or a used-up Claude limit;
     # each does nothing once the day's analysis is done.
     for kind, days, hour, minute in (
         ("MORNING", "mon-fri", 8, 40),
+        ("MORNING", "mon-fri", 8, 50),
+        ("MORNING", "mon-fri", 9, 0),
         ("DAILY", "mon-fri", 18, 30),
         ("DAILY", "mon-fri", 19, 0),
         ("DAILY", "mon-fri", 19, 30),
         ("DAILY", "mon-fri", 20, 0),
         ("WEEKLY", "sat", 10, 0),
+        ("WEEKLY", "sat", 11, 0),
+        ("WEEKLY", "sat", 12, 0),
     ):
         scheduler.add_job(
             _make_manual_desk_analysis_job(settings, kind),
@@ -1576,7 +1599,21 @@ def init_upstox_scheduler(settings: Settings) -> AsyncIOScheduler | None:
             id=f"manual_desk_{kind.lower()}_{hour:02d}{minute:02d}",
             name=f"Manual Desk: {kind.lower()} analysis ({hour:02d}:{minute:02d} IST)",
             replace_existing=True,
-            misfire_grace_time=1200,
+            # A morning try that comes too late would not count.
+            misfire_grace_time=300 if kind == "MORNING" else 1200,
+            max_instances=1,
+        )
+    for kind, days, hour, minute, what in (
+        ("MORNING", "mon-fri", 9, 7, "the morning check did not finish"),
+        ("WEEKLY", "sat", 12, 30, "the weekend review did not finish"),
+    ):
+        scheduler.add_job(
+            _make_manual_desk_missing_job(settings, kind),
+            trigger=CronTrigger(day_of_week=days, hour=hour, minute=minute, timezone="Asia/Kolkata"),
+            id=f"manual_desk_{kind.lower()}_missing",
+            name=f"Manual Desk: say so when {what} ({hour:02d}:{minute:02d} IST)",
+            replace_existing=True,
+            misfire_grace_time=600,
             max_instances=1,
         )
     scheduler.add_job(
