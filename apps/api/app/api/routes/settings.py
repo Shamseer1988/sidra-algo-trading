@@ -1066,6 +1066,12 @@ async def set_strategy_mode(
     current = previous.get(strategy_id)
     if current is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No strategy with that id.")
+    if mode == "LIVE" and current.paper_only_entry:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "This strategy sells the moment the first 5-minute low breaks, which only the paper engine can do. "
+            "Change its entry to the 1-minute close before going live.",
+        )
     before = strategy_mode(current)
     updated = current.model_copy(update={"enabled": mode != "OFF", "live_orders": mode == "LIVE"})
     if mode == "LIVE" and before != "LIVE":

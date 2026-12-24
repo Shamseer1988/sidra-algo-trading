@@ -224,9 +224,10 @@ PROFILES["gap-fade-5m-v1"] = StrategyProfile(
     regime="Gap-up mornings (+1% or more) in liquid shares whose first 5 minutes are red on 5x volume.",
     entry=(
         "Arms at 09:20, shorts on the first 1-minute close below the first 5-minute low until 12:15. Stop at "
-        "that candle's high, target 1.5R (2R until 23 Dec 2026), squared off at 3 PM."
+        "that candle's high, target 1.5R (2R until 23 Dec 2026), squared off at 3 PM. Its rules can also be set "
+        "to sell the moment the low breaks, as the published rule does; that entry is paper only."
     ),
-    does_not="It never buys, skips shares near a price band, and is not proven for live orders.",
+    does_not="It never buys, skips shares near a price band unless told not to, and is not proven for live orders.",
 )
 
 GENERIC_PROFILE = StrategyProfile(
@@ -575,4 +576,6 @@ def configured_limits(configuration: StrategyConfiguration) -> dict[str, object]
         "minimum_rr": configuration.minimum_rr,
         "max_position_value": configuration.max_position_value,
         "top_by_opening_volume": configuration.top_by_opening_volume,
+        "entry_trigger": configuration.entry_trigger,
+        "skip_near_price_band": configuration.skip_near_price_band,
     }

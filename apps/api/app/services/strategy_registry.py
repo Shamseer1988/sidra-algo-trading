@@ -1,7 +1,7 @@
 """Versioned, deterministic strategy definitions and persisted configurations."""
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator
@@ -107,6 +107,14 @@ class StrategyConfiguration(BaseModel):
     # Gap-Up Fade 5-minute only: trade just the N qualifying shares with the
     # strongest first 5-minute relative volume. Blank takes signals as they come.
     top_by_opening_volume: int | None = Field(default=None, ge=1, le=50)
+    # Gap-Up Fade 5-minute only. CANDLE_CLOSE waits for a 1-minute close below
+    # the first 5-minute low. LOW_BREAK sells the moment that low trades, as a
+    # resting sell-stop would: PAPER ONLY, because the live path places no
+    # stop-entry order (``paper_only_entry``).
+    entry_trigger: Literal["CANDLE_CLOSE", "LOW_BREAK"] = "CANDLE_CLOSE"
+    # Gap-Up Fade 5-minute only: leave alone a share whose first candle came
+    # within 1% of a 5%, 10% or 20% price band.
+    skip_near_price_band: bool = True
     # Indicator inputs this strategy depends on. A required input that is
     # missing blocks the signal outright rather than scoring it lower: a
     # breakout-retest without volume confirmation is not a weaker version of
@@ -187,6 +195,9 @@ class StrategyConfiguration(BaseModel):
         ):
             if getattr(self, key) is not None:
                 values[key] = getattr(self, key)
+        if self.strategy_type == GAP_FADE_5M_VERSION:
+            values["entry_trigger"] = self.entry_trigger
+            values["skip_near_price_band"] = self.skip_near_price_band
         # A per-strategy stop override replaces the account control for this
         # strategy only; left blank, the account control still reaches it.
         if self.exit_rules.stop_atr_multiple is not None:
@@ -197,6 +208,11 @@ class StrategyConfiguration(BaseModel):
 
     def snapshot(self, base_controls: dict) -> dict:
         return {"configuration": self.model_dump(), "effective_controls": self.effective_controls(base_controls)}
+
+    @property
+    def paper_only_entry(self) -> bool:
+        """Whether this configuration enters in a way only the paper engine can."""
+        return self.strategy_type == GAP_FADE_5M_VERSION and self.entry_trigger == "LOW_BREAK"
 
     def allows_instrument(self, instrument_token: str) -> bool:
         return not self.universe or instrument_token in self.universe
@@ -372,7 +388,13 @@ class StrategyRegistry:
         strategies = [
             StrategyConfiguration.model_validate(item) for item in (setting.value if setting else DEFAULT_STRATEGIES)
         ]
-        running = [item for item in strategies if item.enabled and item.strategy_type in cls._definitions]
+        running = [
+            # An entry the broker path cannot place never reaches it, whatever
+            # the stored live flag says.
+            item.model_copy(update={"live_orders": False}) if item.paper_only_entry else item
+            for item in strategies
+            if item.enabled and item.strategy_type in cls._definitions
+        ]
         mode = await cls._desk_mode(session)
         if mode == MODE_PAPER:
             # The desk is Paper only: a strategy set to Live runs exactly as a

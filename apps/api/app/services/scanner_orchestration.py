@@ -598,7 +598,9 @@ class PaperScannerOrchestrator:
             ),
         )
 
-    async def _reserve_paper(self, signal: PaperSignal) -> PaperOutcome:
+    async def _reserve_paper(
+        self, signal: PaperSignal, *, trigger_candle: CompletedCandle | None = None
+    ) -> PaperOutcome:
         """Reserve the paper risk and queue the paper entry. Refusals are paper's.
 
         Separated from the live offer because the two are no longer the same
@@ -625,7 +627,10 @@ class PaperScannerOrchestrator:
             self._logger.info("scanner.paper_signal_risk_rejected", signal_id=str(signal.id), reason=risk.reason)
             return PaperOutcome(False, False, risk.reason)
         try:
-            await PaperOrderManager().queue_signal(signal)
+            if trigger_candle is None:
+                await PaperOrderManager().queue_signal(signal)
+            else:
+                await PaperOrderManager().queue_signal(signal, trigger_candle=trigger_candle)
         except Exception:
             # The reservation is ACTIVE and the paper order is not queued, so
             # the signal is marked for the operator exactly as before. The live
@@ -996,7 +1001,10 @@ class PaperScannerOrchestrator:
             signal = await self._record(candle, decision, indicators, strategy, strategy_snapshot)
             if signal is None:
                 return
-            paper = await self._reserve_paper(signal)
+            if strategy.paper_only_entry:
+                paper = await self._reserve_paper(signal, trigger_candle=candle)
+            else:
+                paper = await self._reserve_paper(signal)
             if paper.queued:
                 await self._redis.set(
                     f"scanner:last_signal:{candle.instrument_token}",
@@ -1019,7 +1027,7 @@ class PaperScannerOrchestrator:
             # the operator's price band -- it enforces too. What a paper refusal
             # still withholds is a paper order, which is the only thing it was ever
             # about.
-            if not strategy.live_orders:
+            if not strategy.live_orders or strategy.paper_only_entry:
                 # Paper-only strategy: nothing reaches the broker, whatever the
                 # deployment's live settings. Checked before anything else on
                 # the live side so no later condition can route around it.

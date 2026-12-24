@@ -7,10 +7,13 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
+from app.api.routes import settings as settings_routes
 from app.api.routes.strategy_builder import TEMPLATE_OVERRIDES
 from app.core.config import get_settings
 from app.services import extra_strategies as extra
+from app.services import strategy_registry as registry
 from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle, opening_5m_candle
 from app.services.paper_strategy import AWAITING, SIGNALLED
 from app.services.scanner_orchestration import PaperScannerOrchestrator
@@ -220,3 +223,96 @@ async def test_a_share_with_no_standing_is_not_selected():
         share(5, "A", 385.5), indicators(), {}, {**CONTROLS, **chosen}, extra.GF5_ARMED
     )
     assert decision.next_state == extra.GF5_DONE and "unranked" in decision.reason
+
+
+# --- the published rule: sell the moment the low breaks, price bands ignored -----
+
+
+def published(**extra_fields) -> dict:
+    """The effective controls of a strategy set to the Trade Talks rules."""
+    base = {k: v for k, v in CONTROLS.items() if k != "exit_rules"}
+    return configured(
+        entry_trigger="LOW_BREAK",
+        skip_near_price_band=False,
+        minimum_rr=1.5,
+        max_position_value=100_000,
+        exit_rules={
+            "target_rr": 1.5,
+            "min_stop_distance_percent": 0.0,
+            "stop_atr_multiple": 0.1,
+            "trailing_rule": "NONE",
+            "square_off_time": "15:15",
+        },
+        **extra_fields,
+    ).effective_controls(base)
+
+
+def jbma() -> dict:
+    """JBMA on 24 December 2026, from the exchange's own candles."""
+    first = {"open": 507.0, "high": 513.0, "low": 495.1, "close": 497.7, "rvol": 117.6, "complete": True}
+    return {"opening_5m": first, "prior_day": {"close": 492.45}, "atr": None}
+
+
+def test_it_takes_the_published_jbma_trade_at_the_published_prices():
+    armed = extra.evaluate_gap_fade_5m(candle(4, 498, 499, 497, 497.7), jbma(), {}, published(), AWAITING)
+    assert armed.next_state == extra.GF5_ARMED
+    signal = extra.evaluate_gap_fade_5m(candle(5, 497.65, 497.8, 488.0, 490.4), jbma(), {}, published(), armed.next_state)
+    assert (signal.entry_price, signal.stop_price, signal.target_price) == (
+        Decimal("495.1"),
+        Decimal("513.0"),
+        Decimal("468.25"),
+    )
+    assert signal.quantity == 41  # Rs 750 over a Rs 17.90 stop
+
+
+def test_the_saved_strategy_still_skips_jbma_for_its_price_band():
+    decision = run(candle(4, 498, 499, 497, 497.7), jbma(), AWAITING)
+    assert decision.next_state == extra.GF5_DONE and "price band" in decision.reason
+
+
+def test_a_minute_that_opens_below_the_low_sells_at_its_open_not_at_the_low():
+    signal = extra.evaluate_gap_fade_5m(candle(5, 385, 385.5, 384, 385.2), indicators(), {}, published(), extra.GF5_ARMED)
+    assert signal.entry_price == Decimal("385")
+
+
+def test_touching_the_low_is_not_breaking_it():
+    waiting = extra.evaluate_gap_fade_5m(
+        candle(5, 388, 389, 386.25, 387), indicators(), {}, published(), extra.GF5_ARMED
+    )
+    assert waiting.next_state == extra.GF5_ARMED and waiting.side is None
+
+
+def test_the_defaults_are_the_rules_already_running():
+    controls = configured().effective_controls({"account_capital": 100_000})
+    assert controls["entry_trigger"] == "CANDLE_CLOSE" and controls["skip_near_price_band"] is True
+    other = StrategyConfiguration(name="Another", strategy_type=extra.GAP_FADE_VWAP_VERSION)
+    assert "entry_trigger" not in other.effective_controls({"account_capital": 100_000})
+
+
+async def test_the_low_break_entry_never_runs_as_a_live_strategy(monkeypatch):
+    stored = [
+        configured(entry_trigger="LOW_BREAK").model_copy(update={"live_orders": True}).model_dump(),
+        configured().model_copy(update={"live_orders": True, "id": "close"}).model_dump(),
+    ]
+
+    class Session:
+        async def get(self, _model, key):
+            return SimpleNamespace(value=stored) if key == registry.STRATEGIES_KEY else None
+
+    async def both(cls, session):
+        return "BOTH"
+
+    monkeypatch.setattr(registry.StrategyRegistry, "_desk_mode", classmethod(both))
+    running = {item.id: item.live_orders for item in await registry.StrategyRegistry.enabled(Session())}
+    assert running == {"gf5-test": False, "close": True}
+
+
+async def test_it_cannot_be_switched_live(monkeypatch):
+    async def stored(session):
+        return {"gf5-test": configured(entry_trigger="LOW_BREAK")}
+
+    monkeypatch.setattr(settings_routes, "_stored_strategies", stored)
+    request = settings_routes.StrategyModeRequest(mode="LIVE", confirm_live=True)
+    with pytest.raises(HTTPException) as refused:
+        await settings_routes.set_strategy_mode("gf5-test", request, None, None)
+    assert refused.value.status_code == 422 and "paper engine" in refused.value.detail
