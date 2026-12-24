@@ -60,6 +60,7 @@ echo "API TEST SUITE"
 echo "=========================================================================="
 echo "  trading database : $PROD_DB   (untouched)"
 echo "  test database    : $TEST_DB   (created, migrated, written to)"
+echo "  test Redis       : database 15   (the app's own is untouched)"
 echo "  image            : rebuilt first, so this tests the working tree"
 
 # No arguments means the whole suite, quietly, minus tests/load.
@@ -116,6 +117,14 @@ docker compose exec -T postgres sh -lc \
 #
 # DATABASE_URL is rebuilt inside the container from the one it was given, so the
 # password never passes through this script or the shell's history.
+#
+# REDIS_URL gets the same treatment, or the suite shares the running app's
+# Redis: on 24 December 2026 the Manual Desk AI worker took a job a test had
+# queued, sent it to Claude and failed the test. Redis has numbered databases
+# rather than named ones; the app uses 0 and nothing uses 15. A URL without a
+# number is refused, not guessed at. Pub/sub ignores the number, so a test must
+# never publish through a real connection.
+#
 # APPLICATION_MODE and LIVE_TRADING_ENABLED are forced back to their defaults.
 #
 # The service takes env_file: .env, so a one-off container built from it
@@ -136,7 +145,12 @@ docker compose run --rm --user root \
   pip install --quiet --disable-pip-version-check --root-user-action=ignore \
     "pytest>=8.3,<9" "pytest-asyncio>=0.24,<1" "psutil>=5.9.0,<7" >/dev/null
   DATABASE_URL="${DATABASE_URL%/*}/'"$TEST_DB"'"
-  export DATABASE_URL
+  case "$REDIS_URL" in
+    redis*://*/15) echo "Refusing to run: the app itself uses Redis database 15." >&2; exit 1 ;;
+    redis*://*/[0-9]|redis*://*/1[0-4]) REDIS_URL="${REDIS_URL%/*}/15" ;;
+    *) echo "Refusing to run: REDIS_URL does not end in a database number." >&2; exit 1 ;;
+  esac
+  export DATABASE_URL REDIS_URL
   alembic upgrade head >/dev/null
   exec python -m pytest -p no:cacheprovider "$@"
 ' sh "$@"
