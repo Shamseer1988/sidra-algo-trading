@@ -136,6 +136,28 @@ first), never between
 8:15 AM and 3:40 PM IST on a trading day, never while a job runs in `api`, and
 only with Shamseer's approval.
 
+**The one exception: a pinned VM worker.** When a change touches no code a
+worker runs, and Shamseer approves leaving that VM alone, write
+`~/sidra-deploy/expected.json` on the NAS (owner: the deploying user, `chmod
+640`, folder not writable by group or others):
+
+```
+{"scanner-worker": {"commit": "<full 40-character sha the worker runs>",
+                    "allow_changed": ["apps/web/features/manual/", "apps/api/app/services/manual_desk/rules.py"]}}
+```
+
+- `allow_changed` names every file that differs between that commit and the
+  checkout (`git diff --name-only <sha> HEAD`). Exact files, or folders at least
+  four levels deep. No wildcards.
+- Only `scanner-worker`, `swing-worker`, `research-worker`. Never api or web.
+- The worker shows `PINNED`, not `OK`, and must still report that commit and a
+  heartbeat from the last 5 minutes.
+- A file that is malformed, unreadable, writable by others or owned by another
+  user fails the check.
+- **Remove it** with `rm ~/sidra-deploy/expected.json` (or delete that worker's
+  entry) as part of the next rebuild of that VM, then run
+  `verify-deployment.sh` again: every worker must show `OK`.
+
 **`docker compose exec` runs in the container that is already up, not in the
 image you just built.** `scripts/run-tests.sh` builds the image and tests it in
 a throwaway container, so a green suite says nothing about what the running API

@@ -336,3 +336,125 @@ def test_main_checks_vm_workers_by_default(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert code == 0
     assert out.count("remote VM") == 3
+
+
+# --- pinned workers -----------------------------------------------------------------
+
+PIN = {"commit": OTHER_COMMIT, "allow_changed": ["apps/web/features/manual/", "CLAUDE.md"]}
+NOW = datetime(2026, 12, 28, 6, 0, tzinfo=UTC)
+
+
+def _reported(commit: str = OTHER_COMMIT, age: int = 20) -> str:
+    return json.dumps({"commit": commit, "observed_at": (NOW - timedelta(seconds=age)).isoformat()})
+
+
+def _pinned(snapshot: str | None, files: list | None = None, pin: dict | None = None):  # noqa: ANN202
+    files = ["CLAUDE.md", "apps/web/features/manual/ticket.tsx"] if files is None else files
+    return verify.remote_check("scanner-worker", snapshot, COMMIT, build_info, NOW, pin or PIN, lambda _commit: files)
+
+
+def test_a_pinned_worker_shows_pinned_and_never_ok():
+    check = _pinned(_reported())
+    assert check.state == "PINNED" and "2 changed file(s)" in check.notes[-1]
+    verdict = verify.Verdict(COMMIT, SOURCE, [check])
+    assert verdict.state == "PINNED" and "RESULT: PINNED" in verify.render(verdict)
+
+
+@pytest.mark.parametrize(
+    ("snapshot", "files", "words"),
+    [
+        (None, None, "no snapshot"),
+        (_reported(age=301), None, "stale"),
+        (_reported(commit="c" * 40), None, "not the pinned commit"),
+        (_reported(commit=OTHER_COMMIT[:12]), None, "not the pinned commit"),
+        (_reported(commit="not-a-commit"), None, "no build commit"),
+        (_reported(), ["apps/api/app/services/live_risk.py"], "not allowed by the pin"),
+        (_reported(), ["apps/web/features/manualx.tsx"], "not allowed by the pin"),
+        (_reported(), ["CLAUDE.md.bak"], "not allowed by the pin"),
+    ],
+)
+def test_a_pin_does_not_pass_anything_else(snapshot, files, words):
+    check = _pinned(snapshot, files)
+    assert check.state in ("FAIL", "WARN") and words in " ".join(check.notes)
+
+
+def test_a_pin_fails_when_git_cannot_say_what_changed():
+    check = verify.remote_check("scanner-worker", _reported(), COMMIT, build_info, NOW, PIN, lambda _commit: None)
+    assert check.state == "FAIL"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "not json",
+        "[]",
+        {"api": PIN},
+        {"web": PIN},
+        {"scanner-worker": {"commit": OTHER_COMMIT}},
+        {"scanner-worker": {**PIN, "extra": 1}},
+        {"scanner-worker": {**PIN, "commit": OTHER_COMMIT[:12]}},
+        {"scanner-worker": {**PIN, "allow_changed": []}},
+        {"scanner-worker": {**PIN, "allow_changed": "CLAUDE.md"}},
+        *[
+            {"scanner-worker": {**PIN, "allow_changed": [path]}}
+            for path in ("*", "apps/*", "apps/", "apps/api/app/", "/etc/x", "a/../b", ".", "", " CLAUDE.md", "a\\b")
+        ],
+    ],
+)
+def test_a_malformed_or_broad_pin_file_is_refused(value):
+    with pytest.raises(ValueError):
+        verify.parse_pins(value if isinstance(value, str) else json.dumps(value))
+
+
+def test_the_pin_file_must_be_a_private_plain_file(tmp_path):
+    tmp_path.chmod(0o750)
+    path = tmp_path / "expected.json"
+    assert verify.load_pins(path) == ({}, None)
+    path.write_text(json.dumps({"swing-worker": PIN}))
+    path.chmod(0o640)
+    assert verify.load_pins(path) == ({"swing-worker": PIN}, None)
+    path.chmod(0o660)
+    assert "written by others" in verify.load_pins(path)[1]
+    path.chmod(0o640)
+    tmp_path.chmod(0o777)
+    assert "its folder can be written" in verify.load_pins(path)[1]
+    tmp_path.chmod(0o750)
+    link = tmp_path / "link.json"
+    link.symlink_to(path)
+    assert "not a plain file" in verify.load_pins(link)[1]
+    path.write_text("{")
+    assert "malformed" in verify.load_pins(path)[1]
+
+
+def test_a_refused_pin_file_fails_the_whole_check_and_api_and_web_stay_strict():
+    reader = {key: _reported(COMMIT) for key in verify.REMOTE_SNAPSHOT_KEYS.values()}.get
+    common = {"remote_services": tuple(verify.REMOTE_SNAPSHOT_KEYS), "remote_reader": reader, "now": NOW}
+    local = {"api": _python(), "web": {"commit": COMMIT}}
+    good = verify.evaluate(COMMIT, SOURCE, _runner(local), build_info, **common)
+    assert good.state == "OK"
+    bad = verify.evaluate(COMMIT, SOURCE, _runner(local), build_info, pin_problem="is malformed", **common)
+    assert bad.state == "FAIL" and _states(bad)["pin file"] == "FAIL"
+    stale = {"api": _python(OTHER_COMMIT, STALE_SOURCE), "web": {"commit": OTHER_COMMIT}}
+    verdict = verify.evaluate(
+        COMMIT, SOURCE, _runner(stale), build_info, pins={"api": PIN, "web": PIN}, changed=lambda _c: [], **common
+    )
+    assert _states(verdict)["api"] == "FAIL" and _states(verdict)["web"] == "FAIL"
+
+
+def test_git_lists_what_changed_since_a_commit(tmp_path):
+    def git(*args: str) -> str:
+        command = ["git", "-c", "user.email=t@t", "-c", "user.name=t", *args]
+        return subprocess.run(command, cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
+
+    try:
+        git("init", "-q")
+    except OSError:
+        pytest.skip("git is not installed here")
+    (tmp_path / "a.py").write_text("1")
+    git("add", "-A")
+    git("commit", "-qm", "one")
+    first = git("rev-parse", "HEAD")
+    git("mv", "a.py", "b.py")
+    git("commit", "-qm", "two")
+    changed = verify.git_changed(tmp_path)
+    assert sorted(changed(first)) == ["a.py", "b.py"] and changed("f" * 40) is None
