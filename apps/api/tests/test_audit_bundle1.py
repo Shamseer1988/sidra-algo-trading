@@ -22,9 +22,7 @@ from tests.test_gap_fade_5m import CONTROLS, candle, indicators
 
 
 def test_a_stop_at_the_entry_is_refused_and_does_not_divide_by_zero():
-    found = rules.eligibility(
-        Decimal("100"), Decimal("100"), Decimal("2"), Decimal("100"), Decimal("110"), quantity=1
-    )
+    found = rules.eligibility(Decimal("100"), Decimal("100"), Decimal("2"), Decimal("100"), Decimal("110"), quantity=1)
     assert any("1 to 3" in reason for reason in found)
     checks, blocks, room = rules.limit_checks(
         ManualDeskSettings(), [], 0.0, Decimal("500000"), "T", "TEST", "Bank", Decimal("100"), Decimal("100"), 1, 50.0
