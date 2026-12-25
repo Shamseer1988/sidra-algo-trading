@@ -119,10 +119,10 @@ class Nse:
         return httpx.Response(200, json=rows[: self.limit])
 
 
-async def _fetch(server: Nse) -> nse.Meetings:
+async def _fetch(server: Nse, shares: tuple = ()) -> nse.Meetings:
     client = await nse.open_client(httpx.MockTransport(server))
     try:
-        return await nse.fetch_meetings(client, TODAY)
+        return await nse.fetch_meetings(client, TODAY, shares)
     finally:
         await client.aclose()
 
@@ -149,6 +149,70 @@ async def test_ninety_days_are_asked_whole_and_in_parts():
 async def test_an_answer_that_is_cut_short_or_disagrees_is_partial(server, words):
     found = await _fetch(server)
     assert words in found.problem and found.rows
+
+
+OURS = (universe.Share("NSE_EQ|INE000MANSR1", "SOURCED", "Sourced Ltd.", "Unknown"),)
+
+
+async def test_a_difference_about_another_company_does_not_freeze_the_desk():
+    server = Nse([_board()], [_event(), _event(symbol="SMALLSME")])
+    found = await _fetch(server, OURS)
+    # Nothing is dropped: the other company's date is still kept.
+    assert found.problem is None and {row.symbol for row in found.rows} == {"SOURCED", "SMALLSME"}
+
+
+@pytest.mark.parametrize(
+    "server",
+    [
+        Nse([_board()], [_event(symbol="ELSE")]),  # ours is on one list only
+        Nse([_board(symbol="RENAMED")], [_event(symbol="ELSE")]),  # known by its ISIN, not its name
+    ],
+)
+async def test_a_difference_about_a_share_of_ours_is_still_partial(server):
+    assert "do not agree" in (await _fetch(server, OURS)).problem
+
+
+async def test_a_cut_short_answer_is_partial_whoever_it_is_about():
+    rows = [_board(), _board(DUE + timedelta(days=40), "B")]
+    events = [_event(), _event(DUE + timedelta(days=40), "B")]
+    assert "parts" in (await _fetch(Nse(rows, events, 1), OURS)).problem
+
+
+def test_rows_shaped_as_nse_sends_them_are_read():
+    """The field names seen on NSE's own pages on 25 Dec 2026."""
+    board = (
+        dict.fromkeys(
+            [
+                "attFileSize",
+                "attachment",
+                "diff",
+                "intimationType",
+                "ixbrl",
+                "ixbrlFileSize",
+                "meetingType",
+                "oriiginalMeetingDate",
+                "proposedMeetingDate",
+                "sm_indusrty",
+                "sm_name",
+                "sysTime",
+            ]
+        )
+        | _board()
+    )
+    event = _event(company="Sourced Limited")
+    assert [row.symbol for row in _meetings(board)] == ["SOURCED"]
+    assert [row.symbol for row in _meetings(event, feed=nse.EVENTS)] == ["SOURCED"]
+
+
+def test_the_surveillance_lists_are_read_as_nse_sends_them():
+    def row(symbol: str, isin: str, measure: str) -> dict:
+        return {"companyName": symbol, "isin": isin, "srno": 1, "survCode": "X", "survDesc": measure, "symbol": symbol}
+
+    asm = {name: {"data": [row(name.upper(), f"INE{name}", "ASM")]} for name in ("longterm", "shortterm")}
+    gsm = [row("GSMCO", "INEGSM", "GSM stage 0") | {"gsmStage": "0", "gsmTime": ""}]
+    esm = [row("ESMCO", "INEESM", "ESM - Stage I") | {"esmSurvIndicator": "I", "esmTime": ""}]
+    found = nse.parse_surveillance(asm, gsm, TODAY, esm)
+    assert {share["symbol"] for share in found.detail["shares"].values()} == {"LONGTERM", "SHORTTERM", "GSMCO", "ESMCO"}
 
 
 @pytest.mark.parametrize("server", [Nse([], []), Nse([_board()], [_event()], kind="html")])

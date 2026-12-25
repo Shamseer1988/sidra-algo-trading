@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+import structlog
 
 from app.services.manual_desk.universe import Share
 from app.services.market_calculations import MARKET_TIMEZONE
@@ -37,6 +39,8 @@ DESK_DROP, DROP_CLEARED = "DESK_DROP", "DROP_CLEARED"  # the desk's own, not NSE
 PRESERVED = (RESULTS_DATE, SOURCE_READ, DESK_DROP, DROP_CLEARED)
 
 # Results dates are asked for this far ahead, and again in parts to see that nothing was left out.
+logger = structlog.get_logger(__name__)
+
 RESULTS_DAYS = 90
 RESULTS_WINDOW = 30
 BOARD, EVENTS = "board_meetings", "event_calendar"
@@ -252,12 +256,17 @@ class Meetings:
     problem: str | None  # why the answer cannot be called complete
 
 
-async def fetch_meetings(client: httpx.AsyncClient, today: date) -> Meetings:
+async def fetch_meetings(client: httpx.AsyncClient, today: date, shares: Collection[Share] = ()) -> Meetings:
     """Results meetings for the coming 90 days, from both of NSE's feeds.
 
     Without a date range these pages give only the first rows, and they say
     nothing about it. So the range is always sent, the same days are asked for
     again in parts, and the two feeds are compared.
+
+    The dates of both feeds are kept, so either one keeps a share out. A
+    difference makes the answer incomplete only when it is about one of
+    ``shares``; about any other company it is logged. Without ``shares`` every
+    difference counts.
     """
     until = today + timedelta(days=RESULTS_DAYS - 1)
 
@@ -285,8 +294,15 @@ async def fetch_meetings(client: httpx.AsyncClient, today: date) -> Meetings:
                 problems.append(f"NSE's {feed.replace('_', ' ')} did not give the same rows in parts")
             rows += whole + parts
         pairs = [{(row.symbol, row.day) for row in rows if row.feed == feed} for feed in (BOARD, EVENTS)]
-        if pairs[0] != pairs[1]:
+        apart = pairs[0] ^ pairs[1]
+        # A board meeting carries the ISIN, so a share is known even where NSE has renamed it.
+        tokens = {share.instrument_token for share in shares}
+        ours = {share.symbol for share in shares} | {row.symbol for row in rows if row.token in tokens}
+        if any(not shares or symbol in ours for symbol, _ in apart):
             problems.append("NSE's two results lists do not agree")
+        elif apart:
+            symbols = sorted({symbol for symbol, _ in apart})
+            logger.warning("manual_desk.results_lists_differ_elsewhere", count=len(apart), symbols=symbols[:10])
         return Meetings(list(dict.fromkeys(rows)), "; ".join(problems) or None)
 
     found = await once()

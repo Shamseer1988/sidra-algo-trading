@@ -21,7 +21,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.db.models import ApplicationSetting, ManualNews
+from app.db.models import ApplicationSetting, ManualNews, ManualOrder, ManualPosition
 from app.db.session import SessionLocal
 from app.services.manual_desk import config, notify, nse, records, rules, universe
 from app.services.market_calculations import MARKET_TIMEZONE
@@ -115,6 +115,15 @@ async def _filings(client: httpx.AsyncClient, shares: list, state: dict, today: 
     return Read(items)
 
 
+async def _in_use(session: AsyncSession) -> list[tuple[str, str]]:
+    """The share of every open holding and waiting order."""
+    found = []
+    for model, status in ((ManualPosition, "OPEN"), (ManualOrder, "PENDING")):
+        query = select(model.instrument_token, model.symbol).where(model.status == status)
+        found += [tuple(row) for row in (await session.execute(query)).all()]
+    return found
+
+
 async def run(settings: Settings, *, only_if_enabled: bool = True) -> dict[str, dict] | None:
     """Read every source once. None when the desk is off or a read is already going."""
     if _running.locked():
@@ -126,6 +135,9 @@ async def run(settings: Settings, *, only_if_enabled: bool = True) -> dict[str, 
                 return None
             shares = await universe.shares(session, settings, desk)
             state = await source_state(session)
+            # A share still held or ordered matters even after it has left the list.
+            kept = dict(await _in_use(session))
+        followed = [*shares, *(universe.describe(token, symbol) for token, symbol in kept.items())]
         today = datetime.now(MARKET_TIMEZONE).date()
         try:
             client = await nse.open_client()
@@ -137,7 +149,7 @@ async def run(settings: Settings, *, only_if_enabled: bool = True) -> dict[str, 
                 return Read(await read)
 
             async def meetings():
-                return Read([], meetings=await nse.fetch_meetings(client, today))
+                return Read([], meetings=await nse.fetch_meetings(client, today, followed))
 
             try:
                 results = {}
