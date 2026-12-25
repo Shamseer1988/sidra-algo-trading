@@ -857,6 +857,7 @@ async def authorize_live_order(
     description: BrokerOrderDescription,
     record_halt: bool = False,
     candidate_risk: Decimal | None = None,
+    cost_risk: Decimal | None = None,
     desk: str | None = None,
 ) -> LiveRiskDecision:
     """Decide whether one specific order may be submitted right now.
@@ -974,7 +975,9 @@ async def authorize_live_order(
             checks.append(await _live_allocation_check(session, controls, candidate_risk))
             checks.append(await _live_position_check(session, adapter, controls, order, description))
             checks.extend(
-                await _cost_and_liquidity_checks(session, settings, controls, order, parsed_quantity, candidate_risk)
+                await _cost_and_liquidity_checks(
+                    session, settings, controls, order, parsed_quantity, cost_risk or candidate_risk
+                )
             )
             # Never one broker position for two desks: the broker nets them, and
             # neither desk's exits could then close its own part safely.

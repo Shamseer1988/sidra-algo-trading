@@ -156,7 +156,7 @@ async def test_the_bridge_sends_half_size_when_reduced_and_nothing_when_halted(m
     async def adapter(_s, _t):
         return Adapter()
 
-    async def submit(_s, _t, _a, _r, *, approval_mode, request, paper_signal_id, candidate_risk):
+    async def submit(_s, _t, _a, _r, *, approval_mode, request, paper_signal_id, candidate_risk, cost_risk):
         state.submitted = SimpleNamespace(request=request, candidate_risk=candidate_risk)
         return SimpleNamespace(authorized=True, reason="ok"), SimpleNamespace(status="SENT")
 

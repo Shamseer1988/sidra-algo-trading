@@ -689,6 +689,7 @@ def test_h5_plausible_range_skips_zero_fill_cancelled_orders() -> None:
             instrument_token="NSE_EQ|RVNL",
             trading_symbol="RVNL",
             canonical_side="BUY",
+            canonical_order_type="LIMIT",
         ),
         SimpleNamespace(
             status="ACCEPTED",
@@ -698,6 +699,7 @@ def test_h5_plausible_range_skips_zero_fill_cancelled_orders() -> None:
             instrument_token="NSE_EQ|RVNL",
             trading_symbol="RVNL",
             canonical_side="BUY",
+            canonical_order_type="LIMIT",
         ),
     ]
     gross_long, gross_short = _plausible_range(subs, pos)  # type: ignore[arg-type]

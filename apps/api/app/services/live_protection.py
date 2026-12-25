@@ -34,7 +34,7 @@ instead, because a stop for the wrong size is worse than an alert.
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -490,6 +490,7 @@ async def _protect(
     # fill while the cancellation is in flight, and a stop sized to the earlier
     # reading would leave the same gap one share smaller.
     ordered = int(submission.quantity or 0)
+    still_resting = ""
     if ordered and abs(net) < ordered:
         withdrawn, detail = await _cancel_entry(adapter, submission)
         logger.info(
@@ -500,16 +501,11 @@ async def _protect(
             withdrawn,
         )
         if not withdrawn:
-            # The remainder may still fill. A stop placed now would be the right
-            # size for the wrong position, and this is the one case where saying
-            # so beats guessing -- exactly as an unreadable quantity does above.
-            return ProtectionOutcome(
-                False,
-                "partial_unwithdrawn",
-                f"{abs(net)} of {ordered} filled and the rest of the entry could not be withdrawn "
-                f"({detail}). No stop was placed, because the position may still grow. Cancel the "
-                "resting entry by hand, then protect what is held.",
-                int(abs(net)),
+            # The remainder may still fill. What is held is stopped now all the
+            # same, and the minute sweep covers any shares that arrive later.
+            still_resting = (
+                f"Part of the entry for {ordered} could not be withdrawn ({detail}) and may still fill. "
+                "Cancel it by hand."
             )
         after = await _held_quantity(adapter, token, symbol, product=entry_product)
         if after is None:
@@ -536,6 +532,8 @@ async def _protect(
         )
         if remaining <= 0:
             await session.commit()  # Nothing to place: let go of the lock.
+            if still_resting:
+                return ProtectionOutcome(False, "partial_unwithdrawn", still_resting)
             return ProtectionOutcome(
                 True,
                 "covered",
@@ -558,13 +556,21 @@ async def _protect(
         product = exit_product(submission.desk, submission.canonical_product).product
     except ExitProductUnknownError as exc:
         return ProtectionOutcome(False, "product_unknown", str(exc), int(abs(net)))
-    return await protect_position(
+    outcome = await protect_position(
         session,
         adapter,
         signal=signal,
         net=net,
         product=product,
         symbol=symbol,
+    )
+    if not still_resting:
+        return outcome
+    return replace(
+        outcome,
+        protected=False,
+        step="partial_unwithdrawn",
+        detail=f"{outcome.detail} {still_resting}".strip(),
     )
 
 

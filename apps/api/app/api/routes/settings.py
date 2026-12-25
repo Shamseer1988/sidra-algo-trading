@@ -346,7 +346,9 @@ class TradingControls(BaseModel):
         normalized = value.strip().upper()
         if normalized not in LIVE_ENTRY_ORDER_TYPES:
             raise ValueError(f"live_entry_order_type must be one of {sorted(LIVE_ENTRY_ORDER_TYPES)}")
-        return normalized
+        # MARKET is read as LIMIT. The index that allows one entry per signal
+        # covers LIMIT orders only, so a MARKET entry had no such guard.
+        return "LIMIT"
 
     @model_validator(mode="after")
     def validate_share_price_band(self) -> "TradingControls":

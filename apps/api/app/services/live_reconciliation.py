@@ -66,6 +66,8 @@ from app.services.broker_adapter import (
     OPEN_STATUSES,
     SELL,
     STATUS_UNREADABLE,
+    STOP_LIMIT,
+    STOP_MARKET,
     TERMINAL_STATUSES,
     BrokerAdapter,
     BrokerPositionRecord,
@@ -177,7 +179,14 @@ def _plausible_range(submissions: list[LiveOrderSubmission], position: BrokerPos
             continue
         if not position.identifies(submission.instrument_token, submission.trading_symbol):
             continue
-        if broker_status == "CANCELLED" and filled_qty is not None and int(filled_qty) > 0:
+        # A resting stop has moved nothing: counting its whole size let a
+        # reversed position read as explained. Unread (None) still counts whole.
+        resting_stop = (
+            submission.canonical_order_type in {STOP_MARKET, STOP_LIMIT}
+            and broker_status != ""
+            and filled_qty is not None
+        )
+        if resting_stop or (broker_status == "CANCELLED" and filled_qty is not None and int(filled_qty) > 0):
             quantity = Decimal(str(filled_qty))
         else:
             quantity = Decimal(str(submission.quantity or 0))

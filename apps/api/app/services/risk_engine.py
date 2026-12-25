@@ -13,7 +13,7 @@ from app.db.models import ApplicationSetting, PaperPosition, PaperSignal, RiskRe
 from app.db.session import SessionLocal
 from app.services import daily_limits
 from app.services.charges import intraday_charges
-from app.services.cost_gate import evaluate_cost_gate
+from app.services.cost_gate import evaluate_cost_gate, position_risk
 from app.services.orderbook_liquidity import evaluate_liquidity, load_orderbook
 
 # Lives in its own module so the live path can enforce the same band without
@@ -220,7 +220,7 @@ class PaperRiskEngine:
                 cost_verdict = evaluate_cost_gate(
                     signal.entry_price,
                     signal.quantity,
-                    risk_amount,
+                    position_risk(risk_amount, signal.quantity, signal.entry_price, signal.stop_price),
                     execution_controls,
                     controls.max_cost_to_risk_percent,
                 )

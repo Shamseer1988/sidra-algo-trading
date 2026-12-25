@@ -1811,3 +1811,17 @@ async def test_a_price_of_zero_is_not_a_price(wiring) -> None:
     wiring.adapter = FakeAdapter([replace(position(Decimal("-143")), last_price=Decimal("0"))])
     result = await sweep(wiring)
     assert result.exits[0].step == "holding"
+
+
+@pytest.mark.asyncio
+async def test_a_stop_is_not_trailed_beside_another_stop_on_the_share(trailing) -> None:
+    """A replacement sized to the whole position would, with the other stop,
+    close more than is held."""
+    other = stop_row(numbers=("stop-2",))
+    other.id = uuid4()
+    trailing.others = [other]
+
+    await sweep(trailing)
+
+    assert trailing.moves == []
+    assert trailing.adapter.cancelled == []

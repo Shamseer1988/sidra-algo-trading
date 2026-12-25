@@ -13,7 +13,9 @@ was the broker's own app.
    so nothing re-opens what is about to be closed.
 2. Cancel every working order that is ours today, and every working order on
    the symbol of an open intraday position, whoever placed it. A stop left
-   resting beside a market exit fills too and reverses the position.
+   resting beside a market exit fills too and reverses the position. The one
+   exception: our stops and swing sells on DELIVERY shares stay, because this
+   button does not close those shares.
 3. Read the positions again, because an entry can fill and a stop can fill
    while they are being cancelled. For each INTRADAY position still open, send
    a MARKET order the other way for what is left -- but only once that symbol's
@@ -40,7 +42,16 @@ from sqlalchemy import select
 from app.core.config import Settings
 from app.db.models import LiveOrderSubmission
 from app.db.session import SessionLocal
-from app.services.broker_adapter import BUY, INTRADAY, OPEN_STATUSES, SELL
+from app.services.broker_adapter import (
+    BUY,
+    DELIVERY,
+    INTRADAY,
+    OPEN_STATUSES,
+    SELL,
+    STOP_LIMIT,
+    STOP_MARKET,
+)
+from app.services.desks import SWING_DESK
 from app.services.live_exit_manager import _cancel_orders, _left_to_close, _market_exit
 from app.services.trade_counter import session_bounds_utc
 from app.services.trading_calendar import MARKET_TIMEZONE
@@ -80,11 +91,42 @@ async def _our_client_ids_today(session) -> set[str]:  # noqa: ANN001
     return {str(value) for value in rows if value}
 
 
-def _orders_to_cancel(book: list, positions: list, ours: set[str]) -> list[str]:
-    """Working orders that are ours, or that rest on an open intraday position."""
+async def _delivery_protection_today(session) -> tuple[set[str], set[str]]:  # noqa: ANN001
+    """Our orders that guard or sell delivery shares: (client ids, broker numbers).
+
+    A stop on any delivery position, and every swing-desk sell. Cancelling one
+    leaves shares that this button does not close with nothing behind them.
+    """
+    start, end = session_bounds_utc(datetime.now(UTC).astimezone(MARKET_TIMEZONE).date())
+    rows = await session.scalars(
+        select(LiveOrderSubmission).where(LiveOrderSubmission.created_at >= start, LiveOrderSubmission.created_at < end)
+    )
+    kept = [
+        row
+        for row in rows
+        if row.canonical_product == DELIVERY
+        and (
+            row.canonical_order_type in {STOP_MARKET, STOP_LIMIT}
+            or (row.desk == SWING_DESK and row.canonical_side == SELL)
+        )
+    ]
+    ids = {str(row.client_order_id) for row in kept if row.client_order_id}
+    numbers = {str(number) for row in kept for number in (row.broker_order_numbers or []) if number}
+    return ids, numbers
+
+
+def _orders_to_cancel(
+    book: list, positions: list, ours: set[str], keep: tuple[set[str], set[str]] = (frozenset(), frozenset())
+) -> list[str]:
+    """Working orders that are ours, or that rest on an open intraday position.
+
+    ``keep`` is what guards delivery shares, and is never cancelled.
+    """
     numbers: set[str] = set()
     for order in book:
         if order.status not in OPEN_STATUSES or not order.broker_order_id:
+            continue
+        if str(order.client_order_id or "") in keep[0] or str(order.broker_order_id) in keep[1]:
             continue
         if order.client_order_id and str(order.client_order_id) in ours:
             numbers.add(str(order.broker_order_id))
@@ -134,7 +176,8 @@ async def _close_all(settings: Settings, *, reason: str, source: str) -> CloseAl
                         CloseAllLine(position.symbol, "SKIPPED", "Not an intraday product; left alone.")
                     )
 
-            numbers = _orders_to_cancel(book, open_intraday, await _our_client_ids_today(session))
+            keep = await _delivery_protection_today(session)
+            numbers = _orders_to_cancel(book, open_intraday, await _our_client_ids_today(session), keep)
             stuck: set[str] = set()
             for number in numbers:
                 cleared, problem = await _cancel_orders(adapter, [number])

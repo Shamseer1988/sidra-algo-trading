@@ -255,6 +255,11 @@ class BrokerPositionRecord:
     raw: dict[str, Any] = field(default_factory=dict)
 
     @property
+    def canonical_product(self) -> str | None:
+        """INTRADAY or DELIVERY, or None when the broker's word was not understood."""
+        return self.product if self.product in (INTRADAY, DELIVERY) else None
+
+    @property
     def is_intraday(self) -> bool:
         """``product`` is normalised on the way in (see _normalise_position_product)."""
         return self.product == INTRADAY

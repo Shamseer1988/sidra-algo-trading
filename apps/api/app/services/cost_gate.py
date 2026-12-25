@@ -58,6 +58,20 @@ class CostGateEstimate:
         }
 
 
+def position_risk(budget: Decimal, quantity: int, entry: Decimal | float, stop: Decimal | float | None) -> Decimal:
+    """What these shares can lose at their stop, never more than the budget.
+
+    A signal's ``risk_amount`` is the budget. A position cap or exposure limit
+    buys fewer shares than the budget would, and costs measured against the
+    budget then look smaller than they are.
+    """
+    budget = Decimal(str(budget))
+    if stop is None:
+        return budget
+    loss = Decimal(int(quantity)) * abs(Decimal(str(entry)) - Decimal(str(stop)))
+    return min(budget, loss) if loss > 0 else budget
+
+
 def evaluate_cost_gate(
     entry_price: Decimal | float | int,
     quantity: int,

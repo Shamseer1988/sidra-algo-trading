@@ -140,7 +140,7 @@ def wiring(monkeypatch: pytest.MonkeyPatch):
         state.requested = SimpleNamespace(request=request, broker=broker, signal=paper_signal_id)
         return SimpleNamespace(reference_id="ref-1", status="PENDING")
 
-    async def submit(_session, _settings, _adapter, _redis, *, approval_mode, request, paper_signal_id, candidate_risk):
+    async def submit(_session, _settings, _adapter, _redis, *, approval_mode, request, paper_signal_id, candidate_risk, cost_risk):
         state.submitted = SimpleNamespace(
             request=request, mode=approval_mode, signal=paper_signal_id, candidate_risk=candidate_risk
         )
