@@ -168,6 +168,11 @@ function Numbers({ review, type }: { review: ManualReview; type: ManualTicket["o
       <dl className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         {facts.map(([label, value]) => <div key={label} className="rounded-md border border-slate-800 p-3"><dt className="text-xs font-semibold text-slate-400">{label}</dt><dd className="mt-1 text-slate-200">{value}</dd></div>)}
       </dl>
+      {review.edited?.length ? (
+        <p className="rounded-md border border-amber-500/40 p-3 text-amber-300" role="status" data-testid="ticket-edited">
+          <b>Edited from AI plan:</b> {review.edited.join(", ")}. The scorecard counts this trade apart from the AI&apos;s own.
+        </p>
+      ) : null}
       {review.blocks.length ? <ul role="alert" className="space-y-1 text-rose-300">{review.blocks.map((row) => <li key={row}>{row}</li>)}</ul> : null}
       {review.warnings.length ? <ul className="space-y-1 text-amber-300">{review.warnings.map((row) => <li key={row} className="break-words">{row}</li>)}</ul> : null}
       <ul className="grid gap-x-6 gap-y-2 sm:grid-cols-2" aria-label="Limits">

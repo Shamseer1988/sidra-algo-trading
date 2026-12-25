@@ -228,6 +228,53 @@ async def test_taken_or_not_every_idea_counts_and_a_new_prompt_starts_again(desk
     assert (groups["your_own_trades"]["count"], groups["your_own_trades"]["average"]) == (1, 2)
 
 
+async def test_the_scorecard_says_where_the_results_come_from(desk):
+    detail = {"close": 100, "atr": 4, "quantity": 100, "holding_days": 10, "setup_type": "BREAKOUT_20D"}
+    said = [{"day": MON.isoformat(), "verdict": "WAIT"}]
+    taken = await give(detail={**detail, "morning_history": said})
+    await give(instrument_token=TOKENS[1], symbol="SCORE1", sector="IT", detail=detail)
+    await give(instrument_token=TOKENS[2], symbol="SCORE2", detail=detail)
+    await store(
+        bar(MON, 100, 101, 91, 95, TOKENS[0]),  # stop
+        bar(MON, 100, 117, 99, 116, TOKENS[1]),  # target
+        bar(MON, 100, 104, 98, 103, TOKENS[2]),  # still open
+    )
+    async with SessionLocal() as session:
+        session.add(
+            ManualPosition(
+                source="PAPER",
+                status="CLOSED",
+                idea_id=taken,
+                instrument_token=TOKENS[0],
+                symbol="SCORE0",
+                sector="Realty",
+                initial_quantity=10,
+                open_quantity=0,
+                entry_date=MON,
+                entry_price=Decimal("101"),
+                initial_stop=Decimal("92"),
+                charges=Decimal("8"),
+                realized_pnl=Decimal("-90"),
+            )
+        )
+        await session.commit()
+    found = await measure(desk)
+    version = found["versions"][0]
+    assert (version["results"]["count"], version["results"]["win_rate"]) == (2, 50.0)
+    assert version["max_drawdown"] >= 0 and version["curve"][-1]["day"] == MON.isoformat()
+    assert version["excursion"]["count"] == 2
+    assert version["open"]["count"] == 1 and version["open"]["average"] > 0
+    assert [(w["ideas"], w["finished"], w["open"]) for w in version["cohorts"]] == [(3, 2, 1)]
+    by = {name: {row["name"]: row["count"] for row in rows} for name, rows in version["breakdowns"].items()}
+    assert by == {
+        "setup": {"BREAKOUT_20D": 2},
+        "sector": {"IT": 1, "Realty": 1},
+        "regime": {"NONE": 2},
+        "morning": {"NONE": 1, "WAIT": 1},
+    }
+    assert (found["drift"]["count"], found["drift"]["entry_bps"]) == (1, 100.0)
+
+
 async def test_an_idea_made_from_old_prices_is_left_out(desk):
     outcome = {"reason": tracking.OLD_PRICES}
     await give(status="EXPIRED", detail={"close": 100, "atr": 4, "quantity": 1, "outcome": outcome})

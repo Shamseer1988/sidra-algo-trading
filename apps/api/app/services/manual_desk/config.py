@@ -37,6 +37,8 @@ class ManualDeskSettings(BaseModel):
     risk_multiplier_range: float = Field(default=0.67, ge=0, le=1)
     risk_multiplier_narrow: float = Field(default=0.33, ge=0, le=1)
     risk_multiplier_weak: float = Field(default=0.0, ge=0, le=1)
+    # Price lost on each side of a trade, assumed when the scorecard follows an idea.
+    slippage_bps: float = Field(default=0, ge=0, le=50)
     # One order against the share's average daily traded value.
     max_turnover_percent: float = Field(default=1, ge=0.1, le=5)
     # What is looked at, and how much of it reaches the AI.
