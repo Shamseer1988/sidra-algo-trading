@@ -399,7 +399,9 @@ async def _withdraw_unfilled(adapter: BrokerAdapter, submission: LiveOrderSubmis
     failed cancel reveals the entry actually filled or remained open.
     """
     if not [number for number in (submission.broker_order_numbers or []) if number]:
-        return True, "Nothing filled; there is no position to protect."
+        if getattr(submission, "status", None) not in UNCONFIRMED_STATUSES:
+            return True, "Nothing filled; there is no position to protect."
+        return await _withdraw_unconfirmed(adapter, submission)
     ok, detail = await _cancel_entry(adapter, submission)
     if ok:
         return True, f"Nothing filled. The resting entry was withdrawn ({detail})."
@@ -422,6 +424,30 @@ async def _withdraw_unfilled(adapter: BrokerAdapter, submission: LiveOrderSubmis
         f"{detail}. It is still working at the broker -- cancel it by hand before "
         "it fills with no stop behind it." + (f" The broker says: {verdict}." if verdict else "")
     )
+
+
+async def _withdraw_unconfirmed(adapter: BrokerAdapter, submission: LiveOrderSubmission) -> tuple[bool, str]:
+    """An entry whose send was never confirmed: find it by our own tag and withdraw it."""
+    unsure = (
+        "Nothing is held, but the entry was never confirmed by the broker and may still be working. "
+        "Check the order book and cancel it by hand."
+    )
+    try:
+        rows = [order for order in await adapter.normalised_orders() if is_same_order(submission, order)]
+        if any(order.status == STATUS_COMPLETE or (order.filled_quantity or 0) > 0 for order in rows):
+            return False, "The unconfirmed entry filled during protection. Check position and stop immediately."
+        for order in rows:
+            if order.status in TERMINAL_STATUSES:
+                continue
+            ok, _detail = await adapter.cancel(str(order.broker_order_id))
+            if not ok:
+                return False, unsure
+    except Exception as exc:  # noqa: BLE001 - this path must not raise
+        logger.warning("live_protection.unconfirmed_entry_unreadable error=%s", exc)
+        return False, unsure
+    if not rows:
+        return False, unsure
+    return True, "Nothing filled. The unconfirmed entry was found and is no longer working."
 
 
 async def _protect(
@@ -465,13 +491,13 @@ async def _protect(
         )
     if net == 0:
         safely_flat, note = await _withdraw_unfilled(adapter, submission)
-        if safely_flat:
-            return ProtectionOutcome(True, "flat", note)
-        # Re-read net once in case the entry filled right as cancel was attempted.
+        # Re-read net: a cancel accepted by the broker can still lose to a fill.
         late_net = await _held_quantity(adapter, token, symbol, product=entry_product)
         if late_net is None:
             return ProtectionOutcome(False, "unreadable", note)
         if late_net == 0:
+            if safely_flat:
+                return ProtectionOutcome(True, "flat", note)
             if "filled during protection" in note.lower():
                 return ProtectionOutcome(False, "late_fill", note)
             # Nothing is held, but the entry is still working: it can fill with no stop.

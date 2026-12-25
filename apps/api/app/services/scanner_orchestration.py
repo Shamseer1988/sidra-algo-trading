@@ -1,5 +1,6 @@
 """Paper scanner orchestration: state, duplicate prevention, persistence and alerts."""
 
+import asyncio
 import json
 import time
 from contextlib import AsyncExitStack
@@ -40,6 +41,10 @@ from app.services.trade_counter import count_filled_entries, filled_entry_instru
 from app.services.trading_symbols import resolve_script_names, resolve_symbol
 
 STATE_TTL_SECONDS = 60 * 60 * 18
+
+
+# Held here so a running entry is not garbage-collected once its caller is cancelled.
+_ENTRIES_IN_FLIGHT: set[asyncio.Task] = set()
 
 
 @dataclass(frozen=True)
@@ -650,6 +655,19 @@ class PaperScannerOrchestrator:
         """
         if self._settings.application_mode != "LIVE" or not self._settings.live_trading_enabled:
             return
+        # Shielded: a dropped feed cancels the consumer that got here, and an entry
+        # cancelled between the send and its stop has nobody to protect it.
+        sending = asyncio.ensure_future(self._send_live_entry(signal))
+        _ENTRIES_IN_FLIGHT.add(sending)
+        sending.add_done_callback(_ENTRIES_IN_FLIGHT.discard)
+        try:
+            await asyncio.shield(sending)
+        except asyncio.CancelledError:
+            # Stay inside the entry gate until the entry is done, then stop.
+            await asyncio.wait([sending])
+            raise
+
+    async def _send_live_entry(self, signal: PaperSignal) -> None:
         from app.services.live_entry_bridge import offer_live_entry
 
         async with SessionLocal() as session:

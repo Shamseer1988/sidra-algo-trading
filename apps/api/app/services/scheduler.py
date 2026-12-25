@@ -957,6 +957,28 @@ async def _beat_exit_sweep(settings: Settings) -> None:
         await redis.aclose()
 
 
+SWEEP_FAILURES_BEFORE_ALERT = 3
+
+
+async def _announce_sweep_failing(settings: Settings, detail: str) -> None:
+    """Never raises."""
+    logger.warning("scheduler.exit_sweep_failing", detail=detail)
+    try:
+        from app.services.telegram import TelegramNotificationService
+        from app.services.telegram_config import configured_settings
+
+        effective = await configured_settings(settings)
+        if effective.telegram_is_configured:
+            await TelegramNotificationService(effective).send_message(
+                "\U0001f6a8 <b>LIVE EXIT CHECKS ARE FAILING</b>\n\n"
+                f"{escape(detail)}\n\n<i>Targets, stop repair and the square-off are not running. "
+                "Check the broker app and close by hand if needed.</i>",
+                parse_mode="HTML",
+            )
+    except Exception:  # noqa: BLE001
+        logger.exception("scheduler.exit_sweep_failing_announce_failed")
+
+
 def _make_exit_sweep_job(settings: Settings, calendar: TradingCalendar):
     """Close positions that have reached their target or their square-off time.
 
@@ -967,7 +989,10 @@ def _make_exit_sweep_job(settings: Settings, calendar: TradingCalendar):
     closeable.
     """
 
+    failures = 0
+
     async def _job() -> None:
+        nonlocal failures
         from app.services import outside_positions
         from app.services.live_exit_manager import sweep_live_exits
 
@@ -975,6 +1000,9 @@ def _make_exit_sweep_job(settings: Settings, calendar: TradingCalendar):
         # before the sweep, so a sweep that hangs stops the heartbeat too.
         await _beat_exit_sweep(settings)
         result = await sweep_live_exits(settings, await _effective_calendar(settings, calendar))
+        failures = failures + 1 if result.step in {"broker", "error"} else 0
+        if failures == SWEEP_FAILURES_BEFORE_ALERT:
+            await _announce_sweep_failing(settings, result.detail)
         if not result.ran:
             logger.debug("scheduler.exit_sweep_skipped", step=result.step, detail=result.detail)
             return
