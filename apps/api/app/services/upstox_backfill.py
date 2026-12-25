@@ -10,7 +10,7 @@ go through the live persistence path -- see its own docstring.
 
 import asyncio
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -68,6 +68,11 @@ async def _get(client: httpx.AsyncClient, url: str) -> httpx.Response:
         response = await client.get(url)
     await asyncio.sleep(LIVE_REQUEST_PAUSE_SECONDS)
     return response
+
+
+def _still_forming(opened_at: datetime, timeframe_seconds: int) -> bool:
+    """Upstox serves the minute in progress too. Stored, its partial figures would never be corrected."""
+    return opened_at <= datetime.now(UTC) < opened_at + timedelta(seconds=timeframe_seconds)
 
 
 def previous_weekday(today: date) -> date:
@@ -162,6 +167,8 @@ async def backfill_today_candles(
                     if opened_at.astimezone(MARKET_TIMEZONE).date() != today_date:
                         continue
                     if not is_regular_market_timestamp(opened_at, calendar):
+                        continue
+                    if _still_forming(opened_at, INTRADAY_SOURCE_TIMEFRAME_SECONDS):
                         continue
 
                     minutes.append(
@@ -348,7 +355,7 @@ def _parse_candle(
         opened_at = datetime.fromisoformat(str(item[0]))
     except (ValueError, TypeError):
         return None
-    if not is_regular_market_timestamp(opened_at, calendar):
+    if not is_regular_market_timestamp(opened_at, calendar) or _still_forming(opened_at, timeframe_seconds):
         return None
     try:
         return CompletedCandle(

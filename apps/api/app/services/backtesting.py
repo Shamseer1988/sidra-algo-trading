@@ -480,7 +480,8 @@ def run_completed_candle_backtest(
                     exit_price, exited_at, exit_reason = _exit_trade(
                         decision,
                         session_rows,
-                        index + 1,
+                        # The candle the entry filled in, so its own stop touch counts.
+                        index if strategy.enters_on_break else index + 1,
                         execution_controls,
                         entry_price=entry_price,
                         # The strategy's own rules, read the way paper reads
