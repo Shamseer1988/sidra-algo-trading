@@ -47,6 +47,12 @@ log "starting"
 # Both are protected at rest, but the shared folder is world-readable by default.
 : > "$TMP"
 chmod 600 "$TMP"
+# DSM runs this as root. The Z2 pull (deploy/nas-relay/backup-stream.sh) logs in as the
+# user who owns the checkout, and could not read a root-owned dump: every pull after
+# 7 December 2026 failed with "Permission denied".
+if [ "$(id -u)" = 0 ]; then
+    chown "$(stat -c %u:%g "$PROJECT")" "$TMP" || log "WARNING: chown failed; the off-site pull cannot read this dump"
+fi
 
 # Compressed as it is written, so the uncompressed dump never needs disk space. A pipe's
 # exit status is gzip's alone in POSIX sh, so a failed pg_dump leaves a marker file.

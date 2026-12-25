@@ -191,7 +191,7 @@ lake runs on VM 160, so on the NAS the two Parquet/DuckDB tests in
 The Windows workstation has Python 3.12 and Node 26, not the project's
 versions. For lint and typecheck use a throwaway container on VM 160:
 - `python:3.12-slim` with `ruff>=0.6,<1`
-- `node:20` with `npm ci && npx tsc --noEmit && npx eslint .`
+- `node:22` with `npm ci && npx tsc --noEmit && npx eslint .`
 
 Run ruff on named files only, never `--fix` a directory.
 `apps/api/scripts/verify_deployment.py` runs on the NAS host's plain
