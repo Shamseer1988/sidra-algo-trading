@@ -12,7 +12,7 @@ from datetime import date, datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import CorporateEvent, ManualNews
+from app.db.models import CorporateEvent, ManualIdea, ManualNews
 from app.services.manual_desk import nse
 
 # A date withdrawn by NSE without a word still keeps the share out until it has passed.
@@ -22,6 +22,17 @@ DESK_LOCK = 0x51D7A002  # pg advisory lock: one change to the paper book, its id
 
 async def lock(session: AsyncSession) -> None:
     await session.execute(select(func.pg_advisory_xact_lock(DESK_LOCK)))
+
+
+def event(before: str | None, after: str, by: str, note: str, at: datetime) -> dict:
+    return {"at": at.isoformat(), "from": before, "to": after, "by": by, "note": note}
+
+
+def move(idea: ManualIdea, status: str, by: str, note: str, at: datetime) -> None:
+    """Change an idea's status and keep the change. Earlier lines are never edited."""
+    detail = dict(idea.detail or {})
+    detail["history"] = [*detail.get("history", []), event(idea.status, status, by, note, at)]
+    idea.status, idea.detail = status, detail
 
 
 def known_at(row: ManualNews) -> datetime:

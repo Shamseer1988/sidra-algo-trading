@@ -123,7 +123,7 @@ function HoldingCard({ row, isAdmin, onAsk }: { row: ManualHolding; isAdmin: boo
     <article className="rounded-md border border-slate-800 p-4 text-sm" data-testid={`holding-${row.symbol}`}>
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold text-white">{row.symbol} <span className="text-xs font-normal text-slate-400">{row.sector}</span></h3>
-        <span className="status-pill status-muted">{own ? "Own, at your broker" : "Paper"}</span>
+        <span className="status-pill status-muted">{own ? "Own, at your broker" : "Paper"}</span>{row.edited ? <span className="status-pill status-muted">Edited from AI plan</span> : null}
       </header>
       <p className="mt-3 break-words text-slate-300"><span className={`status-pill ${advice.pill}`}>{advice.label}</span> {row.advice?.why}</p>
       <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -278,7 +278,7 @@ export function OrdersTab({ isAdmin, onMessage }: Props) {
                 <thead><tr><th>Share</th><th>Order</th><th>Result</th><th>Quantity</th><th>Price</th><th>Day</th><th>Charges</th><th>Why</th></tr></thead>
                 <tbody>
                   {rows.map((row) => (
-                    <tr key={row.id}><td>{row.symbol}</td><td>{PURPOSE[row.purpose]}</td><td>{STATUS[row.status]}</td><td>{row.quantity}</td><td>{price(row.filled_price)}</td><td>{day(row.filled_on)}</td><td>{row.charges === null ? "—" : rupees(row.charges)}</td><td>{row.reason ?? "You approved it."}</td></tr>
+                    <tr key={row.id}><td>{row.symbol}{row.edited ? <><br /><span className="text-xs text-amber-300">Edited from AI plan</span></> : null}</td><td>{PURPOSE[row.purpose]}</td><td>{STATUS[row.status]}</td><td>{row.quantity}</td><td>{price(row.filled_price)}</td><td>{day(row.filled_on)}</td><td>{row.charges === null ? "—" : rupees(row.charges)}</td><td>{row.reason ?? "You approved it."}</td></tr>
                   ))}
                 </tbody>
               </table></div>

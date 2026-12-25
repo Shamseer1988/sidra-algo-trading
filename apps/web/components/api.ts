@@ -843,6 +843,10 @@ export type ManualDeskSettings = {
   invested_strong_percent: number;
   invested_range_percent: number;
   invested_weak_percent: number;
+  risk_multiplier_strong: number;
+  risk_multiplier_range: number;
+  risk_multiplier_narrow: number;
+  risk_multiplier_weak: number;
   max_turnover_percent: number;
   universe: "WATCHLIST" | "NIFTY200";
   candidates: number;
@@ -882,7 +886,7 @@ export type ManualIdea = {
   day: string;
   symbol: string;
   sector: string;
-  status: "PENDING" | "ACTIVE" | "TARGET" | "STOP" | "TIME" | "EXPIRED" | "REFUSED" | "WATCHING";
+  status: "PENDING" | "ACTIVE" | "TARGET" | "STOP" | "TIME" | "EXPIRED" | "REFUSED" | "WATCHING" | "REJECTED";
   entry_type: "MARKET" | "TRIGGER" | "LIMIT" | null;
   entry: number | null;
   stop: number | null;
@@ -905,12 +909,15 @@ export type ManualIdea = {
     news?: { id: string; day: string; headline: string; url: string | null }[];
     sources?: ManualSource[];
     setup_type?: string;
+    rejected?: { reason: ManualRejectReason; label: string; note: string };
+    revises?: string;
     morning?: { day: string; verdict: ManualVerdict; why: string; sources: ManualSource[]; suggested_entry?: ManualSuggestion | null };
     outcome?: { reason: string; entry_day: string | null; entry_price: number | null; exit_day: string | null; exit_price: number | null; last_close: number | null };
   };
 };
 /** KEEP, CAUTION and DROP are how checks made before 27 Dec 2026 said it. */
 export type ManualVerdict = "STILL_VALID" | "ENTRY_ADJUSTMENT" | "WAIT" | "CANCELLED" | "KEEP" | "CAUTION" | "DROP";
+export type ManualRejectReason = "RISK" | "SETUP" | "NEWS" | "SECTOR" | "CASH" | "OTHER";
 export type ManualSuggestion = { level: string; price: number };
 export type ManualRead = { state?: string; at?: string; count?: number; day?: string | null };
 export type ManualBrief = {
@@ -971,7 +978,7 @@ export type ManualScorecard = {
   refused: number;
   not_counted: number;
   versions: ManualScoreVersion[];
-  groups: Record<"ai" | "taken" | "left" | "your_ai_trades" | "your_own_trades" | "swing_desk", ManualScore>;
+  groups: Record<"ai" | "taken" | "left" | "rejected" | "your_ai_trades" | "your_edited_ai_trades" | "your_own_trades" | "swing_desk", ManualScore>;
 };
 export type ManualFundamentals = {
   day: string | null;
@@ -1005,6 +1012,7 @@ export type ManualReview = {
 };
 export type ManualHolding = {
   id: string;
+  edited?: boolean;
   source: "PAPER" | "OWN";
   symbol: string;
   sector: string;
@@ -1026,6 +1034,7 @@ export type ManualHolding = {
 };
 export type ManualOrder = {
   id: string;
+  edited?: boolean;
   symbol: string;
   purpose: "ENTRY" | "BOOK" | "EXIT" | "STOP" | "TARGET";
   order_type: ManualTicket["order_type"];
@@ -1231,6 +1240,7 @@ export const api = {
   resolveManualDrop: (id: string, body: { idea_id: string | null; brief_id: string; reason: string }) =>
     request<{ detail: string }>(`/manual-desk/drops/${id}/resolution`, { method: "POST", body: JSON.stringify(body) }),
   runManualAnalysis: (kind: ManualBrief["kind"]) => request<{ detail: string }>("/manual-desk/analysis", { method: "POST", body: JSON.stringify({ kind }) }),
+  rejectManualIdea: (id: string, body: { reason: ManualRejectReason; note: string }) => request<{ detail: string }>(`/manual-desk/ideas/${encodeURIComponent(id)}/reject`, { method: "POST", body: JSON.stringify(body) }),
   manualShares: () => request<ManualShare[]>("/manual-desk/shares"),
   manualBook: () => request<ManualBook>("/manual-desk/book"),
   reviewManualTicket: (ticket: ManualTicket) => request<ManualReview>("/manual-desk/ticket/review", { method: "POST", body: JSON.stringify(ticket) }),

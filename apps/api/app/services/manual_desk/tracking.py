@@ -10,20 +10,22 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import CorporateEvent, ManualIdea
-from app.services.manual_desk import facts, history, records
+from app.services.manual_desk import facts, history, records, rules
 from app.services.market_calculations import CompletedCandle
 from app.services.swing_backtest import CostModel
 from app.services.swing_data import adjustments, confirmed_adjustments_many, load_daily_many
+from app.services.trading_calendar import TradingCalendar
 
 PENDING, ACTIVE, REFUSED = "PENDING", "ACTIVE", "REFUSED"
 OPEN = (PENDING, ACTIVE)
+REJECTED = "REJECTED"  # turned down by a person; still followed, so the AI's record is not flattered
 VALID_WEEKDAYS = 5
 OLD_PRICES = "Made from the prices of an earlier day, so it is not counted."
 
@@ -39,7 +41,21 @@ class Outcome:
     r: Decimal | None = None
 
 
-def valid_until(day: date) -> date:
+def replayed(idea: ManualIdea) -> str:
+    """What the prices did with an idea, whether or not a person rejected it."""
+    if idea.status != REJECTED:
+        return idea.status
+    return (idea.detail.get("outcome") or {}).get("status", PENDING)
+
+
+def valid_until(day: date, calendar: TradingCalendar | None = None) -> date:
+    """The fifth trading day after ``day``; the fifth weekday where the calendar cannot say."""
+    if calendar is not None:
+        found, left = day, VALID_WEEKDAYS
+        for _ in range(VALID_WEEKDAYS * 6):
+            found += timedelta(days=1)
+            if calendar.session_for(found) is not None and not (left := left - 1):
+                return found
     left = VALID_WEEKDAYS
     while left:
         day += timedelta(days=1)
@@ -86,6 +102,8 @@ def replay(
                 continue
             if price <= stop or price >= target:
                 return Outcome("EXPIRED", "It opened past the stop or the target, so it was not bought.")
+            if price > entry and rules.reward(price, stop, target, quantity, costs) < rules.MIN_GAP_REWARD:
+                return Outcome("EXPIRED", "It opened so far above the entry that the target paid under 1.2 times.")
             filled = (i, bar.session_date, price)
         if bar.low <= stop:
             return closed("STOP", "Stop reached.", bar, stop if entry_day else min(stop, bar.open))
@@ -140,8 +158,11 @@ def follow(
 async def update(session: AsyncSession, recent: Mapping[str, list[CompletedCandle]] | None = None) -> int:
     """Replay every open buy idea. The caller commits. ``recent`` is ``history.recent_candles``."""
     await records.lock(session)  # the morning check writes to the same rows
-    query = select(ManualIdea).where(ManualIdea.list_name == "BUY", ManualIdea.status.in_(OPEN))
-    ideas = (await session.scalars(query.execution_options(populate_existing=True))).all()
+    query = select(ManualIdea).where(
+        ManualIdea.list_name == "BUY", or_(ManualIdea.status.in_(OPEN), ManualIdea.status == REJECTED)
+    )
+    found = await session.scalars(query.execution_options(populate_existing=True))
+    ideas = [idea for idea in found.all() if replayed(idea) in OPEN]
     if not ideas:
         return 0
     tokens = list({idea.instrument_token for idea in ideas})
@@ -160,8 +181,9 @@ async def update(session: AsyncSession, recent: Mapping[str, list[CompletedCandl
             target=idea.target_price,
             quantity=int(detail.get("quantity", 1)),
         )
-        idea.status, idea.outcome_r = outcome.status, outcome.r
+        idea.outcome_r = outcome.r
         detail["outcome"] = {
+            "status": outcome.status,
             "reason": outcome.reason,
             "split_factor": float(factor),
             "entry_day": outcome.entry_day and outcome.entry_day.isoformat(),
@@ -171,4 +193,6 @@ async def update(session: AsyncSession, recent: Mapping[str, list[CompletedCandl
             "last_close": last and round(float(last), 2),
         }
         idea.detail = detail
+        if idea.status not in (REJECTED, outcome.status):
+            records.move(idea, outcome.status, "prices", outcome.reason, datetime.now(UTC))
     return len(ideas)

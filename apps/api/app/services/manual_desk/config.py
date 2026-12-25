@@ -32,6 +32,11 @@ class ManualDeskSettings(BaseModel):
     invested_strong_percent: float = Field(default=90, ge=0, le=100)
     invested_range_percent: float = Field(default=50, ge=0, le=100)
     invested_weak_percent: float = Field(default=20, ge=0, le=100)
+    # The part of the usual risk a new trade may carry, by market (approved 25 Dec 2026).
+    risk_multiplier_strong: float = Field(default=1.0, ge=0, le=1)
+    risk_multiplier_range: float = Field(default=0.67, ge=0, le=1)
+    risk_multiplier_narrow: float = Field(default=0.33, ge=0, le=1)
+    risk_multiplier_weak: float = Field(default=0.0, ge=0, le=1)
     # One order against the share's average daily traded value.
     max_turnover_percent: float = Field(default=1, ge=0.1, le=5)
     # What is looked at, and how much of it reaches the AI.
@@ -52,6 +57,13 @@ class ManualDeskSettings(BaseModel):
             raise ValueError("The limit for one share cannot be more than the limit for one sector.")
         if not self.invested_weak_percent <= self.invested_range_percent <= self.invested_strong_percent:
             raise ValueError("Invested limits must not rise as the market weakens (strong, then range, then weak).")
+        if not (
+            self.risk_multiplier_weak
+            <= self.risk_multiplier_narrow
+            <= self.risk_multiplier_range
+            <= self.risk_multiplier_strong
+        ):
+            raise ValueError("The risk taken must not rise as the market weakens.")
         return self
 
 

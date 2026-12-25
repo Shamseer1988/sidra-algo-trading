@@ -202,10 +202,12 @@ class Checked:
     notes: list[str] = field(default_factory=list)
 
 
-def quantity(desk: ManualDeskSettings, entry: Decimal, stop: Decimal, turnover_crore: float) -> int:
+def quantity(
+    desk: ManualDeskSettings, entry: Decimal, stop: Decimal, turnover_crore: float, multiplier: float = 1.0
+) -> int:
     """The smallest of: the risk, the one-share limit and the part of a day's trading."""
     capital = as_decimal(desk.capital)
-    risk = capital * as_decimal(desk.risk_per_trade_percent) / 100 / (entry - stop)
+    risk = capital * as_decimal(desk.risk_per_trade_percent) * as_decimal(multiplier) / 100 / (entry - stop)
     size = capital * as_decimal(desk.max_position_percent) / 100 / entry
     trading = as_decimal(turnover_crore) * 10_000_000 * as_decimal(desk.max_turnover_percent) / 100 / entry
     return int(min(risk, size, trading).to_integral_value(ROUND_DOWN))
@@ -215,15 +217,21 @@ def reward(plan: Plan, quantity: int) -> Decimal:
     return rules.reward(plan.entry, plan.stop, plan.target, quantity)
 
 
-def check_pick(answer: Pick, share: dict, desk: ManualDeskSettings, results_as_of: str | None = None) -> Checked:
+def check_pick(
+    answer: Pick,
+    share: dict,
+    desk: ManualDeskSettings,
+    results_as_of: str | None = None,
+    market: str = "STRONG",
+) -> Checked:
     """Turn level ids into prices and refuse what breaks a rule."""
-    found = _checked(answer, share, desk, results_as_of)
+    found = _checked(answer, share, desk, results_as_of, market)
     if "setups" in share and answer.setup_type not in share["setups"]:
         found.notes.append(f"Code does not see a {answer.setup_type} setup on this chart today.")
     return found
 
 
-def _checked(answer: Pick, share: dict, desk: ManualDeskSettings, results_as_of: str | None) -> Checked:
+def _checked(answer: Pick, share: dict, desk: ManualDeskSettings, results_as_of: str | None, market: str) -> Checked:
     levels = share["levels"]
     missing = [name for name in (answer.entry_level, answer.stop_level, answer.target_level) if name not in levels]
     if missing:
@@ -235,7 +243,9 @@ def _checked(answer: Pick, share: dict, desk: ManualDeskSettings, results_as_of:
     kind = "MARKET" if entry == close else "TRIGGER" if entry > close else "LIMIT"
     plan = Plan(kind, entry, stop, target)
     found = Checked(share, answer, plan)
-    size = quantity(desk, entry, stop, share["turnover_crore"]) if stop < entry else 0
+    # Where new purchases are stopped the idea is still sized in full, so that it can be followed.
+    multiplier = rules.risk_multiplier(desk, market)
+    size = quantity(desk, entry, stop, share["turnover_crore"], multiplier or 1.0) if stop < entry else 0
     if stop < entry < target and size < 1:
         found.refused.append("One share is already more than the limits allow.")
         return found
@@ -246,6 +256,10 @@ def _checked(answer: Pick, share: dict, desk: ManualDeskSettings, results_as_of:
     if MIN_REWARD <= pays < 2:
         found.notes.append(f"The target pays {pays:.2f} times the risk, less than the usual 2.")
     found.plan = Plan(kind, entry, stop, target, size, pays)
+    if multiplier == 0:
+        found.notes.append(f"No new purchase now: {rules.REGIMES[market]}.")
+    elif multiplier < 1:
+        found.notes.append(f"Sized at {multiplier:g} of the usual risk: {rules.REGIMES[market]}.")
     pledged = (share.get("fundamentals") or {}).get("pledged_percent", 0)
     if pledged >= PLEDGE_NOTE:
         found.notes.append(f"{pledged:g}% of the promoters' shares are pledged.")
@@ -286,7 +300,7 @@ def check(
                     )
                 continue
             seen.add(pick.symbol)
-            found = check_pick(pick, share, desk, facts.get("results_as_of"))
+            found = check_pick(pick, share, desk, facts.get("results_as_of"), rules.regime(facts.get("market")))
             if group is results[0] and pick.symbol in still_open:
                 found.refused.append("An earlier idea in this share is still open.")
             if sum(not row.refused for row in group) >= most:

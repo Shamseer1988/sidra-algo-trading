@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 import structlog
 from sqlalchemy import select
@@ -54,7 +55,6 @@ ADVISED = {BOOK: "consider booking half.", EXIT: "consider selling."}
 COSTS = CostModel()
 
 
-STANCE_AGE = timedelta(days=7)  # an older reading of the market is no reading
 MIN_BARS = 63  # what facts.measure needs
 lock = records.lock
 
@@ -63,18 +63,23 @@ def order_price(order: ManualOrder) -> Decimal | None:
     return order.trigger_price or order.limit_price
 
 
-async def stance(session: AsyncSession, today: date, before: datetime | None = None) -> tuple[str, str | None]:
-    """The measured market state of the last analysis. Without a recent one the weakest is assumed."""
-    query = select(ManualBrief).where(
-        ManualBrief.kind.in_(("DAILY", "WEEKLY")), ManualBrief.session_date >= today - STANCE_AGE
-    )
+async def stance(
+    session: AsyncSession, today: date, calendar: TradingCalendar, before: datetime | None = None
+) -> tuple[str, str, str | None]:
+    """The measured market state of the last analysis, and the regime the risk rule takes from it.
+
+    Without an analysis of the last three trading days the weakest is assumed.
+    """
+    since = rules.sessions_back(calendar, today, rules.STANCE_SESSIONS)
+    query = select(ManualBrief).where(ManualBrief.kind.in_(("DAILY", "WEEKLY")), ManualBrief.session_date >= since)
     if before:
         query = query.where(ManualBrief.started_at < before)
     for brief in (await session.scalars(query.order_by(ManualBrief.started_at.desc()).limit(10))).all():
-        found = ((brief.facts or {}).get("market") or {}).get("stance")
-        if found in ("STRONG", "RANGE", "WEAK"):
-            return found, None
-    return "WEAK", "No analysis in the last 7 days, so the limit for a weak market is used."
+        market = (brief.facts or {}).get("market") or {}
+        if (found := market.get("stance")) in ("STRONG", "RANGE", "WEAK"):
+            return found, rules.regime(market), None
+    note = f"No analysis in the last {rules.STANCE_SESSIONS} trading days, so the market is treated as weak."
+    return "WEAK", "WEAK", note
 
 
 def invested_limit(desk: config.ManualDeskSettings, market: str) -> Decimal:
@@ -84,6 +89,12 @@ def invested_limit(desk: config.ManualDeskSettings, market: str) -> Decimal:
         "WEAK": desk.invested_weak_percent,
     }[market]
     return Decimal(str(desk.capital)) * Decimal(str(percent)) / 100
+
+
+def edited_order(idea: ManualIdea, order_id: UUID) -> bool:
+    """The order was not placed on the AI's own numbers."""
+    ticket = (idea.detail or {}).get("ticket") or {}
+    return ticket.get("order_id") == str(order_id) and bool(ticket.get("edited"))
 
 
 async def superseded(session: AsyncSession, idea: ManualIdea, before: datetime | None = None) -> bool:
@@ -256,7 +267,11 @@ class _Share:
             initial_stop=order.stop_price,
             realized_pnl=Decimal("0"),
             charges=charges,
-            detail={"through": day.isoformat(), "holding_days": idea.detail.get("holding_days") if idea else None},
+            detail={
+                "through": day.isoformat(),
+                "holding_days": idea.detail.get("holding_days") if idea else None,
+                "edited": bool(idea and edited_order(idea, order.id)),
+            },
         )
         note_change(position, bar.opened_at, order.stop_price, order.target_price)
         self.session.add(position)
@@ -435,6 +450,7 @@ async def _decide(
     lines: list[rules.Line],
     month: float,
     limit: Decimal,
+    market: str,
 ) -> Decimal | None:
     """The price one waiting order is bought at in this session, or None; an order that may not be is marked.
 
@@ -504,6 +520,7 @@ async def _decide(
         order.stop_price,
         order.quantity,
         measured["turnover_crore"],
+        market,
     )[1]
     if reasons:
         _hold_order(order, " ".join(reasons))
@@ -536,7 +553,16 @@ async def _entries(
     if last and any(order.instrument_token not in bars for order in due):
         return False
     lines, month = await _snapshot(session, day)
-    limit = invested_limit(desk, (await stance(session, day, gate.opens))[0])
+    # The month's loss stop ends every waiting purchase, whether or not its price is reached.
+    loss_stop = Decimal(str(desk.capital)) * Decimal(str(desk.monthly_loss_stop_percent)) / 100
+    if Decimal(str(month)) <= -loss_stop:
+        for order in due:
+            if order.reason != YOU_CANCELLED:
+                order.reason = "This month's loss stop was reached, so it was cancelled."
+            order.status = CANCELLED
+        return True
+    kind, market, _ = await stance(session, day, calendar, gate.opens)
+    limit = invested_limit(desk, kind)
     reserved: list[rules.Line] = []  # older orders that go on waiting keep their room
     for order in sorted(due, key=lambda row: (row.submitted_at, str(row.id))):
         bar = bars.get(order.instrument_token)
@@ -546,7 +572,7 @@ async def _entries(
         if await session.scalar(select(ManualFill.id).where(ManualFill.order_id == order.id).limit(1)):
             continue
         share = shares[order.instrument_token]
-        price = await _decide(session, desk, share, order, bar, gate, lines + reserved, month, limit)
+        price = await _decide(session, desk, share, order, bar, gate, lines + reserved, month, limit, market)
         if price is not None:
             await share._buy(order, bar, price)
             lines.append(_line(order, price))
@@ -647,9 +673,80 @@ async def play(
     return events
 
 
+RECHECK = timedelta(days=10)
+CLOSE_ENOUGH = Decimal("0.005")  # half a percent: more than a rounding difference
+
+
+async def reconcile(session: AsyncSession, today: date) -> list[str]:
+    """Compare recent paper fills with the official daily candles now stored. The caller commits.
+
+    A fill made on an evening's provisional candle is never rewritten: a difference
+    is noted on the holding for a person to judge, and said once.
+    """
+    await lock(session)
+    since = today - RECHECK
+    query = select(ManualPosition).where(
+        ManualPosition.source == PAPER,
+        (ManualPosition.status == OPEN) | (ManualPosition.exit_date >= since),
+    )
+    positions = list((await session.scalars(query)).all())
+    if not positions:
+        return []
+    fills = (
+        await session.execute(
+            select(ManualFill, ManualOrder)
+            .join(ManualOrder, ManualOrder.id == ManualFill.order_id)
+            .where(ManualFill.position_id.in_([row.id for row in positions]), ManualFill.session_date >= since)
+        )
+    ).all()
+    tokens = list({row.instrument_token for row in positions})
+    stored = await load_daily_many(session, tokens, from_date=since)
+    confirmed = await confirmed_adjustments_many(session, tokens)
+    events: list[str] = []
+    for position in positions:
+        # After a split or bonus the two are in different share counts and cannot be compared.
+        if adjustments(stored[position.instrument_token], confirmed[position.instrument_token]):
+            continue
+        official = {bar.session_date: bar for bar in stored[position.instrument_token]}
+        found: dict[str, str] = {}
+        for fill, order in fills:
+            bar = official.get(fill.session_date)
+            if fill.position_id != position.id or bar is None:
+                continue
+            day, slack = fill.session_date, fill.price * CLOSE_ENOUGH
+            side = "Bought" if order.side == "BUY" else "Sold"
+            if not bar.low - slack <= fill.price <= bar.high + slack:
+                found[str(fill.id)] = (
+                    f"{side} at {fill.price:,.2f} on {day:%d %b}; the official day ran {bar.low:,.2f} "
+                    f"to {bar.high:,.2f}."
+                )
+            elif order.side == "BUY" and order.order_type == "MARKET" and abs(fill.price - bar.open) > slack:
+                found[str(fill.id)] = (
+                    f"Bought at {fill.price:,.2f} on {day:%d %b}; the official opening price was {bar.open:,.2f}."
+                )
+        if position.status == OPEN:
+            through = date.fromisoformat(position.detail["through"])
+            for day, bar in sorted(official.items()):
+                if not position.entry_date <= day <= through:
+                    continue
+                stop = _levels(position, bar.opened_at)[0]
+                if stop and bar.low <= stop:
+                    found[f"stop:{day}"] = f"The official low of {day:%d %b} reached the stop, but it was not sold."
+        noted = position.detail.get("eod_flags", {})
+        if new := {key: text for key, text in found.items() if key not in noted}:
+            position.detail = {**position.detail, "eod_flags": {**noted, **new}}
+            events += [f"{position.symbol}: check this against the official prices. {text}" for text in new.values()]
+    return events
+
+
 async def settle(settings: Settings, now: datetime | None = None) -> date | None:
     """Play the sessions that have finished since the last run. Does nothing in market hours."""
     now = now or datetime.now(MARKET_TIMEZONE)
+    async with SessionLocal() as session:
+        differences = await reconcile(session, now.date())
+        await session.commit()
+    if differences:
+        await notify.send(settings, notify.paper_text(differences))
     async with SessionLocal() as session:
         orders, positions = await pending_orders(session), await open_positions(session)
         through = await played_through(session)

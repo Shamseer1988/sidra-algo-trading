@@ -14,7 +14,9 @@ const GROUPS: [keyof ManualScorecard["groups"], string, string][] = [
   ["ai", "All the AI's ideas", "Followed by rule, taken or not"],
   ["taken", "Ideas you took", "The idea's own result"],
   ["left", "Ideas you left", "If these do better, your choosing costs money"],
-  ["your_ai_trades", "Your trades on the AI's shares", "With your own entry, size and exit"],
+  ["rejected", "Ideas you rejected", "What the prices did with them"],
+  ["your_ai_trades", "Your trades on the AI's plan", "Bought with the plan's own numbers"],
+  ["your_edited_ai_trades", "Your trades, edited from the plan", "You changed entry, stop, target or size"],
   ["your_own_trades", "Your own trades", "Shares you chose yourself"],
   ["swing_desk", "Swing desk", "The app's rule-based paper trades from the same days"],
 ];
