@@ -571,8 +571,10 @@ async def _accept(session: AsyncSession, settings: Settings, brief: ManualBrief,
         await _store_ideas(session, await runtime_calendar(settings), brief, ideas, watch, desk)
         offered = {share["symbol"] for share in brief.facts["shares"]}
         known = offered | {row["symbol"] for row in brief.facts["previous_watch"]}
+        # The weakest shares are sent apart from the offered ones, and are the ones most likely to be named here.
+        weakest = {row["symbol"] for row in brief.facts.get("weak_shares", [])}
         result["why_so_few"] = answer.why_so_few
-        result["weak"] = [row.model_dump() for row in answer.weak if row.symbol in offered]
+        result["weak"] = [row.model_dump() for row in answer.weak if row.symbol in offered | weakest]
         result["removed"] = [row.model_dump() for row in answer.removed if row.symbol in known]
     result["links"] = await _check_links(answer)
     brief.result = result
