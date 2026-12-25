@@ -699,7 +699,10 @@ class MarketCalculationPersistenceService:
             )
             return
 
-        if self._rolling.has_bar(candle.instrument_token, candle.session_date, candle.opened_at):
+        # A real candle for a minute already written off as quiet is stored and
+        # counted, but too late to act on.
+        late = self._rolling.is_quiet_bar(candle.instrument_token, candle.session_date, candle.opened_at)
+        if not late and self._rolling.has_bar(candle.instrument_token, candle.session_date, candle.opened_at):
             return
 
         quality_snapshot = await self._data_quality.observe_completed(candle) if self._data_quality else None
@@ -766,6 +769,8 @@ class MarketCalculationPersistenceService:
                     json.dumps({**self._rolling.telemetry(), "updated_at": datetime.now(UTC).isoformat()}),
                     ex=60 * 60 * 18,
                 )
+        if late:
+            return
         if self._settings.market_regime_enabled:
             await self._update_market_regime(candle, values)
         await self._update_day_type(candle, values)

@@ -405,6 +405,13 @@ class RollingIndicatorEngine:
         state = self._states.get(instrument_token)
         return state is not None and state.session_date == session_date and opened_at in state.seen_opened_at
 
+    def is_quiet_bar(self, instrument_token: str, session_date: date, opened_at: datetime) -> bool:
+        """Whether this minute is held only as a synthetic zero-volume carry-forward."""
+        state = self._states.get(instrument_token)
+        if state is None or state.session_date != session_date:
+            return False
+        return any(item.opened_at == opened_at and item.is_synthetic for item in state.candles)
+
     def set_daily_context(
         self,
         instrument_token: str,
@@ -519,6 +526,12 @@ class RollingIndicatorEngine:
         if self._valid_session_bar(candle):
             if candle.is_synthetic:
                 self._synthetic_updates += 1
+            elif self.is_quiet_bar(candle.instrument_token, session_date, candle.opened_at):
+                # The real candle arrived after its minute was written off as quiet.
+                state.candles = [candle if item.opened_at == candle.opened_at else item for item in state.candles]
+                state.reset_accumulators()
+                for item in state.candles:
+                    state.apply_bar(item, tod_baseline)
             if candle.opened_at not in state.seen_opened_at:
                 state.seen_opened_at.add(candle.opened_at)
                 if state.last_opened_at is not None and candle.opened_at < state.last_opened_at:

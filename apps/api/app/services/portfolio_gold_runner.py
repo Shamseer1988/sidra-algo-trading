@@ -62,6 +62,8 @@ def lot_takes(
     for lot in lots:
         if remaining <= 0:
             break
+        if lot.status == "CLOSED":  # sold earlier in this month's run, e.g. for April tax
+            continue
         now = pd.shares_now(lot.quantity, lot.buy_date, events, day)
         if now <= 0:
             continue
