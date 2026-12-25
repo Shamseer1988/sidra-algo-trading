@@ -376,6 +376,19 @@ async def _reply(settings, job: dict, **message) -> dict:  # noqa: ANN001
         return await briefs.view(session, settings)
 
 
+async def test_a_stay_away_share_named_from_the_weakest_list_is_kept(desk):
+    await _ready(desk)
+    await briefs.start(desk, "DAILY")
+    job = await _job(desk)
+    async with SessionLocal() as session:
+        brief = await session.get(ManualBrief, UUID(job["brief_id"]))
+        brief.facts = {**brief.facts, "weak_shares": [{"symbol": "DOWNER"}]}  # not among the offered shares
+        await session.commit()
+    weak = [{"symbol": "DOWNER", "why": "Falling."}, {"symbol": "INVENTED", "why": "On no list."}]
+    view = await _reply(desk, job, ok=True, output=_answer(weak=weak))
+    assert [row["symbol"] for row in view["last_run"]["result"]["weak"]] == ["DOWNER"]
+
+
 async def test_one_analysis_from_facts_to_followed_ideas(desk):
     await _ready(desk)
     async with SessionLocal() as session:
