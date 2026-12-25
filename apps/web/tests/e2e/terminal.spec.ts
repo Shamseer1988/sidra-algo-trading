@@ -5181,17 +5181,28 @@ const MANUAL_SETTINGS = {
   enabled: false, capital: 500000, risk_per_trade_percent: 0.75, max_position_percent: 20, max_sector_percent: 30, max_open_risk_percent: 4,
   monthly_loss_stop_percent: 6, max_positions: 7, invested_strong_percent: 90, invested_range_percent: 50, invested_weak_percent: 20,
   risk_multiplier_strong: 1, risk_multiplier_range: 0.67, risk_multiplier_narrow: 0.33, risk_multiplier_weak: 0,
-  max_turnover_percent: 1, universe: "WATCHLIST", candidates: 40, max_ideas: 5, max_holding_days: 15, ai_model: "claude-sonnet-5-6", ai_web_search: true, telegram: true,
+  max_turnover_percent: 1, slippage_bps: 0, universe: "WATCHLIST", candidates: 40, max_ideas: 5, max_holding_days: 15, ai_model: "claude-sonnet-5-6", ai_web_search: true, telegram: true,
 };
-const SCORE = { count: 6, won: 2, average: -0.12, total: -0.72, best: 1.9, worst: -1.1, range: null };
-const NO_SCORE = { count: 0, won: 0, average: null, total: 0, best: null, worst: null, range: null };
+const SCORE = { count: 6, won: 2, average: -0.12, total: -0.72, best: 1.9, worst: -1.1, range: null, win_rate: 33.3, average_win: 1.4, average_loss: -0.88, profit_factor: 0.8 };
+const NO_SCORE = { count: 0, won: 0, average: null, total: 0, best: null, worst: null, range: null, win_rate: null, average_win: null, average_loss: null, profit_factor: null };
 const MANUAL_VERSION = {
   model: "claude-sonnet-5-6", prompt: "2026-12-24.2", first: "2026-12-28", last: "2027-01-08", ideas: 14, ends: { TARGET: 2, STOP: 4, PENDING: 3, ACTIVE: 2, EXPIRED: 3 }, results: SCORE,
   confidence: [{ level: "HIGH", ...NO_SCORE }, { level: "MEDIUM", ...SCORE }, { level: "LOW", ...NO_SCORE }],
   against: { others: { count: 4, ideas: 0.2, yardstick: 0.05 }, nifty: { count: 6, ideas: -0.6, yardstick: 0.4 } },
   progress: { trades: 6, enough_trades: 100, days: 14, enough_days: 91, ready: false },
+  fingerprint: "1a2b3c4d",
+  curve: [{ day: "2026-12-29", total: -1.05 }, { day: "2026-12-31", total: 0.85 }, { day: "2027-01-05", total: -0.72 }],
+  max_drawdown: 1.57,
+  excursion: { count: 6, mfe: 0.9, mae: -0.7, winners_mae: -0.35, losers_mfe: 0.6 },
+  open: { count: 3, average: 0.2, total: 0.6 },
+  cohorts: [{ week: "2026-12-28", ideas: 9, finished: 4, average: -0.2, open: 3, open_average: 0.2 }],
+  breakdowns: {
+    setup: [{ name: "BREAKOUT_20D", ...SCORE }], sector: [{ name: "IT", ...SCORE }],
+    regime: [{ name: "RANGE", ...SCORE }], morning: [{ name: "STILL_VALID", ...SCORE }],
+  },
 };
 const MANUAL_SCORECARD = {
+  drift: { count: 2, entry_bps: 4.5, r: -0.03 },
   since: "2026-12-24", refused: 2, not_counted: 1, versions: [MANUAL_VERSION, { ...MANUAL_VERSION, prompt: "2026-12-24.1", first: "2026-12-24", last: "2026-12-24", ideas: 3 }],
   groups: { ai: SCORE, taken: SCORE, left: NO_SCORE, rejected: NO_SCORE, your_ai_trades: { ...SCORE, rupees: -2150 }, your_edited_ai_trades: { ...NO_SCORE, rupees: 0 }, your_own_trades: { ...NO_SCORE, rupees: 0 }, swing_desk: SCORE },
 };
@@ -5319,6 +5330,10 @@ test.describe("Manual Desk", () => {
     await expect(page.getByTestId("manual-score-against")).toContainText("+0.05R");
     await expect(page.getByTestId("manual-score-groups")).toContainText("−₹2,150");
     await expect(page.getByTestId("manual-score-versions")).toContainText("2026-12-24.1");
+    await expect(page.getByTestId("manual-score-quality")).toContainText("33.3%");
+    await expect(page.getByTestId("manual-score-curve")).toContainText("−0.72R");
+    await expect(page.getByTestId("manual-score-cohorts")).toContainText("28 Dec 2026");
+    await expect(page.getByTestId("manual-score-breakdowns")).toContainText("breakout 20d");
     await shot(page, "manual-scorecard");
     const enough = { ...MANUAL_VERSION, results: { ...SCORE, count: 120, average: 0.3, range: [0.1, 0.5] }, progress: { ...MANUAL_VERSION.progress, trades: 120, days: 100, ready: true }, against: { ...MANUAL_VERSION.against, others: { count: 120, ideas: 0.3, yardstick: 0.35 } } };
     await page.route("**/api/v1/manual-desk/scorecard", (route: Route) => route.fulfill({ json: { ...MANUAL_SCORECARD, versions: [enough] } }));

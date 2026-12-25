@@ -34,7 +34,7 @@ const VERDICT = {
 };
 const SOURCE_NAME: Record<string, string> = { filings: "Filings", fii_dii: "FII / DII", deals: "Bulk and block deals", surveillance: "ASM / GSM / ESM", results: "Results dates" };
 const CHECKED = { ...VERDICT, NOT_CHECKED: { label: "Not checked", pill: "status-bad" } };
-const ENDED: Partial<Record<ManualIdea["status"], string>> = { TARGET: "Target", STOP: "Stop", TIME: "Time up", EXPIRED: "Not bought", REJECTED: "Rejected" };
+const ENDED: Partial<Record<ManualIdea["status"], string>> = { TARGET: "Target", STOP: "Stop", TIME: "Time up", EXPIRED: "Not bought", REJECTED: "Rejected", UNRESOLVED: "Unresolved" };
 const REJECT_REASONS: [ManualRejectReason, string][] = [
   ["RISK", "Too risky"], ["SETUP", "Do not trust the setup"], ["NEWS", "News about the company or market"],
   ["SECTOR", "Enough in this sector"], ["CASH", "No money for it"], ["OTHER", "Another reason"],
@@ -362,6 +362,36 @@ function RejectIdea({ idea, onMessage, onRejected }: { idea: ManualIdea; onMessa
   );
 }
 
+/** Where the last close sits between what is lost and what is aimed for. */
+function Ladder({ stop, close, entry, target }: { stop: number; close: number; entry: number; target: number }) {
+  const low = Math.min(stop, close);
+  const span = Math.max(target, close) - low;
+  if (span <= 0) return null;
+  const at = (price: number) => `${((price - low) / span) * 100}%`;
+  return (
+    <div className="mt-3" role="img" aria-label={`Stop ${formatPrice(stop)}, last close ${formatPrice(close)}, entry ${formatPrice(entry)}, target ${formatPrice(target)}`} data-testid="manual-ladder">
+      <div className="relative h-2 rounded-full bg-slate-800">
+        <div className="absolute h-full rounded-l-full bg-rose-400/50" style={{ left: at(stop), width: `calc(${at(entry)} - ${at(stop)})` }} />
+        <div className="absolute h-full rounded-r-full bg-emerald-400/50" style={{ left: at(entry), width: `calc(${at(target)} - ${at(entry)})` }} />
+        <span className="absolute -top-1 h-4 w-0.5 bg-slate-200" style={{ left: at(entry) }} />
+        <span className="absolute -top-0.5 h-3 w-3 -translate-x-1/2 rounded-full border-2 border-slate-900 bg-sky-300" style={{ left: at(close) }} />
+      </div>
+      <p className="mt-1 flex justify-between text-xs text-slate-400"><span>Stop</span><span>Dot: last close. Line: entry.</span><span>Target</span></p>
+    </div>
+  );
+}
+
+function Badges({ idea }: { idea: ManualIdea }) {
+  const { detail } = idea;
+  const badges = [
+    detail.setup_type ? detail.setup_type.replaceAll("_", " ").toLowerCase() : null,
+    typeof detail.rs_3m === "number" ? `3 months vs NIFTY ${signed(detail.rs_3m)}` : null,
+    detail.results_on ? `Results ${day(detail.results_on)}` : "No results date known",
+    `Prices of ${day(idea.day)}`,
+  ].filter(Boolean);
+  return <p className="mt-2 flex flex-wrap gap-1">{badges.map((badge) => <span key={badge} className="status-pill status-muted">{badge}</span>)}</p>;
+}
+
 function IdeaCard({ idea, action }: { idea: ManualIdea; action: ReactNode }) {
   const { detail } = idea;
   const amount = (idea.entry ?? 0) * detail.quantity;
@@ -374,6 +404,7 @@ function IdeaCard({ idea, action }: { idea: ManualIdea; action: ReactNode }) {
         <h3 className="font-semibold text-white">{idea.symbol} <span className="text-xs font-normal text-slate-400">{idea.sector}</span></h3>
         <span className={`status-pill ${idea.status === "ACTIVE" ? "status-good" : "status-muted"}`}>{idea.status === "ACTIVE" ? "Entry reached" : "Waiting for entry"}</span>
       </header>
+      <Badges idea={idea} />
       <p className="mt-3 text-slate-200">
         {idea.entry_type ? ENTRY[idea.entry_type] : null} <b>{formatPrice(idea.entry ?? 0)}</b>
         <span className="text-slate-400">, until {day(idea.valid_until)}. Last close when given: {formatPrice(detail.close)}.</span>
@@ -384,6 +415,7 @@ function IdeaCard({ idea, action }: { idea: ManualIdea; action: ReactNode }) {
         <Fact label="Size">{detail.quantity} shares<br /><span className="text-xs text-slate-400">{rupees(amount)}, {((amount / detail.capital) * 100).toFixed(1)}% of capital</span></Fact>
         <Fact label="Risk">{rupees(risk)}<br /><span className="text-xs text-slate-400">target pays {detail.reward?.toFixed(1)}×</span></Fact>
       </dl>
+      {idea.entry !== null && idea.stop !== null && idea.target !== null ? <Ladder stop={idea.stop} close={detail.close} entry={idea.entry} target={idea.target} /> : null}
       {morning ? <p className="mt-3 break-words"><span className={`status-pill ${VERDICT[morning.verdict].pill}`}>{VERDICT[morning.verdict].label}</span> <span className="text-slate-300">{day(morning.day)}: {morning.why}{morning.suggested_entry ? ` Another entry: ${formatPrice(morning.suggested_entry.price)} (${morning.suggested_entry.level}).` : ""}</span></p> : null}
       <dl className="mt-3 space-y-2 break-words text-slate-300">
         <div><dt className="inline font-semibold">Why: </dt><dd className="inline">{detail.why}</dd></div>

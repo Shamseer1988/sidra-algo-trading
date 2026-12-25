@@ -263,6 +263,16 @@ async def _add(session: AsyncSession, kind: str, day: date, **values: Any) -> Ma
     return brief
 
 
+def fingerprint(desk: config.ManualDeskSettings) -> str:
+    """What, beside the model and the instructions, decides which ideas come and how they are scored.
+
+    A change starts a new count on the scorecard.
+    """
+    chosen = ("universe", "candidates", "max_ideas", "max_holding_days", "ai_web_search", "slippage_bps")
+    said = json.dumps([facts.SHEET_VERSION, *(getattr(desk, name) for name in chosen)])
+    return hashlib.sha256(said.encode()).hexdigest()[:8]
+
+
 def _now() -> datetime:
     return datetime.now(MARKET_TIMEZONE)
 
@@ -331,7 +341,9 @@ async def _start(settings: Settings, kind: str) -> UUID | None:
             "prompt": asked,
             "prompt_sha256": hashlib.sha256(f"{analysis.SYSTEM}\n{asked}".encode()).hexdigest(),
         }
-        brief = await _add(session, kind, day, status=QUEUED, model=desk.ai_model, facts=sheet, result={"audit": audit})
+        # Kept after the prompt is made: the AI is not shown it.
+        kept = {**sheet, "fingerprint": fingerprint(desk)}
+        brief = await _add(session, kind, day, status=QUEUED, model=desk.ai_model, facts=kept, result={"audit": audit})
         job = {
             "brief_id": str(brief.id),
             "queued_at": datetime.now(UTC).isoformat(),

@@ -847,6 +847,7 @@ export type ManualDeskSettings = {
   risk_multiplier_range: number;
   risk_multiplier_narrow: number;
   risk_multiplier_weak: number;
+  slippage_bps: number;
   max_turnover_percent: number;
   universe: "WATCHLIST" | "NIFTY200";
   candidates: number;
@@ -886,7 +887,7 @@ export type ManualIdea = {
   day: string;
   symbol: string;
   sector: string;
-  status: "PENDING" | "ACTIVE" | "TARGET" | "STOP" | "TIME" | "EXPIRED" | "REFUSED" | "WATCHING" | "REJECTED";
+  status: "PENDING" | "ACTIVE" | "TARGET" | "STOP" | "TIME" | "EXPIRED" | "REFUSED" | "WATCHING" | "REJECTED" | "UNRESOLVED";
   entry_type: "MARKET" | "TRIGGER" | "LIMIT" | null;
   entry: number | null;
   stop: number | null;
@@ -909,6 +910,8 @@ export type ManualIdea = {
     news?: { id: string; day: string; headline: string; url: string | null }[];
     sources?: ManualSource[];
     setup_type?: string;
+    rs_3m?: number | null;
+    results_on?: string | null;
     rejected?: { reason: ManualRejectReason; label: string; note: string };
     revises?: string;
     morning?: { day: string; verdict: ManualVerdict; why: string; sources: ManualSource[]; suggested_entry?: ManualSuggestion | null };
@@ -959,7 +962,8 @@ export type ManualAnalysis = {
   drops?: ManualDrop[];
 };
 export type ManualDrop = { id: string; symbol: string; day: string; why: string; brief_id: string; idea_ids: string[] };
-export type ManualScore = { count: number; won: number; average: number | null; total: number; best: number | null; worst: number | null; range: [number, number] | null; rupees?: number };
+export type ManualScore = { count: number; won: number; average: number | null; total: number; best: number | null; worst: number | null; range: [number, number] | null; rupees?: number; win_rate: number | null; average_win: number | null; average_loss: number | null; profit_factor: number | null };
+export type ManualBreakdown = "setup" | "sector" | "regime" | "morning";
 type ManualAgainst = { count: number; ideas: number | null; yardstick: number | null };
 export type ManualScoreVersion = {
   model: string;
@@ -972,8 +976,16 @@ export type ManualScoreVersion = {
   confidence: (ManualScore & { level: "HIGH" | "MEDIUM" | "LOW" })[];
   against: { others: ManualAgainst; nifty: ManualAgainst };
   progress: { trades: number; enough_trades: number; days: number; enough_days: number; ready: boolean };
+  fingerprint: string;
+  curve: { day: string; total: number }[];
+  max_drawdown: number;
+  excursion: { count: number; mfe: number | null; mae: number | null; winners_mae: number | null; losers_mfe: number | null };
+  open: { count: number; average: number | null; total: number };
+  cohorts: { week: string; ideas: number; finished: number; average: number | null; open: number; open_average: number | null }[];
+  breakdowns: Record<ManualBreakdown, (ManualScore & { name: string })[]>;
 };
 export type ManualScorecard = {
+  drift: { count: number; entry_bps: number | null; r: number | null };
   since: string | null;
   refused: number;
   not_counted: number;
@@ -1007,6 +1019,7 @@ export type ManualReview = {
   checks: { id: string; label: string; used: number; limit: number; ok: boolean }[];
   blocks: string[];
   warnings: string[];
+  edited?: string[];
   first_session: string | null;
   expires_on: string;
 };

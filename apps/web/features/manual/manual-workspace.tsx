@@ -320,6 +320,7 @@ const OTHER: NumberField[] = [
   { key: "max_positions", label: "Open positions, at most", min: 1, max: 30, step: 1 },
   { key: "max_holding_days", label: "Holding time, at most (trading days)", min: 5, max: 30, step: 1 },
   { key: "max_turnover_percent", label: "One order, at most (% of the share's daily trading)", min: 0.1, max: 5, step: 0.1 },
+  { key: "slippage_bps", label: "Price lost each side in the scorecard (basis points, 100 = 1%)", min: 0, max: 50, step: 1 },
 ];
 const SELECTION: NumberField[] = [
   { key: "candidates", label: "Shares sent to the AI each day", min: 20, max: 60, step: 1 },

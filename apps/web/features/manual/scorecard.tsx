@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { api, type ManualScore, type ManualScorecard, type ManualScoreVersion } from "../../components/api";
+import { api, type ManualBreakdown, type ManualScore, type ManualScorecard, type ManualScoreVersion } from "../../components/api";
 import { usePolling } from "../../lib/use-polling";
 import { day, Empty, Panel, type Props, rupees, said } from "./shared";
 
@@ -20,6 +20,13 @@ const GROUPS: [keyof ManualScorecard["groups"], string, string][] = [
   ["your_own_trades", "Your own trades", "Shares you chose yourself"],
   ["swing_desk", "Swing desk", "The app's rule-based paper trades from the same days"],
 ];
+
+const BREAKDOWNS: [ManualBreakdown, string][] = [["setup", "By setup"], ["sector", "By sector"], ["regime", "By the market that evening"], ["morning", "By the morning check before buying"]];
+const NAMED: Record<string, string> = {
+  STRONG: "Strong", RANGE: "Sideways", NARROW: "Sideways, few shares strong", WEAK: "Weak", BREAKDOWN: "NIFTY broken down", NONE: "Not recorded",
+  KEEP: "Keep", STILL_VALID: "Still valid", WAIT: "Wait", ENTRY_ADJUSTMENT: "Better entry", CAUTION: "Caution", DROP: "Drop", CANCELLED: "Drop", NOT_CHECKED: "Not checked",
+};
+const named = (name: string) => NAMED[name] ?? (name === name.toUpperCase() && name.includes("_") ? name.replaceAll("_", " ").toLowerCase() : name);
 
 const tone = (value: number | null) => (value === null ? "" : value >= 0 ? "text-emerald-300" : "text-rose-300");
 const signed = (value: number | null, unit = "R") => (value === null ? "—" : `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toFixed(2)}${unit}`);
@@ -45,7 +52,7 @@ export function ScorecardTab({ onMessage }: Props) {
   const [current, ...earlier] = data.versions;
   return (
     <div className="space-y-5" data-testid="manual-scorecard">
-      {current ? <Current version={current} /> : (
+      {current ? <><Current version={current} /><Detail version={current} drift={data.drift} /></> : (
         <Panel title="The AI now"><Empty>No idea has been given yet.</Empty></Panel>
       )}
       <Panel title="Everyone, side by side" note={`R is the result over the money risked, after charges: +2R earned twice what the stop loss would have cost.${data.since ? ` Since ${day(data.since)}.` : ""}`} testId="manual-score-groups">
@@ -77,7 +84,7 @@ export function ScorecardTab({ onMessage }: Props) {
             <thead><tr><th>Model</th><th>Instructions</th><th>From</th><th>To</th><th>Ideas</th><th>Finished</th><th>Won</th><th>Average</th></tr></thead>
             <tbody>
               {earlier.map((row) => (
-                <tr key={`${row.model}${row.prompt}`}><td>{MODEL[row.model] ?? row.model}</td><td>{row.prompt}</td><td>{day(row.first)}</td><td>{day(row.last)}</td><td>{row.ideas}</td><td>{row.results.count}</td><td>{won(row.results)}</td><td className={tone(row.results.average)}>{signed(row.results.average)}</td></tr>
+                <tr key={`${row.model}${row.prompt}${row.fingerprint}`}><td>{MODEL[row.model] ?? row.model}</td><td>{row.prompt}</td><td>{day(row.first)}</td><td>{day(row.last)}</td><td>{row.ideas}</td><td>{row.results.count}</td><td>{won(row.results)}</td><td className={tone(row.results.average)}>{signed(row.results.average)}</td></tr>
               ))}
             </tbody>
           </table></div>
@@ -136,6 +143,95 @@ function Current({ version }: { version: ManualScoreVersion }) {
         </p>
       ) : null}
     </Panel>
+  );
+}
+
+function Detail({ version, drift }: { version: ManualScoreVersion; drift: ManualScorecard["drift"] }) {
+  const { results, excursion, open, cohorts } = version;
+  return (
+    <>
+      <Panel title="How good are the results" note="Of the AI now. The likely range counts the ideas of one day as one, since they move together." testId="manual-score-quality">
+        <dl className="grid grid-cols-2 gap-3 text-sm lg:grid-cols-4">
+          <Tile label="Win rate">{results.win_rate === null ? "—" : `${results.win_rate}%`}</Tile>
+          <Tile label="Average win and loss"><span className={tone(results.average_win)}>{signed(results.average_win)}</span> and <span className={tone(results.average_loss)}>{signed(results.average_loss)}</span></Tile>
+          <Tile label="Profit factor">{results.profit_factor?.toFixed(2) ?? "—"}<br /><span className="text-xs text-slate-400">won for each 1 lost</span></Tile>
+          <Tile label="Deepest fall">{results.count ? `${version.max_drawdown.toFixed(2)}R` : "—"}</Tile>
+          <Tile label="Still open, at the last close"><span className={tone(open.average)}>{signed(open.average)}</span><br /><span className="text-xs text-slate-400">{open.count} ideas; finished ones alone can flatter</span></Tile>
+          <Tile label="Furthest for and against">{signed(excursion.mfe)} and {signed(excursion.mae)}</Tile>
+          <Tile label="Winners first fell to">{signed(excursion.winners_mae)}<br /><span className="text-xs text-slate-400">near −1R: stops barely hold</span></Tile>
+          <Tile label="Losers first rose to">{signed(excursion.losers_mfe)}<br /><span className="text-xs text-slate-400">high: targets may be too far</span></Tile>
+        </dl>
+        {drift.count ? (
+          <p className="mt-3 text-xs text-slate-400">
+            Your paper trades against the same ideas followed by rule ({drift.count}): bought {signed(drift.entry_bps, " bps")} from the rule&apos;s price, result {signed(drift.r)}.
+          </p>
+        ) : null}
+        <Curve points={version.curve} />
+      </Panel>
+      {cohorts.length ? (
+        <Panel title="Week by week" note="Ideas by the week they were given." testId="manual-score-cohorts">
+          <div className="table-scroll"><table className="terminal-table w-full">
+            <thead><tr><th>Week of</th><th>Ideas</th><th>Finished</th><th>Average</th><th>Open</th><th>Open, at last close</th></tr></thead>
+            <tbody>
+              {cohorts.map((row) => (
+                <tr key={row.week}><td>{day(row.week)}</td><td>{row.ideas}</td><td>{row.finished}</td><td className={tone(row.average)}>{signed(row.average)}</td><td>{row.open}</td><td className={tone(row.open_average)}>{signed(row.open_average)}</td></tr>
+              ))}
+            </tbody>
+          </table></div>
+        </Panel>
+      ) : null}
+      {results.count ? (
+        <Panel title="Where the results come from" note="Small groups say little; read the count beside each average." testId="manual-score-breakdowns">
+          <div className="grid gap-4 xl:grid-cols-2">
+            {BREAKDOWNS.map(([id, label]) => (
+              <div key={id} className="table-scroll"><table className="terminal-table w-full">
+                <thead><tr><th>{label}</th><th>Finished</th><th>Won</th><th>Average</th></tr></thead>
+                <tbody>
+                  {version.breakdowns[id].map((row) => (
+                    <tr key={row.name}><td>{named(row.name)}</td><td>{row.count}</td><td>{won(row)}</td><td className={tone(row.average)}>{signed(row.average)}</td></tr>
+                  ))}
+                </tbody>
+              </table></div>
+            ))}
+          </div>
+        </Panel>
+      ) : null}
+    </>
+  );
+}
+
+/** R added up as the ideas ended: one line, so the title names it and no legend is needed. */
+function Curve({ points }: { points: ManualScoreVersion["curve"] }) {
+  const [at, setAt] = useState<number | null>(null);
+  if (points.length < 2) return null;
+  const values = [0, ...points.map((row) => row.total)];
+  const top = Math.max(...values);
+  const bottom = Math.min(...values);
+  const x = (index: number) => (index / (points.length - 1)) * 100;
+  const y = (value: number) => (top === bottom ? 50 : ((top - value) / (top - bottom)) * 100);
+  const shown = points[at ?? points.length - 1];
+  return (
+    <figure className="mt-4" data-testid="manual-score-curve">
+      <figcaption className="flex flex-wrap justify-between gap-2 text-xs text-slate-400">
+        <span>R added up, as ideas ended</span>
+        <span>{day(shown.day)}: <b className={tone(shown.total)}>{signed(shown.total)}</b></span>
+      </figcaption>
+      <div
+        className="relative mt-2 h-32"
+        onPointerMove={(event) => {
+          const box = event.currentTarget.getBoundingClientRect();
+          setAt(Math.max(0, Math.min(points.length - 1, Math.round(((event.clientX - box.left) / box.width) * (points.length - 1)))));
+        }}
+        onPointerLeave={() => setAt(null)}
+      >
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-full w-full overflow-visible" role="img" aria-label={`R added up: ${signed(points[points.length - 1].total)} after ${points.length} days with a finished idea`}>
+          <line x1="0" x2="100" y1={y(0)} y2={y(0)} stroke="currentColor" className="text-slate-600" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+          <polyline fill="none" stroke="var(--primary)" strokeWidth="2" vectorEffect="non-scaling-stroke" points={points.map((row, index) => `${x(index)},${y(row.total)}`).join(" ")} />
+          {at !== null ? <line x1={x(at)} x2={x(at)} y1="0" y2="100" stroke="currentColor" className="text-slate-500" strokeWidth="1" vectorEffect="non-scaling-stroke" /> : null}
+        </svg>
+      </div>
+      <p className="flex justify-between text-xs text-slate-500"><span>{day(points[0].day)}</span><span>{day(points[points.length - 1].day)}</span></p>
+    </figure>
   );
 }
 

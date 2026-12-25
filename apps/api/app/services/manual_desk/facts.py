@@ -27,6 +27,7 @@ from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle
 from app.services.swing_data import adjust_for_events, adjustments, confirmed_adjustments_many, load_daily_many
 from app.services.trading_calendar import runtime_calendar
 
+SHEET_VERSION = 1  # raise it when what a share's row says, or means, changes
 LOOKBACK = timedelta(days=430)  # a year of sessions and the 200-day average before it settles
 MIN_TURNOVER = 20_000_000  # Rs 2 crore a day
 RESULTS_AVOID_DAYS = 3
