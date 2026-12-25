@@ -205,6 +205,19 @@ async def resolve_drop(
     return {"detail": await _done(session, user, "drop_resolved", work, **facts)}
 
 
+@router.post("/ideas/{idea_id}/reject")
+async def reject_idea(
+    idea_id: UUID,
+    request: tickets.Rejection,
+    session: DbSession,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> dict:
+    """Turn down an idea, with a reason. It places and cancels no waiting order."""
+    work = tickets.reject(session, idea_id, request, user.id)
+    facts = {"idea_id": str(idea_id), **request.model_dump()}
+    return {"detail": await _done(session, user, "idea_rejected", work, **facts)}
+
+
 # --- paper orders and holdings ---------------------------------------------------------------
 
 

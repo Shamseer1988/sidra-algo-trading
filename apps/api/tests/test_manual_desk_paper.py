@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -153,8 +154,25 @@ async def play(day: date, *bars: CompletedCandle) -> None:
         if when not in PREPARED:
             PREPARED.add(when)
             await ready.session_ready(when, SYMBOLS)
+            await analysed(when - timedelta(days=1))
     async with SessionLocal() as session:
         await paper.play(session, day)
+        await session.commit()
+
+
+async def analysed(day: date, hour: int = 19, **market) -> None:  # noqa: ANN003
+    """The evening analysis of ``day``: without a recent one the market counts as weak."""
+    async with SessionLocal() as session:
+        session.add(
+            ManualBrief(
+                kind="DAILY",
+                session_date=day,
+                attempt=int(uuid4().int % 30_000),
+                status="DONE",
+                started_at=at(day, hour),
+                facts={"market": {"stance": "STRONG", **market}},
+            )
+        )
         await session.commit()
 
 

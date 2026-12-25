@@ -31,6 +31,18 @@ MAX_SLIP_ATR = Decimal("0.5")
 MORNING_DUE = time(8, 40)
 MORNING_DEADLINE = time(9, 15)
 CANCEL, HOLD = "CANCELLED", "HELD"
+# A reading of the market older than this many trading days is no reading.
+STANCE_SESSIONS = 3
+NARROW_BREADTH = 40  # percent of shares above their 50-day average
+# A theoretical entry this much worse than planned is not bought at all.
+MIN_GAP_REWARD = Decimal("1.2")
+REGIMES = {
+    "STRONG": "a strong market",
+    "RANGE": "a sideways market",
+    "NARROW": "a sideways market with few shares above their 50-day average",
+    "WEAK": "a weak market",
+    "BREAKDOWN": "NIFTY is below its 20-day low and its 50-day average",
+}
 
 Line = tuple[str, str, Decimal, Decimal]  # token, sector, money, money at risk
 
@@ -98,6 +110,41 @@ def previous_session(calendar: TradingCalendar, day: date) -> date | None:
     return None
 
 
+def sessions_back(calendar: TradingCalendar, day: date, count: int) -> date:
+    """The ``count``-th trading day before ``day``; a week back where the calendar cannot say."""
+    found = day
+    for _ in range(count):
+        earlier = previous_session(calendar, found)
+        if earlier is None:
+            return day - timedelta(days=7)
+        found = earlier
+    return found
+
+
+def regime(market: Mapping | None) -> str:
+    """The market as the risk rule sees it. Without a reading the weakest is assumed."""
+    market = market or {}
+    stance = market.get("stance")
+    if stance not in ("STRONG", "RANGE", "WEAK"):
+        return "WEAK"
+    nifty = market.get("nifty") or {}
+    average = (nifty.get("levels") or {}).get("S50")
+    if nifty.get("below_20d_low") and average and nifty.get("close", average) < average:
+        return "BREAKDOWN"
+    if stance == "RANGE" and (market.get("percent_above") or {}).get("50_day", 100) < NARROW_BREADTH:
+        return "NARROW"
+    return stance
+
+
+def risk_multiplier(desk: ManualDeskSettings, kind: str) -> float:
+    """The part of the usual risk a new trade may carry in this market; 0 stops new purchases."""
+    return {
+        "STRONG": desk.risk_multiplier_strong,
+        "RANGE": desk.risk_multiplier_range,
+        "NARROW": desk.risk_multiplier_narrow,
+    }.get(kind, desk.risk_multiplier_weak)
+
+
 def reward(entry: Decimal, stop: Decimal, target: Decimal, quantity: int, costs: CostModel | None = None) -> Decimal:
     """What the target pays in multiples of the risk, after charges."""
     costs = costs or CostModel()
@@ -158,6 +205,7 @@ def limit_checks(
     stop: Decimal,
     quantity: int,
     turnover_crore: float,
+    market: str = "STRONG",
 ) -> tuple[list[dict], list[str], int]:
     """One new purchase against the money already in use: each limit, the refusals and the size that would fit."""
     capital = Decimal(str(desk.capital))
@@ -167,7 +215,10 @@ def limit_checks(
 
     amount, distance = entry * quantity, entry - stop
     risk = distance * quantity
+    multiplier = risk_multiplier(desk, market)
     blocks = []
+    if multiplier == 0:
+        blocks.append(f"No new purchase: {REGIMES[market]}.")
     if any(line[0] == token for line in lines):
         blocks.append(f"{symbol} is already held or ordered.")
     in_sector = sum((line[2] for line in lines if line[1] == sector), Decimal("0"))
@@ -175,7 +226,7 @@ def limit_checks(
     open_risk = sum((line[3] for line in lines), Decimal("0"))
     trading = Decimal(str(turnover_crore)) * 10_000_000 * Decimal(str(desk.max_turnover_percent)) / 100
     limits = [  # id, label, used after this order, limit, what one more share adds
-        ("risk", "Risk on this trade", risk, part(desk.risk_per_trade_percent), distance),
+        ("risk", "Risk on this trade", risk, part(desk.risk_per_trade_percent) * Decimal(str(multiplier)), distance),
         ("share", "Money in this share", amount, part(desk.max_position_percent), entry),
         ("sector", f"Money in {sector}", in_sector + amount, part(desk.max_sector_percent), entry),
         ("invested", "Money invested in all", invested + amount, invested_limit, entry),

@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.db.models import ManualBrief, ManualFill, ManualIdea, ManualNews, ManualOrder, ManualPosition
 from app.services.manual_desk import (
     collect,
@@ -150,7 +150,7 @@ async def book(session: AsyncSession, desk: config.ManualDeskSettings, today: da
         )
     )
     month = sum(sale["net"] for row in sold.all() for sale in row.detail.get("sales", []) if sale["day"] >= first)
-    stance, note = await paper.stance(session, today)
+    stance, market, note = await paper.stance(session, today, await runtime_calendar(get_settings()))
     return {
         "lines": lines,
         "invested": sum((line[2] for line in lines), Decimal("0")),
@@ -158,6 +158,7 @@ async def book(session: AsyncSession, desk: config.ManualDeskSettings, today: da
         "count": len(lines),
         "month": month,
         "stance": stance,
+        "regime": market,
         "stance_note": note,
         "invested_limit": paper.invested_limit(desk, stance),
     }
@@ -217,6 +218,7 @@ async def review(session: AsyncSession, settings: Settings, ticket: Ticket, now:
         ticket.stop,
         quantity,
         measured["turnover_crore"],
+        now_held["regime"],
     )
     blocks += over
     if now_held["stance_note"]:
@@ -258,17 +260,24 @@ async def review(session: AsyncSession, settings: Settings, ticket: Ticket, now:
         if checked is None:
             blocks.append(f"The morning check of {due:%d %b} has not been completed, so nothing new is approved.")
 
-    expires, idea = tracking.valid_until(today), None
+    expires, idea = tracking.valid_until(today, calendar), None
+    edited: list[str] = []
     if ticket.idea_id:
         idea = await session.get(ManualIdea, ticket.idea_id)
         if idea is None or idea.instrument_token != share.instrument_token:
             raise DeskError("That idea is for another share.")
-        if idea.status not in (*tracking.OPEN, "WATCHING"):
+        if idea.status == tracking.REJECTED:
+            blocks.append("You rejected that idea.")
+        elif idea.status not in (*tracking.OPEN, "WATCHING"):
             blocks.append("That idea has ended.")
         elif idea.valid_until and today > idea.valid_until:
             blocks.append("That idea is past its date.")
         elif idea.valid_until and idea.valid_until < expires:
             expires = idea.valid_until
+        if await _taken(session, idea.id):
+            blocks.append("That idea already has an order.")
+        if edited := edits(idea, ticket):
+            warnings.append(f"Edited from AI plan: {', '.join(edited)}.")
         if await paper.superseded(session, idea):
             blocks.append(f"A newer idea for {share.symbol} replaces this one.")
         if idea.list_name == "WATCH":
@@ -306,6 +315,7 @@ async def review(session: AsyncSession, settings: Settings, ticket: Ticket, now:
         "warnings": warnings,
         "first_session": first,
         "expires_on": expires,
+        "edited": edited,
         "paper_only": True,
     }
 
@@ -348,7 +358,85 @@ async def approve(
         old.status, old.reason = paper.CANCELLED, "Replaced by a new approval."
     session.add(order)
     await session.flush()
+    if ticket.idea_id and (idea := await session.get(ManualIdea, ticket.idea_id)):
+        noted = {"order_id": str(order.id), "edited": bool(found["edited"]), "changes": found["edited"]}
+        idea.detail = {**idea.detail, "ticket": {**noted, "at": now.isoformat()}}
     return order
+
+
+def edits(idea: ManualIdea, ticket: Ticket) -> list[str]:
+    """What the ticket changed from the AI's plan."""
+    if idea.entry_price is None:
+        return []
+    cent = Decimal("0.01")
+    found = []
+    if ticket.order_type != idea.entry_type:
+        found.append("order type")
+    elif ticket.order_type != "MARKET" and ticket.price and ticket.price != idea.entry_price.quantize(cent):
+        found.append("entry")
+    if idea.stop_price is not None and ticket.stop != idea.stop_price.quantize(cent):
+        found.append("stop")
+    if idea.target_price is not None and (ticket.target is None or ticket.target != idea.target_price.quantize(cent)):
+        found.append("target")
+    if (planned := idea.detail.get("quantity")) and ticket.quantity != planned:
+        found.append("quantity")
+    return found
+
+
+async def _taken(session: AsyncSession, idea_id: UUID) -> bool:
+    """A waiting or filled purchase was already made from this idea."""
+    found = await session.scalar(
+        select(ManualOrder.id)
+        .where(
+            ManualOrder.idea_id == idea_id,
+            ManualOrder.purpose == paper.ENTRY,
+            ManualOrder.status.in_((paper.PENDING, paper.FILLED)),
+        )
+        .limit(1)
+    )
+    return found is not None
+
+
+class Rejection(_Form):
+    reason: Literal["RISK", "SETUP", "NEWS", "SECTOR", "CASH", "OTHER"]
+    note: str = Field(default="", max_length=500)
+
+
+REASONS = {
+    "RISK": "Too risky",
+    "SETUP": "Do not trust the setup",
+    "NEWS": "News about the company or market",
+    "SECTOR": "Enough in this sector",
+    "CASH": "No money for it",
+    "OTHER": "Another reason",
+}
+
+
+async def reject(
+    session: AsyncSession, idea_id: UUID, rejection: Rejection, user_id: UUID | None, now: datetime | None = None
+) -> str:
+    """Turn an idea down, with a reason. Its prices are still followed for the scorecard."""
+    now = now or _now()
+    await paper.lock(session)
+    idea = await session.get(ManualIdea, idea_id)
+    if idea is None or idea.status not in (tracking.PENDING, "WATCHING"):
+        raise DeskError("Only an idea that is still waiting for its entry can be rejected.")
+    note = rejection.note.strip()
+    if rejection.reason == "OTHER" and len(note) < 10:
+        raise DeskError("Say in at least 10 characters why.")
+    if await _taken(session, idea.id):
+        raise DeskError("An order was placed from this idea. Cancel it first.")
+    held = await session.scalars(
+        select(ManualOrder).where(ManualOrder.status == paper.HELD, ManualOrder.idea_id == idea.id)
+    )
+    for order in held.all():
+        order.status, order.reason = paper.CANCELLED, "You rejected the idea."
+    records.move(idea, tracking.REJECTED, f"user:{user_id}" if user_id else "user", note or rejection.reason, now)
+    idea.detail = {
+        **idea.detail,
+        "rejected": {"reason": rejection.reason, "label": REASONS[rejection.reason], "note": note},
+    }
+    return f"{idea.symbol} rejected. No order was placed."
 
 
 class Resolution(_Form):
@@ -575,13 +663,14 @@ def _position_view(position: ManualPosition, advice: dict | None, news: Sequence
         "exit_date": position.exit_date,
         "exit_reason": position.exit_reason,
         "sales": position.detail.get("sales", []),
+        "edited": bool(position.detail.get("edited")),
         "advice": advice,
         "selling": selling,
         "news": list(news),
     }
 
 
-def _order_view(order: ManualOrder, fill: Any) -> dict:
+def _order_view(order: ManualOrder, fill: Any, edited: bool = False) -> dict:
     return {
         "id": str(order.id),
         "symbol": order.symbol,
@@ -597,6 +686,7 @@ def _order_view(order: ManualOrder, fill: Any) -> dict:
         "expires_on": order.expires_on,
         "cancelling": order.status == paper.PENDING and order.reason == paper.YOU_CANCELLED,
         "reason": order.reason,
+        "edited": edited,
         "filled_on": fill and fill.session_date,
         "filled_price": fill and _money(fill.price),
         "charges": fill and _money(fill.charges),
@@ -608,6 +698,8 @@ async def _advice(session: AsyncSession, position: ManualPosition, watched: set[
     advice = position.detail.get("advice") or {"action": "HOLD", "why": "Not checked yet. It is checked each evening."}
     if advice["action"] == "EXIT":
         return advice
+    if flags := position.detail.get("eod_flags"):
+        return {"action": "REVIEW", "why": list(flags.values())[-1]}
     if position.instrument_token in watched:
         return {"action": "REVIEW", "why": "It is on NSE's ASM, GSM or ESM list."}
     idea = await session.get(ManualIdea, position.idea_id) if position.idea_id else None
@@ -648,6 +740,13 @@ async def view(session: AsyncSession) -> dict:
     ).all()
     now_held = await book(session, desk, today)
     limits = config.limits(desk)
+    ids = {row.idea_id for row in (*waiting, *(order for order, _ in done)) if row.idea_id}
+    ideas = await session.scalars(select(ManualIdea).where(ManualIdea.id.in_(ids)))
+    by_id = {idea.id: idea for idea in ideas.all()}
+
+    def changed(order: ManualOrder) -> bool:
+        return order.idea_id in by_id and paper.edited_order(by_id[order.idea_id], order.id)
+
     return {
         "enabled": desk.enabled,
         "summary": {
@@ -673,7 +772,7 @@ async def view(session: AsyncSession) -> dict:
             for row in positions
         ],
         "closed": [_position_view(row, None, [], False) for row in closed.all()],
-        "orders": [_order_view(row, None) for row in waiting],
-        "order_history": [_order_view(order, fill) for order, fill in done],
+        "orders": [_order_view(row, None, changed(row)) for row in waiting],
+        "order_history": [_order_view(order, fill, changed(order)) for order, fill in done],
         "paper_only": True,
     }

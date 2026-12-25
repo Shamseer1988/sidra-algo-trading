@@ -307,6 +307,12 @@ const ALLOCATION: NumberField[] = [
   { key: "max_open_risk_percent", label: "Risk of all open trades (%)", min: 0.1, max: 20, step: 0.1 },
   { key: "monthly_loss_stop_percent", label: "Stop new entries at a month's loss of (%)", min: 0.5, max: 30, step: 0.5 },
 ];
+const MARKET_RISK: NumberField[] = [
+  { key: "risk_multiplier_strong", label: "Strong market", min: 0, max: 1, step: 0.01 },
+  { key: "risk_multiplier_range", label: "Sideways market", min: 0, max: 1, step: 0.01 },
+  { key: "risk_multiplier_narrow", label: "Sideways, under 40% of shares above their 50-day average", min: 0, max: 1, step: 0.01 },
+  { key: "risk_multiplier_weak", label: "Weak market, or NIFTY broken down (0 stops new purchases)", min: 0, max: 1, step: 0.01 },
+];
 const OTHER: NumberField[] = [
   { key: "invested_strong_percent", label: "Invested in a strong market, at most (%)", min: 0, max: 100 },
   { key: "invested_range_percent", label: "Invested in a sideways market, at most (%)", min: 0, max: 100 },
@@ -320,7 +326,7 @@ const SELECTION: NumberField[] = [
   { key: "max_ideas", label: "Ideas a day, at most", help: "\"Buy nothing today\" is always a valid answer.", min: 1, max: 10, step: 1 },
 ];
 const RUPEES: Partial<Record<NumberKey, true>> = { risk_per_trade_percent: true, max_position_percent: true, max_sector_percent: true, max_open_risk_percent: true, monthly_loss_stop_percent: true };
-const NUMBERS: NumberKey[] = ["capital", ...[...ALLOCATION, ...OTHER, ...SELECTION].map((field) => field.key)];
+const NUMBERS: NumberKey[] = ["capital", ...[...ALLOCATION, ...MARKET_RISK, ...OTHER, ...SELECTION].map((field) => field.key)];
 
 type Draft = Omit<ManualDeskSettings, NumberKey> & Record<NumberKey, string>;
 // Numbers are kept as typed, so a field can be emptied and retyped.
@@ -397,6 +403,9 @@ function SettingsTab({ isAdmin, onMessage }: Props) {
       </Panel>
       <Panel title="Allocation" note="Every idea and every paper ticket follows these. A change counts for new trades only.">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{[...ALLOCATION, ...OTHER].map(field)}</div>
+      </Panel>
+      <Panel title="Risk by market" note="The part of the usual risk in one trade that a new purchase may carry: 1 is all of it, 0 stops new purchases. The market is taken from the last analysis; without one in three trading days it counts as weak.">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{MARKET_RISK.map(field)}</div>
       </Panel>
       <Panel title="Choosing shares" note="Used from the next analysis on.">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

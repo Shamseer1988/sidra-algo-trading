@@ -103,7 +103,9 @@ async def _latest_plan(session: AsyncSession) -> ManualBrief | None:
 async def _watch(session: AsyncSession, brief: ManualBrief | None) -> list[ManualIdea]:
     if brief is None:
         return []
-    query = select(ManualIdea).where(ManualIdea.brief_id == brief.id, ManualIdea.list_name == "WATCH")
+    query = select(ManualIdea).where(
+        ManualIdea.brief_id == brief.id, ManualIdea.list_name == "WATCH", ManualIdea.status != tracking.REJECTED
+    )
     return list((await session.scalars(query.order_by(ManualIdea.created_at, ManualIdea.symbol))).all())
 
 
@@ -554,10 +556,7 @@ async def _accept(session: AsyncSession, settings: Settings, brief: ManualBrief,
         ideas, watch = analysis.check(answer, brief.kind, brief.facts, desk, ignored)
         result["ignored"] = ignored
         await _still_allowed(session, settings, brief.session_date, ideas)
-        for found in ideas:
-            session.add(_idea(brief, found, "BUY", desk))
-        for found in watch:
-            session.add(_idea(brief, found, "WATCH", desk))
+        await _store_ideas(session, await runtime_calendar(settings), brief, ideas, watch, desk)
         offered = {share["symbol"] for share in brief.facts["shares"]}
         known = offered | {row["symbol"] for row in brief.facts["previous_watch"]}
         result["why_so_few"] = answer.why_so_few
@@ -568,6 +567,30 @@ async def _accept(session: AsyncSession, settings: Settings, brief: ManualBrief,
     brief.status, brief.finished_at = DONE, datetime.now(UTC)
     await session.commit()
     logger.info("manual_desk.brief_done", kind=brief.kind, day=brief.session_date.isoformat())
+
+
+async def _store_ideas(
+    session: AsyncSession,
+    calendar: TradingCalendar,
+    brief: ManualBrief,
+    ideas: list[Checked],
+    watch: list[Checked],
+    desk: config.ManualDeskSettings,
+) -> None:
+    """Add the new ideas, say which earlier one each revises, and end the watch list they replace."""
+    await paper.lock(session)
+    query = select(ManualIdea).where(ManualIdea.status.in_((*tracking.OPEN, "WATCHING")))
+    earlier = (await session.scalars(query.order_by(ManualIdea.created_at))).all()
+    newest = {idea.instrument_token: str(idea.id) for idea in earlier}
+    for list_name, picks in (("BUY", ideas), ("WATCH", watch)):
+        for found in picks:
+            idea = _idea(brief, found, list_name, desk, calendar)
+            if revised := newest.get(idea.instrument_token):
+                idea.detail["revises"] = revised
+            session.add(idea)
+    for old in earlier:
+        if old.status == "WATCHING" and old.brief_id != brief.id:
+            records.move(old, "EXPIRED", "analysis", "Replaced by a newer watch list.", _now())
 
 
 async def _check_links(answer: analysis.DailyAnswer | analysis.MorningAnswer) -> dict[str, str]:
@@ -581,7 +604,13 @@ async def _check_links(answer: analysis.DailyAnswer | analysis.MorningAnswer) ->
         return {}
 
 
-def _idea(brief: ManualBrief, found: Checked, list_name: str, desk: config.ManualDeskSettings) -> ManualIdea:
+def _idea(
+    brief: ManualBrief,
+    found: Checked,
+    list_name: str,
+    desk: config.ManualDeskSettings,
+    calendar: TradingCalendar,
+) -> ManualIdea:
     pick, plan = found.answer, found.plan
     detail: dict[str, Any] = {
         "why": pick.why,
@@ -609,6 +638,8 @@ def _idea(brief: ManualBrief, found: Checked, list_name: str, desk: config.Manua
             "sources": analysis.safe_sources(pick.sources),
         }
     status = tracking.REFUSED if found.refused else tracking.PENDING if list_name == "BUY" else "WATCHING"
+    note = found.refused[0] if found.refused else "Named by the analysis."
+    detail["history"] = [records.event(None, status, "analysis", note, _now())]
     return ManualIdea(
         brief_id=brief.id,
         session_date=brief.session_date,
@@ -621,7 +652,7 @@ def _idea(brief: ManualBrief, found: Checked, list_name: str, desk: config.Manua
         entry_price=plan and plan.entry,
         stop_price=plan and plan.stop,
         target_price=plan and plan.target,
-        valid_until=tracking.valid_until(brief.session_date) if list_name == "BUY" else None,
+        valid_until=tracking.valid_until(brief.session_date, calendar) if list_name == "BUY" else None,
         detail=detail,
     )
 

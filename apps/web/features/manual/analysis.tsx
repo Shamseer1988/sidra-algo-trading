@@ -3,7 +3,7 @@
 import { ExternalLink, Sparkles } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 
-import { api, type ManualAnalysis, type ManualBrief, type ManualDrop, type ManualIdea, type ManualSource, type ManualStance } from "../../components/api";
+import { api, type ManualAnalysis, type ManualBrief, type ManualDrop, type ManualIdea, type ManualRejectReason, type ManualSource, type ManualStance } from "../../components/api";
 import { Paged } from "../../components/paged";
 import { formatPrice } from "../../lib/formatting";
 import { usePolling } from "../../lib/use-polling";
@@ -34,7 +34,11 @@ const VERDICT = {
 };
 const SOURCE_NAME: Record<string, string> = { filings: "Filings", fii_dii: "FII / DII", deals: "Bulk and block deals", surveillance: "ASM / GSM / ESM", results: "Results dates" };
 const CHECKED = { ...VERDICT, NOT_CHECKED: { label: "Not checked", pill: "status-bad" } };
-const ENDED: Partial<Record<ManualIdea["status"], string>> = { TARGET: "Target", STOP: "Stop", TIME: "Time up", EXPIRED: "Not bought" };
+const ENDED: Partial<Record<ManualIdea["status"], string>> = { TARGET: "Target", STOP: "Stop", TIME: "Time up", EXPIRED: "Not bought", REJECTED: "Rejected" };
+const REJECT_REASONS: [ManualRejectReason, string][] = [
+  ["RISK", "Too risky"], ["SETUP", "Do not trust the setup"], ["NEWS", "News about the company or market"],
+  ["SECTOR", "Enough in this sector"], ["CASH", "No money for it"], ["OTHER", "Another reason"],
+];
 const ENTRY = { MARKET: "Buy at the next open, near", TRIGGER: "Buy when it rises to", LIMIT: "Buy when it falls to" };
 
 const FIGURES: [string, string, string][] = [
@@ -258,7 +262,7 @@ export function IdeasTab({ isAdmin, onMessage }: Props) {
       ) : null}
       <Panel title="Open ideas" note="Prices come from the app's own price levels, not from the AI. Every idea is followed to its end, whether or not you take it.">
         {data.ideas.length ? (
-          <div className="grid gap-4 xl:grid-cols-2">{data.ideas.map((idea) => <IdeaCard key={idea.id} idea={idea} action={isAdmin ? <TicketButton idea={idea} onMessage={onMessage} /> : null} />)}</div>
+          <div className="grid gap-4 xl:grid-cols-2">{data.ideas.map((idea) => <IdeaCard key={idea.id} idea={idea} action={isAdmin ? <><TicketButton idea={idea} onMessage={onMessage} />{idea.status === "PENDING" ? <RejectIdea idea={idea} onMessage={onMessage} onRejected={load} /> : null}</> : null} />)}</div>
         ) : <Empty>{plan ? "Nothing to buy now." : "No analysis has finished yet."}</Empty>}
         {plan?.result?.why_so_few ? <p className="mt-4 break-words text-sm text-slate-400"><b>AI on {day(plan.day)}:</b> {plan.result.why_so_few}</p> : null}
       </Panel>
@@ -279,7 +283,7 @@ export function IdeasTab({ isAdmin, onMessage }: Props) {
                       <td>{idea.detail.outcome?.entry_price ? formatPrice(idea.detail.outcome.entry_price) : "—"}</td>
                       <td>{idea.detail.outcome?.exit_price ? formatPrice(idea.detail.outcome.exit_price) : "—"}</td>
                       <td className={idea.r === null ? "" : tone(idea.r)}>{idea.r === null ? "—" : signed(idea.r, "R")}</td>
-                      <td>{idea.detail.outcome?.reason}</td>
+                      <td>{idea.detail.rejected ? `${idea.detail.rejected.label}${idea.detail.rejected.note ? `: ${idea.detail.rejected.note}` : ""}` : idea.detail.outcome?.reason}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -325,6 +329,36 @@ function DropRow({ drop, isAdmin, onMessage, onResolved }: { drop: ManualDrop; i
         </div>
       ) : null}
     </li>
+  );
+}
+
+/** Turning an idea down keeps it in the record; its prices are still followed. */
+function RejectIdea({ idea, onMessage, onRejected }: { idea: ManualIdea; onMessage: Props["onMessage"]; onRejected: () => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState<ManualRejectReason>("RISK");
+  const [note, setNote] = useState("");
+  const [sending, setSending] = useState(false);
+  async function send() {
+    setSending(true);
+    try {
+      onMessage((await api.rejectManualIdea(idea.id, { reason, note })).detail);
+      await onRejected();
+    } catch (error) {
+      onMessage(said(error, "Could not reject the idea"));
+    } finally {
+      setSending(false);
+    }
+  }
+  if (!open) return <button className="secondary-button mt-2" onClick={() => setOpen(true)}>Reject</button>;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      <select aria-label={`Why reject ${idea.symbol}`} className="field-input" value={reason} onChange={(event) => setReason(event.target.value as ManualRejectReason)}>
+        {REJECT_REASONS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+      <input aria-label={`Note on rejecting ${idea.symbol}`} className="field-input min-w-0 flex-1" maxLength={500} placeholder={reason === "OTHER" ? "Say why (at least 10 characters)" : "Note (optional)"} value={note} onChange={(event) => setNote(event.target.value)} />
+      <button className="secondary-button" disabled={sending || (reason === "OTHER" && note.trim().length < 10)} onClick={() => void send()}>Confirm reject</button>
+      <button className="secondary-button" disabled={sending} onClick={() => setOpen(false)}>Keep it</button>
+    </div>
   );
 }
 

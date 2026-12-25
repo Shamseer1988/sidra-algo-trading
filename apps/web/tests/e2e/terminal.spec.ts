@@ -5180,6 +5180,7 @@ test.describe("Background refresh", () => {
 const MANUAL_SETTINGS = {
   enabled: false, capital: 500000, risk_per_trade_percent: 0.75, max_position_percent: 20, max_sector_percent: 30, max_open_risk_percent: 4,
   monthly_loss_stop_percent: 6, max_positions: 7, invested_strong_percent: 90, invested_range_percent: 50, invested_weak_percent: 20,
+  risk_multiplier_strong: 1, risk_multiplier_range: 0.67, risk_multiplier_narrow: 0.33, risk_multiplier_weak: 0,
   max_turnover_percent: 1, universe: "WATCHLIST", candidates: 40, max_ideas: 5, max_holding_days: 15, ai_model: "claude-sonnet-5-6", ai_web_search: true, telegram: true,
 };
 const SCORE = { count: 6, won: 2, average: -0.12, total: -0.72, best: 1.9, worst: -1.1, range: null };
@@ -5192,7 +5193,7 @@ const MANUAL_VERSION = {
 };
 const MANUAL_SCORECARD = {
   since: "2026-12-24", refused: 2, not_counted: 1, versions: [MANUAL_VERSION, { ...MANUAL_VERSION, prompt: "2026-12-24.1", first: "2026-12-24", last: "2026-12-24", ideas: 3 }],
-  groups: { ai: SCORE, taken: SCORE, left: NO_SCORE, your_ai_trades: { ...SCORE, rupees: -2150 }, your_own_trades: { ...NO_SCORE, rupees: 0 }, swing_desk: SCORE },
+  groups: { ai: SCORE, taken: SCORE, left: NO_SCORE, rejected: NO_SCORE, your_ai_trades: { ...SCORE, rupees: -2150 }, your_edited_ai_trades: { ...NO_SCORE, rupees: 0 }, your_own_trades: { ...NO_SCORE, rupees: 0 }, swing_desk: SCORE },
 };
 const MANUAL_FUNDAMENTALS = {
   day: "2026-12-24", file: "Uploaded december.csv", state: "GOOD", listed: 506, covered: 504, missing: ["JPL", "HUBTOWN"], columns: [{ label: "ROE %", also: ["Return on equity"] }, { label: "Pledged %", also: ["Pledged percentage"] }],
@@ -5422,6 +5423,26 @@ test.describe("Manual Desk", () => {
     await expect(page.getByTestId("manual-watch")).toContainText("A close above 1,700.");
     await expect(page.getByTestId("manual-removed")).toContainText("TCS");
     await shot(page, "manual-watchlist");
+  });
+
+  test("an idea is rejected only with a reason", async ({ page }) => {
+    await setupMockRoutes(page, "ADMIN");
+    await mockManual(page);
+    const sent: unknown[] = [];
+    await page.route("**/api/v1/manual-desk/ideas/*/reject", (route: Route) => {
+      sent.push(route.request().postDataJSON());
+      return route.fulfill({ json: { detail: "INFY rejected. No order was placed." } });
+    });
+    await page.route("**/api/v1/manual-desk/analysis", (route: Route) => route.fulfill({ json: { ...MANUAL_ANALYSIS, ideas: [{ ...MANUAL_ANALYSIS.ideas[0], status: "PENDING" }] } }));
+    await page.goto("/#manual/ideas");
+    const card = page.getByTestId("manual-idea-INFY");
+    await card.getByRole("button", { name: "Reject", exact: true }).click();
+    await card.getByLabel("Why reject INFY").selectOption("OTHER");
+    await expect(card.getByRole("button", { name: "Confirm reject" })).toBeDisabled();
+    await card.getByLabel("Note on rejecting INFY").fill("The move already looks tired.");
+    await card.getByRole("button", { name: "Confirm reject" }).click();
+    await expect(page.getByText("No order was placed.")).toBeVisible();
+    expect(sent).toEqual([{ reason: "OTHER", note: "The move already looks tired." }]);
   });
 
   test("a morning DROP is shown and set aside only with a reason", async ({ page }) => {

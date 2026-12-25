@@ -32,6 +32,7 @@ from app.services import telegram, telegram_config
 from app.services.manual_desk import analysis, config, facts, fundamentals, notify, paper, scorecard, tracking, universe
 from app.services.market_calculations import MARKET_TIMEZONE, CompletedCandle
 from tests import manual_desk_ready as ready
+from tests.test_manual_desk_paper import analysed
 
 INDEX = "NSE_INDEX|Manual Score"
 
@@ -323,6 +324,7 @@ async def test_paper_trades_are_told_once_each(desk):
         await store(*bars)
         if day not in ready_for:
             ready_for.add(day)
+            await analysed(day - timedelta(days=1))
             await ready.session_ready(day, ["SCORE0"])
         async with SessionLocal() as session:
             events = await paper.play(session, day)

@@ -93,7 +93,7 @@ async def update(
         results = [tracking.follow(idea, bars[token], confirmed[token], **plan)[0] for token, plan in others]
         closed = [float(row.r) for row in results if row.r is not None]
         nifty = _nifty(idea, bars[benchmark])
-        ended = idea.status not in tracking.OPEN and all(row.status not in tracking.OPEN for row in results)
+        ended = tracking.replayed(idea) not in tracking.OPEN and all(row.status not in tracking.OPEN for row in results)
         if idea.outcome_r is not None and nifty is None:
             ended = False  # the index's candle is still to come
         idea.detail = {
@@ -183,7 +183,7 @@ def _version(name: tuple[str, str], ideas: Sequence[ManualIdea], today: date) ->
         "first": first,
         "last": max(idea.session_date for idea in ideas),
         "ideas": len(ideas),
-        "ends": dict(Counter(idea.status for idea in ideas)),
+        "ends": dict(Counter(tracking.replayed(idea) for idea in ideas)),
         "results": stats(float(idea.outcome_r) for idea in closed),
         "confidence": [
             {"level": level, **stats(float(i.outcome_r) for i in closed if i.detail.get("confidence") == level)}
@@ -237,8 +237,8 @@ async def view(session: AsyncSession) -> dict:
         )
         swing = [float(row.net_pnl / row.risk_amount) for row in found.all()]
 
-    def yours(own: bool) -> dict:
-        mine = [row for row in positions if (row.idea_id is None) == own]
+    def yours(own: bool, edited: bool = False) -> dict:
+        mine = [row for row in positions if (row.idea_id is None) == own and bool(row.detail.get("edited")) == edited]
         return {
             **stats(r for row in mine if (r := _position_r(row)) is not None),
             "rupees": round(float(sum((row.realized_pnl - row.charges for row in mine), Decimal("0"))), 2),
@@ -254,8 +254,12 @@ async def view(session: AsyncSession) -> dict:
         "groups": {
             "ai": stats(float(idea.outcome_r) for idea in closed),
             "taken": stats(float(idea.outcome_r) for idea in closed if idea.id in held),
-            "left": stats(float(idea.outcome_r) for idea in closed if idea.id not in held),
+            "left": stats(
+                float(idea.outcome_r) for idea in closed if idea.id not in held and idea.status != tracking.REJECTED
+            ),
             "your_ai_trades": yours(False),
+            "your_edited_ai_trades": yours(False, edited=True),
+            "rejected": stats(float(idea.outcome_r) for idea in closed if idea.status == tracking.REJECTED),
             "your_own_trades": yours(True),
             "swing_desk": stats(swing),
         },
