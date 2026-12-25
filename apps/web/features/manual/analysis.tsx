@@ -68,7 +68,15 @@ function useAnalysis(onMessage: Props["onMessage"]) {
   return { data, load, waiting: failed ? <Empty>The analysis could not be loaded. It is asked for again every minute.</Empty> : <div className="skeleton h-40" aria-busy="true" /> };
 }
 
-function Sources({ rows }: { rows: ManualSource[] | undefined }) {
+// What the app found when it asked for a cited page. OK and unchecked links carry no label.
+const LINK_PROBLEM: Record<string, { label: string; tone: string }> = {
+  MISSING: { label: "Page not found", tone: "text-rose-300" },
+  UNREACHABLE: { label: "Could not be reached", tone: "text-amber-300" },
+  REFUSED: { label: "Site blocks checks", tone: "text-slate-500" },
+};
+type Links = Record<string, string> | undefined;
+
+function Sources({ rows, links }: { rows: ManualSource[] | undefined; links: Links }) {
   if (!rows?.length) return null;
   return (
     <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">
@@ -77,6 +85,7 @@ function Sources({ rows }: { rows: ManualSource[] | undefined }) {
           <a className="inline-flex max-w-full items-center gap-1 break-all underline" href={row.url} target="_blank" rel="noopener noreferrer">
             {row.title} ({row.host}) <ExternalLink className="h-3 w-3 shrink-0" />
           </a>
+          {LINK_PROBLEM[links?.[row.url] ?? ""] ? <span className={`ml-1 ${LINK_PROBLEM[links?.[row.url] ?? ""].tone}`}>({LINK_PROBLEM[links?.[row.url] ?? ""].label})</span> : null}
         </li>
       ))}
     </ul>
@@ -170,7 +179,7 @@ export function AnalysisPanels({ isAdmin, onMessage }: Props) {
         <Panel title={`Before the open, ${day(morning.day)}`} testId="manual-morning">
           <p className="whitespace-pre-line break-words text-sm text-slate-300">{morning.result.market.view}</p>
           <p className="mt-2 whitespace-pre-line break-words text-sm text-slate-400">{morning.result.market.global_cues}</p>
-          <Sources rows={morning.result.market.sources} />
+          <Sources rows={morning.result.market.sources} links={morning.result.links} />
           {morning.result.verdicts?.length ? (
             <ul className="mt-3 space-y-1 text-sm">
               {morning.result.verdicts.map((row) => (
@@ -193,17 +202,18 @@ function MarketView({ brief }: { brief: ManualBrief }) {
   return (
     <>
       <Panel title={`Market, ${day(brief.day)}`} note="The measured state is worked out by rule from prices. The AI gives its own opinion beside it." testId="manual-view">
-        <dl className="grid grid-cols-2 gap-3 text-sm lg:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-3 text-sm lg:grid-cols-5">
           <Fact label="Measured"><span className={`status-pill ${STANCE[market.stance].pill}`}>{STANCE[market.stance].label}</span></Fact>
           <Fact label="AI's opinion">{answer ? <span className={`status-pill ${STANCE[answer.market.stance].pill}`}>{STANCE[answer.market.stance].label}</span> : "None"}</Fact>
           <Fact label="NIFTY">{formatPrice(market.nifty.close)} <span className={tone(market.nifty.change_1d)}>{signed(market.nifty.change_1d)}</span></Fact>
+          <Fact label="India VIX">{market.vix ? <>{market.vix.level.toFixed(2)} {market.vix.change_5d !== null ? <span className="text-slate-400">({signed(market.vix.change_5d, "")} points in 5 days)</span> : null}</> : "Unavailable"}</Fact>
           <Fact label="Shares above 50-day average">{market.percent_above["50_day"]}% <span className="text-slate-400">({market.rose_today} up, {market.fell_today} down)</span></Fact>
         </dl>
         {answer ? (
           <div className="mt-4 space-y-2 text-sm">
             <p className="whitespace-pre-line break-words text-slate-300">{answer.market.view}</p>
             <p className="whitespace-pre-line break-words text-slate-400">{answer.market.global_cues}</p>
-            <Sources rows={answer.market.sources} />
+            <Sources rows={answer.market.sources} links={answer.links} />
           </div>
         ) : null}
         <p className="mt-4 text-xs text-slate-400">
@@ -217,10 +227,10 @@ function MarketView({ brief }: { brief: ManualBrief }) {
           <Paged rows={sectors} label="sectors">
             {(rows) => (
               <div className="table-scroll"><table className="terminal-table w-full">
-                <thead><tr><th>Sector</th><th>Shares</th><th>Day</th><th>5 days</th><th>20 days</th><th>Above 50-day</th></tr></thead>
+                <thead><tr><th>Sector</th><th>Shares</th><th>Day</th><th>5 days</th><th>20 days</th><th>Above 50-day</th><th title="Places moved in the sector ranking over 5 days">Rank, 5 days</th></tr></thead>
                 <tbody>
                   {rows.map((row) => (
-                    <tr key={row.sector}><td>{row.sector}</td><td>{row.shares}</td><td className={tone(row.change_1d)}>{signed(row.change_1d)}</td><td className={tone(row.change_5d)}>{signed(row.change_5d)}</td><td className={tone(row.change_20d)}>{signed(row.change_20d)}</td><td>{row.percent_above_50_day}%</td></tr>
+                    <tr key={row.sector}><td>{row.sector}</td><td>{row.shares}</td><td className={tone(row.change_1d)}>{signed(row.change_1d)}</td><td className={tone(row.change_5d)}>{signed(row.change_5d)}</td><td className={tone(row.change_20d)}>{signed(row.change_20d)}</td><td>{row.percent_above_50_day}%</td><td className={row.rank_change_5d ? tone(row.rank_change_5d) : "text-slate-400"}>{typeof row.rank_change_5d !== "number" ? "—" : row.rank_change_5d > 0 ? `+${row.rank_change_5d}` : row.rank_change_5d < 0 ? `−${-row.rank_change_5d}` : "0"}</td></tr>
                   ))}
                 </tbody>
               </table></div>
@@ -243,6 +253,8 @@ export function IdeasTab({ isAdmin, onMessage }: Props) {
   const { data, load, waiting } = useAnalysis(onMessage);
   if (!data) return waiting;
   const { plan, last_run: last } = data;
+  // Each analysis checked its own cited pages; an idea from an older one may have no result here.
+  const links = { ...data.morning?.result?.links, ...last?.result?.links, ...plan?.result?.links };
   const refused = data.history.filter((idea) => idea.status === "REFUSED");
   const finished = data.history.filter((idea) => idea.status !== "REFUSED");
   const closed = finished.filter((idea) => idea.r !== null);
@@ -262,7 +274,7 @@ export function IdeasTab({ isAdmin, onMessage }: Props) {
       ) : null}
       <Panel title="Open ideas" note="Prices come from the app's own price levels, not from the AI. Every idea is followed to its end, whether or not you take it.">
         {data.ideas.length ? (
-          <div className="grid gap-4 xl:grid-cols-2">{data.ideas.map((idea) => <IdeaCard key={idea.id} idea={idea} action={isAdmin ? <><TicketButton idea={idea} onMessage={onMessage} />{idea.status === "PENDING" ? <RejectIdea idea={idea} onMessage={onMessage} onRejected={load} /> : null}</> : null} />)}</div>
+          <div className="grid gap-4 xl:grid-cols-2">{data.ideas.map((idea) => <IdeaCard key={idea.id} idea={idea} links={links} action={isAdmin ? <><TicketButton idea={idea} onMessage={onMessage} />{idea.status === "PENDING" ? <RejectIdea idea={idea} onMessage={onMessage} onRejected={load} /> : null}</> : null} />)}</div>
         ) : <Empty>{plan ? "Nothing to buy now." : "No analysis has finished yet."}</Empty>}
         {plan?.result?.why_so_few ? <p className="mt-4 break-words text-sm text-slate-400"><b>AI on {day(plan.day)}:</b> {plan.result.why_so_few}</p> : null}
       </Panel>
@@ -385,6 +397,8 @@ function Badges({ idea }: { idea: ManualIdea }) {
   const { detail } = idea;
   const badges = [
     detail.setup_type ? detail.setup_type.replaceAll("_", " ").toLowerCase() : null,
+    detail.weekly_trend ? `Weekly ${detail.weekly_trend.toLowerCase()}` : null,
+    detail.rs_52w_high ? "RS 52W high" : null,
     typeof detail.rs_3m === "number" ? `3 months vs NIFTY ${signed(detail.rs_3m)}` : null,
     detail.results_on ? `Results ${day(detail.results_on)}` : "No results date known",
     `Prices of ${day(idea.day)}`,
@@ -392,7 +406,7 @@ function Badges({ idea }: { idea: ManualIdea }) {
   return <p className="mt-2 flex flex-wrap gap-1">{badges.map((badge) => <span key={badge} className="status-pill status-muted">{badge}</span>)}</p>;
 }
 
-function IdeaCard({ idea, action }: { idea: ManualIdea; action: ReactNode }) {
+function IdeaCard({ idea, links, action }: { idea: ManualIdea; links: Links; action: ReactNode }) {
   const { detail } = idea;
   const amount = (idea.entry ?? 0) * detail.quantity;
   const risk = ((idea.entry ?? 0) - (idea.stop ?? 0)) * detail.quantity;
@@ -401,7 +415,7 @@ function IdeaCard({ idea, action }: { idea: ManualIdea; action: ReactNode }) {
   return (
     <article className="rounded-md border border-slate-800 p-4 text-sm" data-testid={`manual-idea-${idea.symbol}`}>
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold text-white">{idea.symbol} <span className="text-xs font-normal text-slate-400">{idea.sector}</span></h3>
+        <h3 className="min-w-0 break-words font-semibold text-white">{idea.symbol} <span className="text-xs font-normal text-slate-400">{detail.name && detail.name !== idea.symbol ? `${detail.name}, ` : ""}{idea.sector}</span></h3>
         <span className={`status-pill ${idea.status === "ACTIVE" ? "status-good" : "status-muted"}`}>{idea.status === "ACTIVE" ? "Entry reached" : "Waiting for entry"}</span>
       </header>
       <Badges idea={idea} />
@@ -430,7 +444,7 @@ function IdeaCard({ idea, action }: { idea: ManualIdea; action: ReactNode }) {
           {detail.news.map((row) => <li key={row.id} className="break-words">{day(row.day)}: {row.headline} {row.url ? <a className="underline" href={row.url} target="_blank" rel="noopener noreferrer">Filing</a> : null}</li>)}
         </ul>
       ) : null}
-      <Sources rows={detail.sources} />
+      <Sources rows={detail.sources} links={links} />
       {action ? <div className="mt-4">{action}</div> : null}
     </article>
   );

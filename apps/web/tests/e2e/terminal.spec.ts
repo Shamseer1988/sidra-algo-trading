@@ -5215,6 +5215,7 @@ const MANUAL_VIEW = { stance: "STRONG", view: "Most shares are above their avera
 const MANUAL_IDEA = {
   id: "i1", day: "2026-12-24", symbol: "INFY", sector: "Information Technology", status: "PENDING", entry_type: "TRIGGER", entry: 1500, stop: 1450, target: 1610, valid_until: "2026-12-31", r: null,
   detail: {
+    name: "Infosys Ltd.", weekly_trend: "UP", rs_52w_high: true,
     why: "Large order and a rising sector.", wait_for: "A move above the 20-day high.", risks: "A weak US market.", close: 1480, capital: 500000, quantity: 66, reward: 2.1, confidence: "MEDIUM", holding_days: 10,
     fundamentals: { roe_percent: 28.4, pledged_percent: 0 }, refused: [], notes: ["The app does not know the next results date; check it before buying."],
     news: [{ id: "N1", day: "2026-12-24", headline: "Order win", url: "https://nsearchives.nseindia.in/x.pdf" }], sources: [{ title: "Order report", url: "https://example.com/order", host: "example.com" }],
@@ -5225,13 +5226,13 @@ const MANUAL_BRIEF = {
   facts: {
     looked_at: 506, usable: 410, left_out: { "too little trading": 60, "under ASM, GSM or ESM": 36 }, warnings: [],
     freshness: { surveillance: { state: "OK", at: "2026-12-24T12:40:00+00:00", count: 290 }, results: { state: "PARTIAL", at: "2026-12-24T12:40:00+00:00", count: 0 } },
-    market: { stance: "RANGE", nifty: { close: 26100, change_1d: 0.4, change_20d: 1.8 }, percent_above: { "20_day": 61, "50_day": 54, "200_day": 58 }, rose_today: 250, fell_today: 160 },
+    market: { stance: "RANGE", nifty: { close: 26100, change_1d: 0.4, change_20d: 1.8 }, percent_above: { "20_day": 61, "50_day": 54, "200_day": 58 }, rose_today: 250, fell_today: 160, vix: { day: "2026-12-24", level: 12.66, change_5d: -1.5 } },
     sectors: [
-      { sector: "Information Technology", shares: 30, change_1d: 1.1, change_5d: 2.4, change_20d: 6.2, percent_above_50_day: 80 },
-      { sector: "Realty", shares: 12, change_1d: -0.9, change_5d: -2.1, change_20d: -5.5, percent_above_50_day: 20 },
+      { sector: "Information Technology", shares: 30, change_1d: 1.1, change_5d: 2.4, change_20d: 6.2, percent_above_50_day: 80, rank_change_5d: 3 },
+      { sector: "Realty", shares: 12, change_1d: -0.9, change_5d: -2.1, change_20d: -5.5, percent_above_50_day: 20, rank_change_5d: -12 },
     ],
   },
-  result: { market: MANUAL_VIEW, why_so_few: "Only one share had a clear level.", weak: [{ symbol: "DLF", why: "Falling with its sector." }], removed: [{ symbol: "TCS", why: "Broke its average." }] },
+  result: { market: MANUAL_VIEW, why_so_few: "Only one share had a clear level.", weak: [{ symbol: "DLF", why: "Falling with its sector." }], removed: [{ symbol: "TCS", why: "Broke its average." }], links: { "https://example.com/order": "MISSING" } },
 };
 const MANUAL_ANALYSIS = {
   connection: { status: "READY", seen_at: "2026-12-24T13:10:00+00:00" }, running: false, last_run: MANUAL_BRIEF, plan: MANUAL_BRIEF, morning: null, ideas: [MANUAL_IDEA],
@@ -5400,6 +5401,10 @@ test.describe("Manual Desk", () => {
     await expect(page.getByTestId("manual-view")).toContainText("Sideways");
     await expect(page.getByTestId("manual-view")).toContainText("Most shares are above their averages.");
     await expect(page.getByTestId("manual-sectors")).toContainText("Realty");
+    await expect(page.getByTestId("manual-sectors")).toContainText("+3");
+    await expect(page.getByTestId("manual-sectors")).toContainText("−12");
+    await expect(page.getByTestId("manual-view")).toContainText("12.66 (-1.50 points in 5 days)");
+    await shot(page, "manual-today");
     await expect(page.getByTestId("manual-weak")).toContainText("DLF");
     await page.getByRole("button", { name: "Run analysis now" }).click();
     await expect(page.getByRole("button", { name: "Running…" })).toBeDisabled();
@@ -5429,6 +5434,10 @@ test.describe("Manual Desk", () => {
     await expect(card).toContainText("66 shares");
     await expect(card).toContainText("₹99,000");
     await expect(card).toContainText("19.8% of capital");
+    await expect(card).toContainText("Infosys Ltd.");
+    await expect(card).toContainText("Weekly up");
+    await expect(card).toContainText("RS 52W high");
+    await expect(card).toContainText("(Page not found)");
     await expect(card.getByRole("link", { name: /example\.com/ })).toHaveAttribute("rel", "noopener noreferrer");
     await expect(page.getByTestId("manual-finished")).toContainText("Target reached.");
     await expect(page.getByTestId("manual-refused")).toContainText("4.0 ATR");

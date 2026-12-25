@@ -910,6 +910,9 @@ export type ManualIdea = {
     news?: { id: string; day: string; headline: string; url: string | null }[];
     sources?: ManualSource[];
     setup_type?: string;
+    name?: string;
+    weekly_trend?: "UP" | "MIXED" | "DOWN" | null;
+    rs_52w_high?: boolean;
     rs_3m?: number | null;
     results_on?: string | null;
     rejected?: { reason: ManualRejectReason; label: string; note: string };
@@ -936,8 +939,8 @@ export type ManualBrief = {
     looked_at?: number | null;
     usable?: number | null;
     left_out?: Record<string, number> | null;
-    market?: { stance?: ManualStance; nifty?: { close: number; change_1d: number; change_20d: number }; percent_above?: Record<"20_day" | "50_day" | "200_day", number>; rose_today?: number; fell_today?: number } | null;
-    sectors?: { sector: string; shares: number; change_1d: number; change_5d: number; change_20d: number; percent_above_50_day: number }[] | null;
+    market?: { stance?: ManualStance; nifty?: { close: number; change_1d: number; change_20d: number }; percent_above?: Record<"20_day" | "50_day" | "200_day", number>; rose_today?: number; fell_today?: number; vix?: { day: string; level: number; change_5d: number | null } | null } | null;
+    sectors?: { sector: string; shares: number; change_1d: number; change_5d: number; change_20d: number; percent_above_50_day: number; rank_change_5d?: number | null }[] | null;
     warnings?: string[] | null;
     freshness?: Record<string, ManualRead> | null;
   };
