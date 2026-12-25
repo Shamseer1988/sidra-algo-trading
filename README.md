@@ -117,4 +117,4 @@ npm run dev:web
 - Do not put secrets in `NEXT_PUBLIC_*` environment variables.
 - Never expose PostgreSQL or Redis to the public internet.
 - Firstock and Telegram credentials have not been implemented or requested from the browser.
-- See [ARCHITECTURE.md](ARCHITECTURE.md), [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), and the `docs/` directory.
+- See [ARCHITECTURE.md](ARCHITECTURE.md), and the `docs/` directory.

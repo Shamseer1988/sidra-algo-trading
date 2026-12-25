@@ -121,6 +121,12 @@ SETTLE_POLL_SECONDS = 0.5
 MARKET = "MARKET"
 STOP_MARKET = "SL-M"
 
+# An intraday entry is priced to fill at once; one still open after this is withdrawn.
+RESTING_ENTRY_SECONDS = 60
+# How far beyond the stop price must be before the stop is taken to have failed.
+PAST_STOP = Decimal("0.003")
+_FILLED_STOPS_SEEN: set[str] = set()
+
 
 @dataclass
 class PositionExit:
@@ -177,6 +183,10 @@ class ExitSweepOutcome:
                 "exit_failed",
                 # A stop was cancelled and the exit is waiting for the books to agree.
                 "exit_unsettled",
+                "resting_entry_withdrawn",
+                "resting_entry_stuck",
+                "stray_stop_cancelled",
+                "stray_stop_stuck",
             }
         ]
 
@@ -771,6 +781,9 @@ async def _sweep(settings: Settings, calendar: TradingCalendar) -> ExitSweepOutc
                 continue
             exits.append(await _consider(session, adapter, record, net, now, start, end, book, deadline))
 
+        if book is not None:
+            exits.extend(await _tidy_book(session, adapter, positions, book, start, end, now))
+
         # The end of a trade, detected where it actually happens. A stop resting
         # at the broker fills at the exchange: the position goes to zero and the
         # loop above skips a flat row, so the most common way a trade ends was
@@ -779,6 +792,123 @@ async def _sweep(settings: Settings, calendar: TradingCalendar) -> ExitSweepOutc
         day_pnl = _day_total(positions)
 
     return ExitSweepOutcome(True, "swept", f"{len(exits)} position(s) considered.", exits, closed, day_pnl)
+
+
+def _older_than(row: LiveOrderSubmission, now: datetime, seconds: int) -> bool:
+    created = row.created_at
+    if created is None:
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    return (now - created).total_seconds() >= seconds
+
+
+async def _tidy_book(
+    session: AsyncSession, adapter: BrokerAdapter, positions: list, book: list, start, end, now: datetime  # noqa: ANN001
+) -> list[PositionExit]:
+    """Withdraw our orders that nothing else will: a resting entry, and a stop with nothing behind it.
+
+    An intraday entry is never meant to rest, and a stop left on a flat share opens
+    the reverse position when it triggers. Never raises.
+    """
+    try:
+        rows = (
+            await session.scalars(
+                select(LiveOrderSubmission).where(
+                    LiveOrderSubmission.created_at >= start, LiveOrderSubmission.created_at < end
+                )
+            )
+        ).all()
+        ours = [
+            row
+            for row in rows
+            if (row.desk or INTRADAY_DESK) == INTRADAY_DESK
+            and row.paper_signal_id is not None
+            and _older_than(row, now, RESTING_ENTRY_SECONDS)
+        ]
+        done: list[PositionExit] = []
+        for entry in (row for row in ours if row.canonical_order_type == "LIMIT"):
+            for order in book:
+                if not is_same_order(entry, order) or order.status not in OPEN_STATUSES:
+                    continue
+                ok, problem = await _cancel_orders(adapter, [str(order.broker_order_id)])
+                done.append(
+                    PositionExit(
+                        entry.trading_symbol,
+                        ok,
+                        "resting_entry_withdrawn" if ok else "resting_entry_stuck",
+                        f"The entry for {entry.trading_symbol} was still resting and was cancelled."
+                        if ok
+                        else f"The entry for {entry.trading_symbol} is still resting and would not cancel "
+                        f"({problem}). Cancel it by hand.",
+                    )
+                )
+        held = {record.instrument_token for record in positions if record.net_quantity != 0}
+        for record in positions:
+            token = record.instrument_token
+            if record.net_quantity != 0 or not token or token in held:
+                continue
+            stops = [
+                row
+                for row in ours
+                if row.canonical_order_type == STOP_MARKET
+                and row.instrument_token == token
+                and row.canonical_product == record.canonical_product
+            ]
+            numbers = [
+                str(order.broker_order_id)
+                for order in book
+                if order.status in OPEN_STATUSES and any(is_same_order(stop, order) for stop in stops)
+            ]
+            if not numbers:
+                continue
+            await lock_stops(session, token)
+            if await _held_now(adapter, record) == 0:
+                cleared, problem = await _cancel_orders(adapter, numbers)
+                done.append(
+                    PositionExit(
+                        record.symbol,
+                        cleared,
+                        "stray_stop_cancelled" if cleared else "stray_stop_stuck",
+                        f"{record.symbol} is flat, so the stop still resting on it was cancelled."
+                        if cleared
+                        else f"{record.symbol} is flat but a stop on it would not cancel ({problem}). "
+                        "Cancel it by hand.",
+                    )
+                )
+            await session.commit()
+        return done
+    except Exception:  # noqa: BLE001 - tidying must not stop the sweep
+        logger.exception("live_exit_manager.tidy_failed")
+        return []
+
+
+async def _stop_filled_first_sight(
+    session: AsyncSession, position, net: Decimal, signal_id, start, end, book: list  # noqa: ANN001
+) -> bool:
+    """Has our stop filled for all of this while the position still shows it, for the first time?
+
+    The position book can trail the order book. Exiting or re-stopping then sells the
+    shares a second time. Waited out once; a minute later the position is believed.
+    """
+    side = SELL if net > 0 else BUY
+    for stop in await _recorded_stops(session, signal_id, start, end):
+        for number in (str(n) for n in (stop.broker_order_numbers or []) if n):
+            if number not in _FILLED_STOPS_SEEN and _closed_by(book, [number], position, side) >= abs(net):
+                _FILLED_STOPS_SEEN.add(number)
+                return True
+    return False
+
+
+async def _own_stop_filled(session: AsyncSession, signal_id, start, end, book: list | None) -> bool:  # noqa: ANN001
+    numbers = {
+        str(number)
+        for stop in await _recorded_stops(session, signal_id, start, end)
+        for number in (stop.broker_order_numbers or [])
+    }
+    return any(
+        str(order.broker_order_id) in numbers and order.status == STATUS_COMPLETE for order in book or []
+    )
 
 
 def _day_total(positions: list) -> Decimal | None:
@@ -1392,6 +1522,14 @@ async def _consider(
     rules = under_account_deadline(
         exit_rules_from((signal.strategy_snapshot or {}).get("effective_controls") or {}), deadline
     )
+    if book is not None and await _stop_filled_first_sight(session, position, net, signal.id, start, end, book):
+        return PositionExit(
+            symbol,
+            False,
+            "stop_filled_waiting",
+            f"The stop for {symbol} shows as filled but the position does not yet; the next sweep looks again.",
+            quantity=quantity,
+        )
     reason = time_exit_due(opened_at=signal.created_at, now=now, rules=rules)
 
     target = _decimal(signal.target_price)
@@ -1400,6 +1538,15 @@ async def _consider(
         # The broker's price now, not only the last minute's close: a target
         # touched and lost inside a minute was a profit nobody took.
         reason = f"Target reached at {live}"
+
+    # A stop that triggered but did not fill (a gap through Upstox's limit band), or
+    # was refused after price had crossed it, protects nothing.
+    stop = _decimal(getattr(signal, "stop_price", None))
+    if reason is None and stop is not None and stop > 0 and live is not None and (
+        live <= stop * (1 - PAST_STOP) if long else live >= stop * (1 + PAST_STOP)
+    ) and not await _own_stop_filled(session, signal.id, start, end, book):
+        # A filled stop of this trade's means the shares still held are an earlier trade's.
+        reason = f"Price {live} is past the stop {stop} and the position is still held"
 
     if reason is None:
         candle = await _latest_candle(session, signal.instrument_token)

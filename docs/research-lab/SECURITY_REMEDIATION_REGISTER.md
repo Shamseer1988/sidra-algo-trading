@@ -24,7 +24,7 @@ Exposure model, verified:
 | S7 | Low | Webhook authenticity relies on the shared secret header | `routes/telegram.py` compares `X-Telegram-Bot-Api-Secret-Token` in constant time, and an allowed-user list | Adequate. Add the IP restriction from S6 if wanted | None |
 | S8 | Low | Logging has no redaction processor; protection depends on each call site not logging secrets | `core/logging.py`; order clients redact their own errors (`_redact` in `upstox_orders.py`, `firstock/orders.py`) | Add a structlog processor that masks keys named `*token*`, `*secret*`, `*password*`, `*pin*`, `authorization` | Small; no behaviour change |
 | S9 | Info | Another project's Postgres (`ha-postgres`) is published on `0.0.0.0:5433` on the same host | `docker ps` | Bind it to loopback if LAN access is not needed. Outside this repository | None for SIDRA |
-| S10 | Info | `scratch_upstox_test.py` in the repository root | 46 bytes; not opened | Review and delete if unused | None |
+| S10 | Info | `scratch_upstox_test.py` in the repository root | 46 bytes; not opened | Deleted 25 Dec 2026 | Done |
 
 Verified as acceptable:
 

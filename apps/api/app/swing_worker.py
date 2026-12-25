@@ -34,6 +34,7 @@ from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
+from app.core.request_redis import CONNECTION_CHECKS
 from app.db.models import ApplicationSetting, CorporateEvent, SwingPaperPosition
 from app.db.session import SessionLocal
 from app.services.charges import swing_cost_model
@@ -368,7 +369,7 @@ async def _host_telemetry(settings) -> None:  # noqa: ANN001
     from app.services.build_info import build_commit
     from app.services.infra_telemetry import publish_host_snapshot
 
-    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    redis = Redis.from_url(str(settings.redis_url), decode_responses=True, **CONNECTION_CHECKS)
     try:
         while True:
             await publish_host_snapshot(redis, "compute-swing", "Proxmox VM 161 · Swing", commit=build_commit())
@@ -385,7 +386,7 @@ async def heartbeat(settings, logger) -> None:  # noqa: ANN001
     worker. This proves the process is up; the cycle logs its own failures. A Redis
     blip is logged and retried, never raised: it must not stop the worker it reports on.
     """
-    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    redis = Redis.from_url(str(settings.redis_url), decode_responses=True, **CONNECTION_CHECKS)
     try:
         while True:
             try:

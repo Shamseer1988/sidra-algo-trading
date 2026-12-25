@@ -13,6 +13,7 @@ from redis.asyncio import Redis
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
+from app.core.request_redis import CONNECTION_CHECKS
 from app.db.session import SessionLocal
 from app.services import exit_sweep_watch, watchlist_store
 from app.services.broker_controls import load_broker_controls
@@ -119,7 +120,7 @@ async def run() -> None:
     settings = base_settings
     configure_logging(settings.log_level)
     logger = structlog.get_logger("scanner")
-    redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+    redis = Redis.from_url(str(settings.redis_url), decode_responses=True, **CONNECTION_CHECKS)
     market_data_task: asyncio.Task[None] | None = None
     aggregation: CandleAggregationService | None = None
     active_broker: str | None = None

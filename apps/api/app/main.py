@@ -133,8 +133,9 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title="Intraday Sentinel API",
     version="0.1.0",
-    openapi_url="/api/v1/openapi.json",
-    docs_url="/docs",
+    # The API's own description is for development; production does not publish it.
+    openapi_url=None if settings.app_env == "production" else "/api/v1/openapi.json",
+    docs_url=None if settings.app_env == "production" else "/docs",
     redoc_url=None,
     lifespan=lifespan,
 )

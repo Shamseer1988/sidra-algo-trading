@@ -20,6 +20,10 @@ from redis.asyncio import ConnectionPool, Redis
 _pools: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, ConnectionPool]] = WeakKeyDictionary()
 
 
+# For a worker's own long-lived client: notice a dead connection instead of waiting on it.
+CONNECTION_CHECKS = {"socket_connect_timeout": 5, "socket_keepalive": True, "health_check_interval": 30}
+
+
 def request_redis(url: object) -> Redis:
     """A client on the shared pool. Call it from inside the running event loop."""
     pools = _pools.setdefault(asyncio.get_running_loop(), {})

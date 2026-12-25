@@ -325,7 +325,9 @@ async def refresh_session(
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh session missing")
     stored = await session.scalar(
-        select(UserSession).where(UserSession.refresh_token_hash == hash_refresh_token(token))
+        select(UserSession)
+        .where(UserSession.refresh_token_hash == hash_refresh_token(token))
+        .with_for_update()  # one token, one replacement, however many tabs ask at once
     )
     if stored is None or stored.revoked_at or stored.expires_at <= datetime.now(UTC):
         _clear_session_cookies(response)
@@ -336,10 +338,14 @@ async def refresh_session(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session no longer valid")
     stored.revoked_at = datetime.now(UTC)
     replacement_token = generate_refresh_token()
+    expires_at = datetime.now(UTC) + timedelta(days=settings.refresh_token_days)
+    # A sign-in from the Journal lasts a day; a refresh must not stretch it.
+    if sso.enabled(settings) and user.email == settings.sso_viewer_email.strip().lower():
+        expires_at = stored.expires_at
     replacement = UserSession(
         user_id=user.id,
         refresh_token_hash=hash_refresh_token(replacement_token),
-        expires_at=datetime.now(UTC) + timedelta(days=settings.refresh_token_days),
+        expires_at=expires_at,
         ip_address=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent", "")[:512] or None,
     )
