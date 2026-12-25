@@ -298,14 +298,10 @@ TRADING_CONTROL_SPECS: tuple[SettingSpec, ...] = (
         help=(
             "How a live entry is priced once it is authorised. LIMIT caps what the entry may pay, at the "
             "slippage cap below, and sizes the order from that price so the planned risk is a real "
-            "ceiling — at the cost of orders that never fill when the price runs away. MARKET always "
-            "fills and has no cap: it pays the spread plus whatever moved while the approval was "
-            "pending, and a worse fill raises the risk on the trade by exactly that much. A live entry "
-            "on 5 October filled ₹9.55 above its signal and put ₹209 behind a ₹100 budget. This does "
-            "not decide whether live trading happens — the approval mode and the readiness gates do."
+            "ceiling. An order whose price has run away is not filled."
         ),
         unit=CHOICE,
-        choices=("MARKET", "LIMIT"),
+        choices=("LIMIT",),
         effect=IMMEDIATE,
     ),
     SettingSpec(

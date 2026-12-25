@@ -47,7 +47,7 @@ def world(monkeypatch: pytest.MonkeyPatch):
 
     state = SimpleNamespace(
         positions=[], book=[], ours=set(), stuck=set(), stopped=[], cancelled=[], exits=[], exit_status="ACCEPTED",
-        on_cancel=None,
+        on_cancel=None, guards=(set(), set()),
     )
 
     async def stop(_redis, reason, source, *, session=None):  # noqa: ANN001
@@ -90,6 +90,11 @@ def world(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(module, "_cancel_orders", cancel)
     monkeypatch.setattr(module, "_market_exit", market_exit)
     monkeypatch.setattr(module, "_our_client_ids_today", ours)
+
+    async def delivery_guards(_session):  # noqa: ANN001
+        return state.guards
+
+    monkeypatch.setattr(module, "_delivery_protection_today", delivery_guards)
     import redis.asyncio
 
     monkeypatch.setattr(redis.asyncio.Redis, "from_url", staticmethod(lambda *a, **k: FakeRedis()))

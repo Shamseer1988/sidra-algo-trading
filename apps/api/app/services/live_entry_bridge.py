@@ -57,6 +57,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.db.models import ApplicationSetting, LiveOrderApproval, LiveOrderSubmission, PaperSignal
 from app.services import drawdown_breaker
+from app.services.cost_gate import position_risk
 from app.services.desks import normalise_desk, product_for_desk
 from app.services.drawdown_breaker import scale_quantity
 from app.services.entry_pricing import DEFAULT_CAP_PERCENT, DEFAULT_CAP_R, plan_entry
@@ -647,6 +648,12 @@ async def _offer(
         # Without it the last order of the day is always affordable, because
         # nothing it is about to spend has been spent yet.
         candidate_risk=Decimal(str(signal.risk_amount or 0)) * breaker.risk_multiplier,
+        cost_risk=position_risk(
+            Decimal(str(signal.risk_amount or 0)) * breaker.risk_multiplier,
+            request.quantity,
+            signal.entry_price,
+            signal.stop_price,
+        ),
     )
     logger.info(
         "live_entry_bridge.submitted signal_id=%s authorized=%s status=%s",

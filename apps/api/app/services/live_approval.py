@@ -41,6 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.db.models import LiveOrderApproval, LiveOrderSubmission, PaperSignal
 from app.services.broker_adapter import BrokerAdapter, BrokerOrderDescription
+from app.services.cost_gate import position_risk
 from app.services.desks import normalise_desk
 from app.services.entry_gate import entry_gate
 from app.services.live_execution import submit_live_order
@@ -320,17 +321,21 @@ async def decide_live_approval(
     # the allocation check then bounds it by what is already spent, which is the
     # only honest reading when the order's own risk is unknown.
     candidate_risk: Decimal | None = None
+    cost_risk: Decimal | None = None
     desk: str | None = None
     if approval.paper_signal_id is not None:
         row = (
             await session.execute(
-                select(PaperSignal.risk_amount, PaperSignal.desk).where(PaperSignal.id == approval.paper_signal_id)
+                select(
+                    PaperSignal.risk_amount, PaperSignal.desk, PaperSignal.entry_price, PaperSignal.stop_price
+                ).where(PaperSignal.id == approval.paper_signal_id)
             )
         ).first()
         if row is not None:
-            candidate_risk, desk = row
+            candidate_risk, desk, entry_price, stop_price = row
         if candidate_risk is not None:
             candidate_risk = Decimal(str(candidate_risk))
+            cost_risk = position_risk(candidate_risk, approval.quantity, entry_price, stop_price)
 
     tick = await instrument_tick_size(session, approval.instrument_token) or TICK
     async with _maybe_entry_gate(redis) as gate:
@@ -351,6 +356,7 @@ async def decide_live_approval(
             paper_signal_id=approval.paper_signal_id,
             approval_reference=approval.reference_id,
             candidate_risk=candidate_risk,
+            cost_risk=cost_risk,
         )
 
     approval = await session.scalar(select(LiveOrderApproval).where(LiveOrderApproval.reference_id == reference_id))

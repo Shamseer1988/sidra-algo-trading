@@ -17,12 +17,14 @@ gate among several in ``live_execution``.
 
 from datetime import UTC, datetime, timedelta
 
+from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.db.models import LiveActivation, User
 from app.services.live_readiness import LiveReadinessReport
+from app.services.safety import emergency_stop_state
 
 
 class LiveActivationError(RuntimeError):
@@ -46,6 +48,16 @@ async def activate_live_trading(
     if not report.ready_for_activation:
         blocked = ", ".join(report.blocking_activation)
         raise LiveActivationError(f"Live readiness gates are not satisfied: {blocked}")
+    try:
+        redis = Redis.from_url(str(settings.redis_url), decode_responses=True)
+        try:
+            stop = await emergency_stop_state(redis)
+        finally:
+            await redis.aclose()
+    except Exception as exc:  # noqa: BLE001 - unreadable is not clear
+        raise LiveActivationError("The emergency stop could not be read, so live trading was not armed.") from exc
+    if stop.get("active") == "true":
+        raise LiveActivationError("The emergency stop is on. Clear it before arming live trading.")
 
     now = datetime.now(UTC)
     record = LiveActivation(

@@ -73,6 +73,7 @@ from app.services.broker_adapter import (
 from app.services.desks import MODE_OFF, MODE_PAPER, SWING_DESK, desk_mode
 from app.services.swing_backtest import CostModel, SwingRules, SwingTrade, choose_plans
 from app.services.swing_strategies import SwingSetup
+from app.services.trade_counter import LIVE_PLACED_STATUSES
 
 logger = structlog.get_logger("swing_live")
 
@@ -685,9 +686,12 @@ def _working(sub: LiveOrderSubmission | None) -> bool:
     """Could this order still trade at the broker."""
     if sub is None:
         return False
-    if sub.status == "UNKNOWN" or sub.status == "PREPARED":
+    # NEEDS_REVIEW is an unknown that ran out of lookups, not one proven absent:
+    # a second stop beside it would sell the holding twice.
+    if sub.status in ("UNKNOWN", "PREPARED", "NEEDS_REVIEW"):
         return True
-    if sub.status != "ACCEPTED":
+    # RESOLVED_PLACED: recovery found it in the broker's book.
+    if sub.status not in LIVE_PLACED_STATUSES:
         return False
     return sub.broker_status not in TERMINAL_STATUSES
 
@@ -943,12 +947,27 @@ class Tick:
             stops = _todays(p, K_STOP, self.today)
             working = [o for o in stops if _working(subs.get(o["id"]))]
             if working:
+                if all(getattr(subs.get(o["id"]), "status", None) == "NEEDS_REVIEW" for o in working):
+                    if p.get("unconfirmed_noted") != self.today.isoformat():
+                        p["unconfirmed_noted"] = self.today.isoformat()
+                        self.notes.append(
+                            f"⛔ {p['symbol']}: its stop is not confirmed at the broker. Check the broker app and "
+                            "resolve it on the Risk screen."
+                        )
+                    continue
                 p["protected_on"] = self.today.isoformat()
                 continue
             quantity = int(p["remaining"])
-            if broker_qty is not None:
-                quantity = min(quantity, broker_qty.get(p["token"], quantity))
+            if broker_qty is not None and p["entry_date"] != self.today.isoformat():
+                # Halted: sell only what the broker says is held. A share it does
+                # not list is not held, and a stop for it would open a short.
+                quantity = min(quantity, broker_qty.get(p["token"], 0))
             if quantity <= 0:
+                if p.get("no_holding_noted") != self.today.isoformat():
+                    p["no_holding_noted"] = self.today.isoformat()
+                    self.notes.append(
+                        f"⛔ {p['symbol']}: the broker shows none held, so no stop was placed. Check the broker app."
+                    )
                 continue
             last = prices.get(p["token"])
             stop = _dec(p["stop"])

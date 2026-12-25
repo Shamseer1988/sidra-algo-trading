@@ -197,6 +197,7 @@ async def authorize_live_submission(
     client_order_id: str,
     operator_approved: bool | None = None,
     candidate_risk: Decimal | None = None,
+    cost_risk: Decimal | None = None,
 ) -> LiveExecutionDecision:
     """Every gate, every time, in one place.
 
@@ -237,6 +238,7 @@ async def authorize_live_submission(
         # What this order plans to risk, so the day's live allocation is
         # checked with it included rather than only once it is spent.
         candidate_risk=candidate_risk,
+        cost_risk=cost_risk,
     )
     gates.append(
         Gate(
@@ -279,6 +281,7 @@ async def submit_live_order(
     oms_order_id: Any = None,
     approval_reference: str | None = None,
     candidate_risk: Decimal | None = None,
+    cost_risk: Decimal | None = None,
 ) -> tuple[LiveExecutionDecision, LiveOrderSubmission | None]:
     """Authorise, write the intent down, commit it, then send. In that order.
 
@@ -309,6 +312,7 @@ async def submit_live_order(
         client_order_id=client_order_id,
         operator_approved=operator_approved,
         candidate_risk=candidate_risk,
+        cost_risk=cost_risk,
     )
     if not decision.authorized:
         return decision, None

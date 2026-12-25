@@ -736,16 +736,16 @@ async def test_the_stop_is_sized_from_a_second_reading_not_the_first() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_remainder_that_will_not_withdraw_gets_no_stop_at_all() -> None:
-    """A stop placed while the entry may still fill is the right size for the
-    wrong position -- the same reason an unreadable quantity gets no stop."""
+async def test_a_remainder_that_will_not_withdraw_still_leaves_the_filled_part_stopped() -> None:
+    """The rest may still fill, so the operator is told -- but shares already
+    held do not wait for that with nothing behind them."""
     adapter = FakeAdapter([position(Decimal("-4"))])
     adapter.cancel_result = (False, "order already in progress")
     outcome = await protect(adapter, sub=submission(numbers=["2610050001"]))
 
     assert outcome.protected is False
     assert outcome.step == "partial_unwithdrawn"
-    assert adapter.submitted == []
+    assert [order.quantity for order in adapter.submitted] == [4]
     assert "by hand" in outcome.detail
 
 

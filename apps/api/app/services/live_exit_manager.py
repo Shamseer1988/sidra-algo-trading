@@ -624,19 +624,23 @@ async def _clear_for_exit(
     return _Cleared(net=left)
 
 
-def _exit_product(signal: PaperSignal, records: list[LiveOrderSubmission]) -> tuple[str | None, str | None]:
+def _exit_product(
+    signal: PaperSignal, records: list[LiveOrderSubmission], held: str | None = None
+) -> tuple[str | None, str | None]:
     """The product to close or protect this position with, or why there is none.
 
     Decided before anything is cancelled. A branch that cancelled the stop and
     only then found it could not name the product would leave the position
     with nothing behind it and no exit either.
 
-    The product recorded on our own orders for this trade when there is one.
-    Otherwise INTRADAY on the intraday desk -- what this module has always
+    The product recorded on our own orders for this trade when there is one,
+    else the one the broker holds the position under: an INTRADAY sell against
+    delivery shares does not close them. Otherwise INTRADAY on the intraday desk -- what this module has always
     used -- and a refusal on any other desk, because selling delivery shares
     as an intraday order either fails or opens a short.
     """
     recorded = records[0].canonical_product if records else None
+    recorded = recorded or held
     try:
         return exit_product(signal.desk, recorded).product, None
     except ExitProductUnknownError as exc:
@@ -930,7 +934,7 @@ async def _hold_or_protect(
         if covered == 0
         else f"{quantity} of {symbol} was open with a working stop covering only {covered}"
     )
-    product, refusal = _exit_product(signal, ours)
+    product, refusal = _exit_product(signal, ours, position.canonical_product)
     if product is None:
         return PositionExit(symbol, False, "product_unknown", f"{gap}. {refusal}", quantity=quantity)
 
@@ -1152,7 +1156,7 @@ async def _trail_stop(
             quantity=quantity,
         )
 
-    product, refusal = _exit_product(signal, working)
+    product, refusal = _exit_product(signal, working, position.canonical_product)
     if product is None:
         return PositionExit(
             symbol,
@@ -1167,8 +1171,25 @@ async def _trail_stop(
     # two live stops behind one position, and when one fills the other opens a
     # reversed one.
     numbers = _ids_to_clear(position, working, book)
+    # Held until the replacement's row is committed, so nobody counts the share
+    # as unprotected in between.
+    await lock_stops(session, signal.instrument_token)
+    every = await covering_stops(
+        session,
+        instrument_token=signal.instrument_token,
+        exit_side=exit_side,
+        book=book,
+        start=session_bounds_utc(datetime.now(MARKET_TIMEZONE).date())[0],
+        end=session_bounds_utc(datetime.now(MARKET_TIMEZONE).date())[1],
+    )
+    if {stop.id for stop in every} - {stop.id for stop in working}:
+        # Another stop closes part of this position. A replacement sized to all
+        # of it would make the two together more than is held.
+        await session.commit()
+        return None
     cleared, problem = await _cancel_orders(adapter, numbers)
     if not cleared:
+        await session.commit()
         return PositionExit(
             symbol,
             False,
@@ -1180,10 +1201,12 @@ async def _trail_stop(
 
     left, unsettled = await _left_to_close(adapter, position, net, numbers, book)
     if left == 0:
+        await session.commit()
         return PositionExit(
             symbol, False, "already_flat", f"The stop for {symbol} filled before it could be moved.", quantity=0
         )
     if left is None:
+        await session.commit()
         return PositionExit(
             symbol,
             False,
@@ -1449,7 +1472,7 @@ async def _consider(
         reason = f"Target reached at {close}"
 
     stops = await _recorded_stops(session, signal.id, start, end)
-    product, refusal = _exit_product(signal, stops)
+    product, refusal = _exit_product(signal, stops, position.canonical_product)
     if product is None:
         return PositionExit(
             symbol,

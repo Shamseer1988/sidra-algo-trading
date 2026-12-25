@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import delete
 
+from app.core.config import get_settings
 from app.db.models import LiveActivation
 from app.db.session import SessionLocal
 from app.services.live_activation import (
@@ -32,7 +33,7 @@ def report(*, ready_for_activation: bool = True, blocking: list[str] | None = No
 
 
 def settings(ttl_minutes: int = 480) -> SimpleNamespace:
-    return SimpleNamespace(live_activation_ttl_minutes=ttl_minutes)
+    return SimpleNamespace(live_activation_ttl_minutes=ttl_minutes, redis_url=get_settings().redis_url)
 
 
 def user() -> SimpleNamespace:
