@@ -1,3 +1,5 @@
+import html
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -8,6 +10,16 @@ from app.core.config import Settings
 
 class TelegramError(RuntimeError):
     pass
+
+
+# The formatting tags our own messages use. Anything else in angle brackets is
+# somebody's error text and must survive the plain-text retry.
+_OUR_TAGS = re.compile(r"</?(?:b|i|u|s|code|pre)>")
+
+
+def _refused_as_markup(error: TelegramError) -> bool:
+    cause = error.__cause__
+    return isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code == 400
 
 
 @dataclass(frozen=True)
@@ -60,6 +72,15 @@ class TelegramNotificationService:
             body["parse_mode"] = parse_mode
         if reply_markup:
             body["reply_markup"] = reply_markup
+        try:
+            return await self._call("sendMessage", body)
+        except TelegramError as exc:
+            # An unescaped "<" in an error text makes Telegram refuse the whole
+            # message, and these are the alerts that matter. Send it unformatted.
+            if parse_mode != "HTML" or not _refused_as_markup(exc):
+                raise
+        del body["parse_mode"]
+        body["text"] = html.unescape(_OUR_TAGS.sub("", text))
         return await self._call("sendMessage", body)
 
     async def send_trade_approval_request(

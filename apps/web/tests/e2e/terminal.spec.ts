@@ -3074,7 +3074,11 @@ test.describe("Swing desk (paper)", () => {
     await expect(page.getByTestId("swing-live-line-1")).toContainText("BEL");
     await shot(page, "swing-live-desk");
     await page.getByTestId("swing-live-approve").click();
-    expect(approved).toHaveLength(1);
+    // Real money takes a second click: nothing is sent by the first.
+    await expect(page.getByTestId("confirm-dialog")).toBeVisible();
+    expect(approved).toHaveLength(0);
+    await page.getByTestId("confirm-dialog-yes").click();
+    await expect.poll(() => approved.length).toBe(1);
     expect(approved[0]).toContain("/swing/live/plan/plan-live-1/approve");
     await expect(page.getByTestId("swing-live-plan")).toContainText("APPROVED");
   });

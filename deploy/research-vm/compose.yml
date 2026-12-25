@@ -30,6 +30,10 @@ services:
       FIRSTOCK_API_KEY: ""
       FIRSTOCK_PASSWORD: ""
       FIRSTOCK_TOTP_SECRET: ""
+      ZERODHA_API_KEY: ""
+      ZERODHA_API_SECRET: ""
+      # Settings require one; this worker signs no sessions and must not hold the real one.
+      JWT_SECRET: "research-worker-signs-no-sessions-placeholder"
       FIRSTOCK_USER_ID: ""
       FIRSTOCK_VENDOR_CODE: ""
       TELEGRAM_BOT_TOKEN: ""

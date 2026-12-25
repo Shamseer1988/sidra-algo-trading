@@ -4,6 +4,7 @@ import { CheckCircle2, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { api, type SwingLiveSettings, type SwingLiveView } from "../../components/api";
+import { ConfirmDialog } from "../../components/confirm-dialog";
 
 /**
  * The swing desk with real money (plan of 7 Dec 2026).
@@ -37,6 +38,7 @@ export function SwingLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; onMes
   const [view, setView] = useState<SwingLiveView | null>(null);
   const [draft, setDraft] = useState<SwingLiveSettings | null>(null);
   const [busy, setBusy] = useState(false);
+  const [approving, setApproving] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -146,7 +148,7 @@ export function SwingLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; onMes
                   disabled={busy || !settings.enabled}
                   className="danger-button px-3 py-1.5 text-xs"
                   data-testid="swing-live-approve"
-                  onClick={() => void act(() => api.approveSwingPlan(plan.id), "Plan approved: the lines will be sent from 9:15 AM.")}
+                  onClick={() => setApproving(plan.id)}
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   Approve (real money)
@@ -231,6 +233,17 @@ export function SwingLivePanel({ isAdmin, onMessage }: { isAdmin: boolean; onMes
           </button>
         )}
       </div>
+      {approving && (
+        <ConfirmDialog
+          title="Approve the swing plan?"
+          action="Approve (real money)"
+          busy={busy}
+          onClose={() => setApproving(null)}
+          onConfirm={() => void act(() => api.approveSwingPlan(approving), "Plan approved: the lines will be sent from 9:15 AM.")}
+        >
+          The lines in this plan are sent to your broker as real orders from 9:15 AM.
+        </ConfirmDialog>
+      )}
     </section>
   );
 }
