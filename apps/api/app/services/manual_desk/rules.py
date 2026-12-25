@@ -105,6 +105,30 @@ def reward(entry: Decimal, stop: Decimal, target: Decimal, quantity: int, costs:
     return ((target - entry) * quantity - charges) / ((entry - stop) * quantity)
 
 
+CANCELLING = ("CANCELLED", "DROP")  # DROP and CAUTION are how checks before 2026-12-27.1 said it
+WARNING = ("ENTRY_ADJUSTMENT", "WAIT", "CAUTION")
+
+
+def exclusions(listed: bool, results: date | None, blocked_until: date | None) -> list[str]:
+    """Why a share may not be bought at all just now."""
+    found = []
+    if listed:
+        found.append("It is on NSE's ASM, GSM or ESM list.")
+    if results and blocked_until and results <= blocked_until:
+        found.append(f"Results on {results:%d %b}: the price can jump past the stop.")
+    return found
+
+
+def eligibility(
+    entry: Decimal, close: Decimal, atr: Decimal, stop: Decimal, target: Decimal | None, quantity: int
+) -> list[str]:
+    """The one test of a trade's shape, for an AI idea and for a ticket alike."""
+    found = quality(entry, atr, stop, target, quantity)
+    if atr > 0 and abs(entry - close) > MAX_ENTRY_ATR * atr:
+        found.append("The entry is more than 2 times a normal day's move from the last price.")
+    return found
+
+
 def quality(entry: Decimal, atr: Decimal, stop: Decimal, target: Decimal | None, quantity: int) -> list[str]:
     """Why a trade of this shape is refused; empty when it may be made."""
     if atr <= 0:

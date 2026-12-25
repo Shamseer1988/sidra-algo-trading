@@ -290,6 +290,7 @@ def exchange(monkeypatch):
         "/api/snapshot-capital-market-largedeal": {"BULK_DEALS_DATA": [DEAL], "BLOCK_DEALS_DATA": []},
         "/api/reportASM": ASM,
         "/api/reportGSM": [],
+        "/api/reportESM": [{"isin": "INE000ESM001", "symbol": "ESMCO", "survDesc": "ESM - Stage I"}],
         nse.FEED_PATHS[nse.BOARD]: [],
         nse.FEED_PATHS[nse.EVENTS]: [],
     }

@@ -14,7 +14,7 @@ import structlog
 from app.core.config import Settings
 from app.db.models import ManualBrief, ManualIdea
 from app.db.session import SessionLocal
-from app.services.manual_desk import config
+from app.services.manual_desk import config, rules
 
 logger = structlog.get_logger("manual_desk.notify")
 
@@ -76,15 +76,16 @@ def plan_text(brief: ManualBrief, ideas: Sequence[ManualIdea]) -> str:
 def morning_text(brief: ManualBrief, ideas: Sequence[ManualIdea]) -> str | None:
     """The shares the morning check warns about; None when it warns about none."""
     day = brief.session_date.isoformat()
-    found = {"DROP": [], "CAUTION": []}
+    found: dict[str, list[str]] = {"DROP": [], "CAUTION": []}
+    group = {**dict.fromkeys(rules.CANCELLING, "DROP"), **dict.fromkeys(rules.WARNING, "CAUTION")}
     for row in ideas:
         morning = (row.detail or {}).get("morning") or {}
-        if morning.get("day") == day and morning.get("verdict") in found:
-            found[morning["verdict"]].append(row.symbol)
+        if morning.get("day") == day and (name := group.get(morning.get("verdict"))) and row.symbol not in found[name]:
+            found[name].append(row.symbol)
     # A share with an order and no idea is only in the check's own list.
     for row in (brief.result or {}).get("verdicts", []):
-        if row["verdict"] in found and row["symbol"] not in found[row["verdict"]]:
-            found[row["verdict"]].append(row["symbol"])
+        if (name := group.get(row["verdict"])) and row["symbol"] not in found[name]:
+            found[name].append(row["symbol"])
     if not any(found.values()):
         return None
     rows = [f"Manual Desk: morning check, {brief.session_date:%d %b}."]

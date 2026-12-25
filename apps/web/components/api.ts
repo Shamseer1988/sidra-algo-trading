@@ -904,10 +904,15 @@ export type ManualIdea = {
     fundamentals?: Record<string, number> | null;
     news?: { id: string; day: string; headline: string; url: string | null }[];
     sources?: ManualSource[];
-    morning?: { day: string; verdict: "KEEP" | "CAUTION" | "DROP"; why: string; sources: ManualSource[] };
+    setup_type?: string;
+    morning?: { day: string; verdict: ManualVerdict; why: string; sources: ManualSource[]; suggested_entry?: ManualSuggestion | null };
     outcome?: { reason: string; entry_day: string | null; entry_price: number | null; exit_day: string | null; exit_price: number | null; last_close: number | null };
   };
 };
+/** KEEP, CAUTION and DROP are how checks made before 27 Dec 2026 said it. */
+export type ManualVerdict = "STILL_VALID" | "ENTRY_ADJUSTMENT" | "WAIT" | "CANCELLED" | "KEEP" | "CAUTION" | "DROP";
+export type ManualSuggestion = { level: string; price: number };
+export type ManualRead = { state?: string; at?: string; count?: number; day?: string | null };
 export type ManualBrief = {
   id: string;
   kind: "DAILY" | "MORNING" | "WEEKLY";
@@ -924,13 +929,15 @@ export type ManualBrief = {
     market?: { stance?: ManualStance; nifty?: { close: number; change_1d: number; change_20d: number }; percent_above?: Record<"20_day" | "50_day" | "200_day", number>; rose_today?: number; fell_today?: number } | null;
     sectors?: { sector: string; shares: number; change_1d: number; change_5d: number; change_20d: number; percent_above_50_day: number }[] | null;
     warnings?: string[] | null;
+    freshness?: Record<string, ManualRead> | null;
   };
   result: {
+    links?: Record<string, string>;
     market: { stance: ManualStance; view: string; global_cues: string; sources: ManualSource[] };
     why_so_few?: string;
     weak?: { symbol: string; why: string }[];
     removed?: { symbol: string; why: string }[];
-    verdicts?: { symbol: string; verdict: "KEEP" | "CAUTION" | "DROP" | "NOT_CHECKED"; why: string }[];
+    verdicts?: { symbol: string; verdict: ManualVerdict | "NOT_CHECKED"; why: string; suggested_entry?: ManualSuggestion }[];
   } | null;
 };
 export type ManualAnalysis = {

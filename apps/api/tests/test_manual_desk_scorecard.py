@@ -418,7 +418,7 @@ def test_many_pledged_shares_are_noted_not_refused():
         "levels": {"C0": 100, "D2": 92, "U6": 124},
         "fundamentals": {"pledged_percent": 35.0},
     }
-    levels = {"entry_level": "C0", "stop_level": "D2", "target_level": "U6"}
+    levels = {"setup_type": "BREAKOUT_20D", "entry_level": "C0", "stop_level": "D2", "target_level": "U6"}
     pick = analysis.Pick(symbol="SCORE0", why="x", wait_for="y", **levels)
     found = analysis.check_pick(pick, share, config.ManualDeskSettings())
     assert found.refused == [] and "35% of the promoters' shares are pledged." in found.notes

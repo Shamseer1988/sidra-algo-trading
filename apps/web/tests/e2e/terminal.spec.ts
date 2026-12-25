@@ -5211,7 +5211,8 @@ const MANUAL_IDEA = {
 const MANUAL_BRIEF = {
   id: "b1", kind: "DAILY", day: "2026-12-24", status: "DONE", model: "claude-sonnet-5-6", failure: null, started_at: "2026-12-24T13:00:00+00:00", finished_at: "2026-12-24T13:08:00+00:00",
   facts: {
-    looked_at: 506, usable: 410, left_out: { "too little trading": 60, "under ASM or GSM": 36 }, warnings: [],
+    looked_at: 506, usable: 410, left_out: { "too little trading": 60, "under ASM, GSM or ESM": 36 }, warnings: [],
+    freshness: { surveillance: { state: "OK", at: "2026-12-24T12:40:00+00:00", count: 290 }, results: { state: "PARTIAL", at: "2026-12-24T12:40:00+00:00", count: 0 } },
     market: { stance: "RANGE", nifty: { close: 26100, change_1d: 0.4, change_20d: 1.8 }, percent_above: { "20_day": 61, "50_day": 54, "200_day": 58 }, rose_today: 250, fell_today: 160 },
     sectors: [
       { sector: "Information Technology", shares: 30, change_1d: 1.1, change_5d: 2.4, change_20d: 6.2, percent_above_50_day: 80 },
@@ -5379,6 +5380,7 @@ test.describe("Manual Desk", () => {
     });
     await page.goto("/#manual/today");
     await expect(page.getByTestId("manual-ai")).toContainText("Connected");
+    await expect(page.getByTestId("manual-freshness").first()).toContainText("Results dates not complete");
     await expect(page.getByTestId("manual-view")).toContainText("Sideways");
     await expect(page.getByTestId("manual-view")).toContainText("Most shares are above their averages.");
     await expect(page.getByTestId("manual-sectors")).toContainText("Realty");

@@ -72,7 +72,7 @@ function TodayTab({ isAdmin, onMessage }: Props) {
         title="Market facts"
         note={
           market.enabled
-            ? "Read from NSE at 8:10 AM, 6:10 PM and 9:00 PM on weekdays."
+            ? "Read from NSE at 8:10 AM, 6:10 PM, 6:25 PM and 9:00 PM on weekdays."
             : "The desk is off, so nothing is read on schedule. Switch it on in Settings, or read once now."
         }
         action={
@@ -125,7 +125,7 @@ function TodayTab({ isAdmin, onMessage }: Props) {
             </table></div>
           ) : <Empty>Nothing read yet.</Empty>}
         </Panel>
-        <Panel title="Under ASM or GSM" note={`Shares in your list that NSE has put under extra surveillance. The desk will leave them out. List of ${day(market.surveillance.day)}.`} testId="manual-surveillance">
+        <Panel title="Under ASM, GSM or ESM" note={`Shares in your list that NSE has put under extra surveillance. The desk will leave them out. List of ${day(market.surveillance.day)}.`} testId="manual-surveillance">
           {market.surveillance.shares.length ? (
             <ul className="max-h-80 space-y-2 overflow-y-auto text-sm">
               {market.surveillance.shares.map((share) => (

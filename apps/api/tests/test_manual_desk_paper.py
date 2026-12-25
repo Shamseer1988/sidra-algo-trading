@@ -258,7 +258,7 @@ async def test_surveillance_and_results_due_refuse_the_order(desk):
         session.add(CorporateEvent(instrument_token=TOKENS[0], symbol="PAPER0", event_type="RESULTS", ex_date=WED))
         await session.commit()
     blocks = " ".join((await look())["blocks"])
-    assert "Results on 09 Dec" in blocks and "ASM or GSM" in blocks
+    assert "Results on 09 Dec" in blocks and "ASM, GSM or ESM" in blocks
 
 
 async def test_results_beyond_the_third_session_only_warn(desk):
@@ -455,7 +455,7 @@ async def test_a_gap_holds_a_waiting_order_even_when_its_price_is_not_reached(de
         ("morning_late", "morning check was not completed"),
         ("morning_other", "did not cover it"),
         ("stale", "was not complete"),
-        ("surveillance", "ASM or GSM"),
+        ("surveillance", "ASM, GSM or ESM"),
         ("results", "Results on"),
     ],
 )

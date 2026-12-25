@@ -23,7 +23,16 @@ const CONNECTION: Record<ManualAnalysis["connection"]["status"], { label: string
   OFFLINE: { label: "Not connected", pill: "status-bad", help: "The AI worker is not running. The market facts still work." },
 };
 const KIND: Record<ManualBrief["kind"], string> = { DAILY: "Daily analysis", MORNING: "Morning check", WEEKLY: "Weekend review" };
-const VERDICT = { KEEP: { label: "Keep", pill: "status-good" }, CAUTION: { label: "Caution", pill: "status-muted" }, DROP: { label: "Drop", pill: "status-bad" } };
+const VERDICT = {
+  STILL_VALID: { label: "Still valid", pill: "status-good" },
+  ENTRY_ADJUSTMENT: { label: "Better entry", pill: "status-muted" },
+  WAIT: { label: "Wait", pill: "status-muted" },
+  CANCELLED: { label: "Drop", pill: "status-bad" },
+  KEEP: { label: "Keep", pill: "status-good" },
+  CAUTION: { label: "Caution", pill: "status-muted" },
+  DROP: { label: "Drop", pill: "status-bad" },
+};
+const SOURCE_NAME: Record<string, string> = { filings: "Filings", fii_dii: "FII / DII", deals: "Bulk and block deals", surveillance: "ASM / GSM / ESM", results: "Results dates" };
 const CHECKED = { ...VERDICT, NOT_CHECKED: { label: "Not checked", pill: "status-bad" } };
 const ENDED: Partial<Record<ManualIdea["status"], string>> = { TARGET: "Target", STOP: "Stop", TIME: "Time up", EXPIRED: "Not bought" };
 const ENTRY = { MARKET: "Buy at the next open, near", TRIGGER: "Buy when it rises to", LIMIT: "Buy when it falls to" };
@@ -75,6 +84,22 @@ function Named({ rows }: { rows: { symbol: string; why: string }[] }) {
     <ul className="space-y-2 text-sm">
       {rows.map((row) => <li key={row.symbol} className="break-words"><b className="text-slate-200">{row.symbol}</b> <span className="text-slate-400">{row.why}</span></li>)}
     </ul>
+  );
+}
+
+/** When each NSE source behind a plan was read, and whether it was read completely. */
+function Freshness({ brief }: { brief: ManualBrief | null | undefined }) {
+  const all = brief?.facts.freshness;
+  if (!brief || !all) return null;
+  const rows = Object.entries(all).filter(([name]) => name in SOURCE_NAME);
+  if (!rows.length) return null;
+  const stale = rows.some(([, read]) => read.state !== "OK");
+  return (
+    <p className={`break-words text-xs ${stale ? "text-amber-300" : "text-slate-400"}`} role="status" data-testid="manual-freshness">
+      {stale ? "Some facts were not read completely. " : ""}Facts for {day(brief.day)}:{" "}
+      {rows.map(([name, read]) => `${SOURCE_NAME[name]} ${read.state === "OK" && read.at ? `${moment(read.at)} (${read.count ?? 0})` : "not complete"}`).join(", ")}.
+      {all.fundamentals?.day ? ` Company figures of ${day(all.fundamentals.day)}.` : ""}
+    </p>
   );
 }
 
@@ -134,6 +159,7 @@ export function AnalysisPanels({ isAdmin, onMessage }: Props) {
           ) : null,
         )}
         {!last ? <p className="mt-2 text-sm text-slate-400">No analysis has run yet.</p> : null}
+        <div className="mt-2"><Freshness brief={shown} /></div>
       </Panel>
 
       {morning?.status === "DONE" && morning.result && morning.day > (plan?.day ?? "") ? (
@@ -144,7 +170,7 @@ export function AnalysisPanels({ isAdmin, onMessage }: Props) {
           {morning.result.verdicts?.length ? (
             <ul className="mt-3 space-y-1 text-sm">
               {morning.result.verdicts.map((row) => (
-                <li key={row.symbol} className="break-words"><span className={`status-pill ${CHECKED[row.verdict].pill}`}>{CHECKED[row.verdict].label}</span> <b className="text-slate-200">{row.symbol}</b> <span className="text-slate-400">{row.why}</span></li>
+                <li key={row.symbol} className="break-words"><span className={`status-pill ${CHECKED[row.verdict].pill}`}>{CHECKED[row.verdict].label}</span> <b className="text-slate-200">{row.symbol}</b> <span className="text-slate-400">{row.why}</span>{row.suggested_entry ? <span className="text-slate-300"> Another entry: {formatPrice(row.suggested_entry.price)} ({row.suggested_entry.level}).</span> : null}</li>
               ))}
             </ul>
           ) : null}
@@ -219,6 +245,7 @@ export function IdeasTab({ isAdmin, onMessage }: Props) {
   const average = closed.reduce((sum, idea) => sum + (idea.r ?? 0), 0) / (closed.length || 1);
   return (
     <div className="space-y-5" data-testid="manual-ideas">
+      <Freshness brief={plan} />
       {plan && last && last.status === "FAILED" && last.id !== plan.id ? (
         <p className="text-sm text-amber-300" data-testid="manual-old-picks">The latest analysis failed. These ideas are from {day(plan.day)} or earlier.</p>
       ) : null}
@@ -323,7 +350,7 @@ function IdeaCard({ idea, action }: { idea: ManualIdea; action: ReactNode }) {
         <Fact label="Size">{detail.quantity} shares<br /><span className="text-xs text-slate-400">{rupees(amount)}, {((amount / detail.capital) * 100).toFixed(1)}% of capital</span></Fact>
         <Fact label="Risk">{rupees(risk)}<br /><span className="text-xs text-slate-400">target pays {detail.reward?.toFixed(1)}×</span></Fact>
       </dl>
-      {morning ? <p className="mt-3 break-words"><span className={`status-pill ${VERDICT[morning.verdict].pill}`}>{VERDICT[morning.verdict].label}</span> <span className="text-slate-300">{day(morning.day)}: {morning.why}</span></p> : null}
+      {morning ? <p className="mt-3 break-words"><span className={`status-pill ${VERDICT[morning.verdict].pill}`}>{VERDICT[morning.verdict].label}</span> <span className="text-slate-300">{day(morning.day)}: {morning.why}{morning.suggested_entry ? ` Another entry: ${formatPrice(morning.suggested_entry.price)} (${morning.suggested_entry.level}).` : ""}</span></p> : null}
       <dl className="mt-3 space-y-2 break-words text-slate-300">
         <div><dt className="inline font-semibold">Why: </dt><dd className="inline">{detail.why}</dd></div>
         <div><dt className="inline font-semibold">Before buying: </dt><dd className="inline">{detail.wait_for}</dd></div>

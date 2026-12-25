@@ -224,11 +224,9 @@ async def review(session: AsyncSession, settings: Settings, ticket: Ticket, now:
 
     charges = paper.COSTS.buy(amount) + paper.COSTS.sell((ticket.target or entry) * quantity)
     reward = ((ticket.target - entry) * quantity - charges) / risk if ticket.target else None
-    blocks += rules.quality(entry, atr, ticket.stop, ticket.target, quantity)
+    blocks += rules.eligibility(entry, close, atr, ticket.stop, ticket.target, quantity)
     if reward is not None and rules.MIN_REWARD <= reward < 2:
         warnings.append(f"The target pays {reward:.1f} times the risk, less than the usual 2.")
-    if atr and abs(entry - close) > rules.MAX_ENTRY_ATR * atr:
-        blocks.append("The entry is more than 2 times a normal day's move from the last price.")
 
     calendar = await runtime_calendar(settings)
     blocks += await collect.stale(session, settings, now)
@@ -236,8 +234,7 @@ async def review(session: AsyncSession, settings: Settings, ticket: Ticket, now:
     if closed is None or last.session_date < closed.date():
         blocks.append(f"The price of {share.symbol} is out of date: the last one is of {last.session_date:%d %b}.")
     listed = await records.surveillance(session)
-    if listed and share.instrument_token in listed.detail.get("shares", {}):
-        blocks.append("It is on NSE's ASM or GSM list.")
+    watched = bool(listed and share.instrument_token in listed.detail.get("shares", {}))
     first = await next_session(settings, now)
     if first is None:
         blocks.append("The next trading day is not known. Confirm the NSE holiday list in Settings.")
@@ -245,9 +242,11 @@ async def review(session: AsyncSession, settings: Settings, ticket: Ticket, now:
     if results is None:
         warnings.append("No results date is listed by NSE for this share.")
     elif first is not None and results <= rules.results_block_until(calendar, first - timedelta(days=1)):
-        blocks.append(f"Results on {results:%d %b}: the price can jump past the stop.")
+        pass  # refused below
     elif results <= today + timedelta(days=desk.max_holding_days * 2):
         warnings.append(f"Results on {results:%d %b}, while you may still hold it.")
+    until = None if first is None else rules.results_block_until(calendar, first - timedelta(days=1))
+    blocks += rules.exclusions(watched, results, until)
     if drop := (await records.unresolved_drops(session)).get(share.instrument_token):
         blocks.append(f"The morning check of {drop['day']:%d %b} said DROP. Resolve it in Ideas first.")
     if due := rules.morning_due(calendar, now):
@@ -281,7 +280,7 @@ async def review(session: AsyncSession, settings: Settings, ticket: Ticket, now:
             )
             if idea.brief_id != latest:
                 blocks.append("That watch list has been replaced by a newer one.")
-        if ((idea.detail or {}).get("morning") or {}).get("verdict") == "CAUTION":
+        if ((idea.detail or {}).get("morning") or {}).get("verdict") in rules.WARNING:
             warnings.append(f"Morning check: {idea.detail['morning'].get('why', '')}")
     if first is not None and first > expires:
         expires = first
@@ -610,10 +609,14 @@ async def _advice(session: AsyncSession, position: ManualPosition, watched: set[
     if advice["action"] == "EXIT":
         return advice
     if position.instrument_token in watched:
-        return {"action": "REVIEW", "why": "It is on NSE's ASM or GSM list."}
+        return {"action": "REVIEW", "why": "It is on NSE's ASM, GSM or ESM list."}
     idea = await session.get(ManualIdea, position.idea_id) if position.idea_id else None
-    morning = (idea.detail or {}).get("morning") if idea else None
-    if morning and morning["verdict"] in ("DROP", "CAUTION") and morning["day"] >= position.entry_date.isoformat():
+    morning = position.detail.get("morning") or ((idea.detail or {}).get("morning") if idea else None)
+    if (
+        morning
+        and morning["verdict"] in (*rules.CANCELLING, *rules.WARNING)
+        and morning["day"] >= position.entry_date.isoformat()
+    ):
         return {"action": "REVIEW", "why": f"Morning check: {morning['why']}"}
     return advice
 
