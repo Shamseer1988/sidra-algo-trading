@@ -20,7 +20,18 @@ Observed 9 Dec 2026. GitHub holds **code only** — no database, no `.env`, no d
 | GitHub repo | github.com | git bundle `D:\Dev Projetcs\Personal Projects\SIDRA-backups\` (9 Dec) | ad hoc | partial | Refresh the bundle on each release tag |
 | DSM configuration | NAS | `[TO BE VERIFIED]` | — | — | Control Panel → Update & Restore → Configuration Backup → export `.dss` |
 
+## Restoring
+
+`scripts/restore-postgres.sh` on the NAS, as root (dumps made before 26 Dec 2026 are root-only),
+after 3:40 PM or at a weekend. The database is about 14 GB, so allow that much free disk again.
+
+- `--drill [dump]` loads a dump (the newest by default) into a throwaway container with no network,
+  prints row counts and removes it. The live database is not touched.
+- `--replace <dump>` loads the dump beside the live database and, only if the whole load succeeds,
+  swaps the names. The old database is kept as `<name>_before_<time>`. It refuses while anything is
+  connected, so stop `api` and the VM workers first.
+
 ## Restore testing
-Monthly, first weekend: restore the newest dump into a throwaway container (DATABASE_SETUP.md),
-and decrypt the newest Z2 `.age` file with `age -d ... | gzip -t`. Record the date and row counts in
-`~/sidra-deploy/log.txt`.
+Monthly, first weekend: run `--drill`, and decrypt the newest Z2 `.age` file with
+`age -d ... | gzip -t`. Check its date too: a missing recent file means the pull is failing. Record the
+date and row counts in `~/sidra-deploy/log.txt`.
