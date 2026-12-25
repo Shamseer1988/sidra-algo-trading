@@ -1329,8 +1329,10 @@ def evaluate_gap_fade_5m(
 
     # The stop is the first candle's high, with no floor, as tested.
     exit_rules = dict(controls["exit_rules"]) if isinstance(controls.get("exit_rules"), dict) else {}
-    exit_rules.setdefault("min_stop_distance_percent", 0.0)
-    exit_rules.setdefault("stop_atr_multiple", 0.1)
+    # A saved strategy carries these keys as None when left blank, so test the value.
+    for name, tested in (("min_stop_distance_percent", 0.0), ("stop_atr_multiple", 0.1)):
+        if exit_rules.get(name) is None:
+            exit_rules[name] = tested
     plan = plan_trade("SHORT", entry, values["high"], indicators, {**controls, "exit_rules": exit_rules})
     if plan is None or entry >= values["high"]:
         return StrategyDecision(next_state=GF5_DONE, reason="Risk plan is invalid")

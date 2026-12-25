@@ -18,6 +18,7 @@ export function UnresolvedSubmissionsPanel({
 }) {
   const [rows, setRows] = useState<UnresolvedSubmission[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [clearing, setClearing] = useState<UnresolvedSubmission | null>(null);
   const [confirmation, setConfirmation] = useState("");
@@ -27,8 +28,10 @@ export function UnresolvedSubmissionsPanel({
     setLoading(true);
     try {
       setRows(await api.unresolvedSubmissions());
+      setFailed(false);
     } catch {
       setRows([]);
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -83,8 +86,8 @@ export function UnresolvedSubmissionsPanel({
           <h3 className="font-semibold text-white">Unresolved broker submissions</h3>
         </div>
         <div className="flex items-center gap-2">
-          <span className={`status-pill ${rows.length ? "status-bad" : "status-good"}`}>
-            {rows.length ? `${rows.length} blocking live orders` : "None blocking"}
+          <span className={`status-pill ${rows.length || failed ? "status-bad" : "status-good"}`}>
+            {failed ? "Could not be read" : rows.length ? `${rows.length} blocking live orders` : "None blocking"}
           </span>
           <button className="secondary-button px-3 py-1.5 text-xs" onClick={() => void load()} disabled={loading}>
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
@@ -93,7 +96,12 @@ export function UnresolvedSubmissionsPanel({
         </div>
       </div>
 
-      {rows.length === 0 ? (
+      {failed ? (
+        <div role="alert" className="flex items-center gap-3 px-5 py-4 text-sm text-rose-300">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>The list could not be loaded, so it is not known whether anything is blocking. Press Refresh.</span>
+        </div>
+      ) : rows.length === 0 ? (
         <div className="flex items-center gap-3 px-5 py-4 text-sm text-slate-400">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
           <span>All live order submissions have settled or known broker outcomes.</span>

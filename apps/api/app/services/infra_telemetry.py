@@ -250,8 +250,8 @@ async def read_infrastructure_snapshot(
             )
 
             res_raw = await redis.get(WORKER_HEARTBEAT_KEY)
-            res_ts, res_state, _res_id, res_commit = parse_heartbeat(res_raw) if res_raw else (None, None, None, None)
-            res_iso = res_ts.isoformat() if res_ts else None
+            seen = parse_heartbeat(res_raw, now)
+            res_iso = seen.last_seen.isoformat() if seen.last_seen else None
             res_age = _age_seconds(res_iso, now)
             workers.append(
                 {
@@ -260,8 +260,8 @@ async def read_infrastructure_snapshot(
                     "last_heartbeat": res_iso,
                     "age_seconds": res_age,
                     "status": _freshness_status(res_age, warn_after=120, fail_after=300),
-                    "detail": f"Window: {res_state}" if res_state else None,
-                    "commit": res_commit
+                    "detail": seen.detail,
+                    "commit": seen.commit
                     or next((h.get("commit") for h in hosts if h.get("role") == "research-vm"), None),
                 }
             )

@@ -188,7 +188,7 @@ def quality(entry: Decimal, atr: Decimal, stop: Decimal, target: Decimal | None,
         found.append("Give a target.")
     elif target <= entry:
         found.append("The target must be above the entry price.")
-    elif (pays := reward(entry, stop, target, quantity)) < MIN_REWARD:
+    elif stop < entry and (pays := reward(entry, stop, target, quantity)) < MIN_REWARD:
         found.append(f"The target pays only {pays:.1f} times the risk after charges; it must pay 1.5.")
     return found
 
@@ -233,7 +233,8 @@ def limit_checks(
         ("open_risk", "Risk open in all", open_risk + risk, part(desk.max_open_risk_percent), distance),
         ("turnover", "Part of a day's trading", amount, trading, entry),
     ]
-    room = min((limit - (used - each * quantity)) / each for _, _, used, limit, each in limits)
+    # A stop at or above the entry has no distance to size by; the other limits still count.
+    room = min((limit - (used - each * quantity)) / each for _, _, used, limit, each in limits if each > 0)
     checks = [
         {
             "id": name,

@@ -3,12 +3,12 @@
 from dataclasses import asdict
 from datetime import UTC, date, datetime
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
-from app.api.deps import AppSettings, CurrentUser
+from app.api.deps import AppSettings, CurrentUser, require_roles
 from app.core.request_redis import request_redis
-from app.db.models import AuditLog
+from app.db.models import AuditLog, User, UserRole
 from app.db.session import SessionLocal
 from app.services import report_runner, today_checks
 
@@ -75,7 +75,12 @@ async def reports(_: CurrentUser) -> list[ReportInfo]:
 
 
 @router.post("/reports/{name}", response_model=RunView)
-async def run_report(name: str, request: RunRequest, settings: AppSettings, user: CurrentUser) -> RunView:
+async def run_report(
+    name: str,
+    request: RunRequest,
+    settings: AppSettings,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> RunView:
     """Run one read-only report. It writes nothing and cannot place, change or cancel an order."""
     try:
         result = await report_runner.run(

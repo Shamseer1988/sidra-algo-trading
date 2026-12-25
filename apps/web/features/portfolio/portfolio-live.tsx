@@ -3,6 +3,7 @@
 import { AlertTriangle, Check, ClipboardCopy, Download, LogIn, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
+import { ConfirmDialog } from "../../components/confirm-dialog";
 import { ExecutionStepper } from "./portfolio-pro";
 import { SaveHint } from "./save-hint";
 import { api, planDayText, type NseCalendar, type PortfolioLive, type PortfolioLivePlan, type PortfolioLiveSettings, type PortfolioVariantInfo } from "../../components/api";
@@ -40,6 +41,7 @@ export function PortfolioLivePanel({ isAdmin, onMessage, part = "plan", onOpenSe
   const [data, setData] = useState<PortfolioLive | null>(null);
   const [busy, setBusy] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
+  const [approving, setApproving] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -214,7 +216,7 @@ export function PortfolioLivePanel({ isAdmin, onMessage, part = "plan", onOpenSe
               <button
                 className="primary-button"
                 disabled={busy}
-                onClick={() => void act(() => api.approvePortfolioPlan(plan.id), "Plan approved: orders go from 9:30 AM.")}
+                onClick={() => setApproving(plan.id)}
               >
                 <Check className="h-4 w-4" />
                 Approve this plan
@@ -257,6 +259,18 @@ export function PortfolioLivePanel({ isAdmin, onMessage, part = "plan", onOpenSe
       ) : null}
 
       {manual && plan && planOpen && isAdmin ? <FillsPanel plan={plan} today={data.today} busy={busy} act={act} /> : null}
+
+      {approving ? (
+        <ConfirmDialog
+          title="Approve this month's plan?"
+          action="Approve this plan"
+          busy={busy}
+          onClose={() => setApproving(null)}
+          onConfirm={() => void act(() => api.approvePortfolioPlan(approving), "Plan approved: orders go from 9:30 AM.")}
+        >
+          The orders in this plan are sent to your broker with real money from 9:30 AM.
+        </ConfirmDialog>
+      ) : null}
 
       {manual && isAdmin && (data.can_rehearse ?? (!data.book || rehearsing)) ? <RehearsalPanel data={data} busy={busy} act={act} /> : null}
 

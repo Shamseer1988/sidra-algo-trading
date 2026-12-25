@@ -4,6 +4,7 @@ import { Play, ShieldAlert, ShieldOff, XOctagon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { api, type CloseAllResult, type TradingStatus } from "../../components/api";
+import { ConfirmDialog } from "../../components/confirm-dialog";
 import { Modal } from "../../components/modal";
 import { usePolling } from "../../lib/use-polling";
 
@@ -57,6 +58,7 @@ export function TradingCard({
   const [busy, setBusy] = useState(false);
   const [stopOpen, setStopOpen] = useState(false);
   const [stopReason, setStopReason] = useState("");
+  const [asking, setAsking] = useState<"resume" | "clear" | null>(null);
   const [closeOpen, setCloseOpen] = useState(false);
   const [closeReason, setCloseReason] = useState("");
   const [closeConfirm, setCloseConfirm] = useState("");
@@ -137,7 +139,7 @@ export function TradingCard({
           {status?.can_resume && (
             <button
               disabled={busy}
-              onClick={() => void act(() => api.armLive("Resumed from the trading card"), "Resumed.")}
+              onClick={() => setAsking("resume")}
               className="primary-button"
             >
               <Play className="h-4 w-4" />
@@ -145,7 +147,7 @@ export function TradingCard({
             </button>
           )}
           {status?.emergency_stop_active ? (
-            <button disabled={busy} onClick={() => void act(() => api.clearEmergencyStop(), "Emergency stop cleared.")} className="secondary-button">
+            <button disabled={busy} onClick={() => setAsking("clear")} className="secondary-button">
               Clear emergency stop
             </button>
           ) : (
@@ -296,6 +298,29 @@ export function TradingCard({
             </label>
           </div>
         </Modal>
+      )}
+
+      {asking === "resume" && (
+        <ConfirmDialog
+          title="Resume live orders?"
+          action="Resume live orders"
+          busy={busy}
+          onClose={() => setAsking(null)}
+          onConfirm={() => void act(() => api.armLive("Resumed from the trading card"), "Resumed.")}
+        >
+          Every strategy set to LIVE can send real orders to your broker again, without asking for each one.
+        </ConfirmDialog>
+      )}
+      {asking === "clear" && (
+        <ConfirmDialog
+          title="Clear the emergency stop?"
+          action="Clear emergency stop"
+          busy={busy}
+          onClose={() => setAsking(null)}
+          onConfirm={() => void act(() => api.clearEmergencyStop(), "Emergency stop cleared.")}
+        >
+          The block on new live orders is lifted. Check the broker app first, and be sure the reason for the stop is gone.
+        </ConfirmDialog>
       )}
 
       <p className="mt-4 text-xs leading-5 text-slate-600">
