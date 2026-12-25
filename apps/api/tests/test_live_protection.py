@@ -372,7 +372,8 @@ async def test_a_broker_that_raises_on_cancel_does_not_crash_the_safety_path() -
     adapter.orders = [book_row(status="OPEN")]
     outcome = await protect(adapter, sub=submission(numbers=["2610050001"]))
 
-    assert outcome.step == "flat"
+    assert outcome.protected is False
+    assert outcome.step == "entry_still_working"
     assert "connection reset" in outcome.detail
 
 
@@ -808,6 +809,7 @@ async def test_an_entry_still_working_is_still_escalated() -> None:
 
     outcome = await protect(adapter, sub=submission(numbers=["2610050001"]))
 
+    assert outcome.protected is False
     assert "still working at the broker" in outcome.detail
     assert "by hand" in outcome.detail
 

@@ -253,7 +253,8 @@ class UpstoxReportClient:
             raise UpstoxAuthError(f"{method} {url}: access token rejected")
         if status_code == 429:
             raise UpstoxRateLimitError(f"{method} {url}: rate limit exceeded")
-        if status_code >= 500:
+        # 408: the broker gave up waiting, so whether it acted is not known.
+        if status_code == 408 or status_code >= 500:
             raise UpstoxTransportUnknown(f"{method} {url}: broker HTTP {status_code} ({detail})")
         raise UpstoxApiError(f"{method} {url}: {detail}", code=code, property_path=property_path)
 

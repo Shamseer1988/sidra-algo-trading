@@ -474,7 +474,8 @@ async def _protect(
         if late_net == 0:
             if "filled during protection" in note.lower():
                 return ProtectionOutcome(False, "late_fill", note)
-            return ProtectionOutcome(True, "flat", note)
+            # Nothing is held, but the entry is still working: it can fill with no stop.
+            return ProtectionOutcome(False, "entry_still_working", note)
         net = late_net
 
     # A partial fill leaves the rest of the entry resting, and that half was

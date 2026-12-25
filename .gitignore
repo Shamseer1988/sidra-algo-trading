@@ -35,3 +35,4 @@ Thumbs.db
 # Playwright run artifacts
 apps/web/test-results/
 apps/web/playwright-report/
+Algo Trading App Notes/.obsidian/
